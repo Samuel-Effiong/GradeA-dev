@@ -1,12 +1,12 @@
 # Epic D (Lessons) + F2 (Department Shared Library): Step 0 plan (plan only, draft 2, after cross-review with the Fixer's independent pass)
 
-Draft 2 merges the lead's draft 1 (5883e47ee) with the Fixer's independent review (9cb040afc); the point-by-point comparison is in `CROSS_REVIEW.md`, the owner questions are now one list Q1-Q24 in `OWNER_SHEET.md`. Where §13 and older sections disagree, §13 and `CROSS_REVIEW.md` win. Lead planner: the Sonnet worker. Branch `task/epic-d-f2` from origin/staging 02e1a26e2 (F1 is on staging). No build before the owner approves this plan and its wording. Companion files: `OWNER_SHEET.md` (questions Q1 onward, wording W1 onward), `SPEC_CONFLICTS.md`.
+Draft 2 merges the lead's draft 1 (5883e47ee) with the Fixer's independent review (9cb040afc); the point-by-point comparison is in `CROSS_REVIEW.md`, the owner questions are now one list Q1-Q18 in `OWNER_SHEET.md`. Where §13 and older sections disagree, §13 and `CROSS_REVIEW.md` win. Lead planner: the Sonnet worker. Branch `task/epic-d-f2` from origin/staging 02e1a26e2 (F1 is on staging). No build before the owner approves this plan and its wording. Companion files: `OWNER_SHEET.md` (questions Q1 onward, wording W1 onward), `SPEC_CONFLICTS.md`.
 
 Rule used when documents disagree: the Backend Requirements PDF binds (01a D-03). I read all 13 pages of it. Every decision below cites a BE-* id, or says "spec is silent".
 
 ## 0. Findings that change the plan (read these first)
 
-1. **There is no lesson-upload path that is zero-credit today.** The assignment upload path accepts images and PDF only (`assignments/services.py:591` `prepare_ai_content`), and it reads an image by sending it to the vision model, which costs credits. BE-D-03 says "Lesson upload is zero-credit". So lesson upload reads text only by methods with no AI call (draft 2: the original file is not kept, finding 13): PyMuPDF `get_text()` for text PDFs (already a dependency), and a DOCX reader (no DOCX library exists in the repo). A scanned PDF or an image has no extractable text without an AI call, so draft 2 refuses them (Q2 B; Q2 C would keep them unsearchable). Sheet Q2 and Q3.
+1. **There is no lesson-upload path that is zero-credit today.** The assignment upload path accepts images and PDF only (`assignments/services.py:591` `prepare_ai_content`), and it reads an image by sending it to the vision model, which costs credits. BE-D-03 says "Lesson upload is zero-credit". So lesson upload reads text only by methods with no AI call (draft 2: the original file is not kept, finding 13): PyMuPDF `get_text()` for text PDFs (already a dependency), and a DOCX reader (no DOCX library exists in the repo). A scanned PDF or an image has no extractable text without an AI call, so draft 2 refuses them (Q2 A; Q2 C would keep them unsearchable). Sheet Q2.
 2. **The "teacher's grade-level setting" (BE-D-03) does not exist in code.** I searched every model and settings file for grade level (any spelling) and found nothing. `Lesson.grade_level` in 03a §2.6 and "AI generation reads the teacher's setting" both point at something that is not there. Options in Q4.
 3. **Optimistic concurrency does not exist anywhere in the code** (no `version` field, no `If-Match`, no ETag). NFR-REL-08 and FR-D-08 ("attribution correct under concurrent editing by two members") need a new mechanism. Plan §6.
 4. **Search does not exist** (no `SearchVector`, no `pg_trgm`, no extension in any migration; only `icontains` on lists). Plan §7. I chose built-in Postgres full text search, which needs no extension.
@@ -16,9 +16,9 @@ Rule used when documents disagree: the Backend Requirements PDF binds (01a D-03)
 8. **F1 left the extension points for exactly this work.** `departments/access.py` (`member_department_ids`, `can_member_edit(user, dept, surface, lock=)`), `departments/registry.py` (`ContentKind(key, count, move, delete)`; nothing registered yet) and `departments/tests_differential.py` (`PINNED_READ_ROUTES`: every new readable route must be added). The `can_edit` flag is ONE flag for lessons and library together (owner Q2 in F1). D/F2 must use these and must not invent a second access rule.
 9. **`AIJobType.LESSON_GENERATION` exists and is unused**, and there is no lesson prompt. AI generation uses the single-call hold helpers (`billing/holds.py`: `begin_single_call`, `hold_for_call`, `abandon_single_call`) like assignment generation does. The estimate must come from a new, simple lesson estimate (BE-B-03).
 10. **The zero-credit scope is a ContextVar and does not cross a Celery hop** (`billing/zero_credit.py`). A copy or upload that runs in a task must enter its own scope. Every zero-credit operation gets a name registered in `ZERO_CREDIT_OPERATIONS` and a test using `assert_operation_is_zero_credit`.
-11. **Lesson PDF export cannot run on the Railway worker** (Fixer finding, verified). `assignments/pdf_renderer.py:834-875` refuses to start Chromium in a gevent-patched process, and Railway's worker is gevent 200. Lesson PDF therefore renders in the web process (gthread), as a cache-first GET keyed on lesson id and version, answering 503 with Retry-After when the shared render budget is full; never as a Celery task on that worker (owner choice Q23). Side finding, outside this epic: `prerender_assignment_pdfs` skips on Railway, so publish-time warm-up never runs there.
+11. **Lesson PDF export cannot run on the Railway worker** (Fixer finding, verified). `assignments/pdf_renderer.py:834-875` refuses to start Chromium in a gevent-patched process, and Railway's worker is gevent 200. Lesson PDF therefore renders in the web process (gthread), as a cache-first GET keyed on lesson id and version, answering 503 with Retry-After when the shared render budget is full; never as a Celery task on that worker (owner choice Q17). Side finding, outside this epic: `prerender_assignment_pdfs` skips on Railway, so publish-time warm-up never runs there.
 12. **Copy-in must check the source** (Fixer finding). Adding an assignment to the library requires the caller to reach that assignment (`teacher_course_access_q`), or a member could copy a colleague's answer key. P0 row 26.
-13. **Original uploaded files are not kept by default** (Q3 A): text only, rebuilt on export. Scans and images are refused (Q2 B). Cloudinary Free is one pooled allowance and a permanent per-lesson file library would outgrow it.
+13. **Original uploaded files are not kept by default** (Q2 A): text only, rebuilt on export. Scans and images are refused (Q2 A). Cloudinary Free is one pooled allowance and a permanent per-lesson file library would outgrow it.
 
 ## 1. What D and F2 each include (and what they do not)
 
@@ -77,7 +77,7 @@ New: `lessons` app (models, service, views, retrieval, export, generation), a de
 - File fields for the upload path: `file_key` (kept-files storage key, nullable), `file_name`, `file_size`, `file_sha256`, `file_type`. One lesson has at most one source file.
 - Captured values (not FKs): `created_by_id`, `created_by_name`, `last_edited_by_id`, `last_edited_by_name`, `last_edited_at`. Authorship must survive a teacher leaving or an account deletion (F1 gap G-5, G-20).
 - `version` integer (starts at 1, bumped on every content save). It is the concurrency token (§6) and the key the PDF cache uses.
-- `copied_from_id`: **not stored.** BE-D-06 says "no residual reference to the source"; a nullable id with no FK would still be a residual reference. Attribution of a copy is carried as text in the audit event only (Q9).
+- `copied_from_id`: **not stored.** BE-D-06 says "no residual reference to the source"; a nullable id with no FK would still be a residual reference. Attribution of a copy is carried as text in the audit event only (Q10).
 - Indexes: `(teacher, status, last_edited_at desc)`, `(department, status, last_edited_at desc)`, GIN on `search_vector`.
 - Migration: additive, new tables only; no data move; no change to any existing table except the tag widening (§5).
 
@@ -85,7 +85,7 @@ New: `lessons` app (models, service, views, retrieval, export, generation), a de
 Link table, unique on (lesson, tag), CASCADE on both sides, as 03a §2.5. A service check rejects a LESSON-type tag (a database CHECK cannot see the joined row, so a test covers it).
 
 ### 4.3 `LessonVersion` (only if Q5 says yes)
-Append-only rows: lesson, version number, title, content, editor id and captured name, timestamp. Restore writes a new version; it never rewrites history. If Q5 says "later", the `version` counter and `last_edited_*` still ship (they are required by BE-D-08 and NFR-REL-08); only the history table and restore route wait.
+Append-only rows: lesson, version number, title, content, editor id and captured name, timestamp. **Size limit (BE-D-07, sheet Q5):** a version row is written on publish and on an explicit draft save, never on every autosave (same editor within 10 minutes replaces the last draft row). Retention: every published version plus the last 50 drafts per lesson; older drafts are pruned in the same transaction as the write. Each row is capped at the lesson content limit (Q18, default 500 KB of text), so one lesson's history is bounded at about 50 drafts plus its published versions. Tests: the 51st draft prunes the oldest; an oversized content save is refused (413-style 400) before any row is written. Restore writes a new version; it never rewrites history. If Q5 says "later", the `version` counter and `last_edited_*` still ship (they are required by BE-D-08 and NFR-REL-08); only the history table and restore route wait.
 
 ## 5. Tags: what D/F2 need ("C2-lite") and what they leave to C3
 
@@ -97,14 +97,14 @@ Append-only rows: lesson, version number, title, content, editor id and captured
 ## 6. Concurrency and last-edited attribution (NFR-REL-08, BE-D-08, BE-F-06)
 
 - Update is a conditional write: `UPDATE ... SET ..., version = version + 1, last_edited_* = ... WHERE id = %s AND version = %s`. The client sends the version it loaded in `If-Match` (as a strong ETag). Zero rows updated means 412 with the current version and the editor's name and time (the research agent's pattern; verified against the MDN `If-Match` page). No locking. Last-edited attribution is written in the same statement, so it can never disagree with the content.
-- A missing `If-Match` on update is refused (428) for lessons and library entries, so an old client cannot overwrite blindly (Q8 asks the owner for the wording that tells the teacher what happened).
+- A missing `If-Match` on update is refused (428) for lessons and library entries, so an old client cannot overwrite blindly (Q9 asks the owner for the wording that tells the teacher what happened).
 - Tests: two threads edit from the same version; exactly one wins, the other gets 412; attribution equals the winner (QA-D-06). One planted bug here (§12).
 
 ## 7. Search and retrieval
 
 ### 7.1 Search (FR-D-10, FR-F-13)
 - Filters: title text, Subject tag, Unit tag, status, last-edited date range, owner scope (mine / a department). Usable at 400 lessons per user.
-- Text search: Postgres full text over a stored `search_vector` (title weighted above body), query by `websearch_to_tsquery` (accepts raw user input without syntax errors; verified in the Postgres docs), config `simple`, GIN index. No extension is needed. Typo tolerance (`pg_trgm`) would need `CREATE EXTENSION` on the Railway Postgres, which I have not verified; it is **not** in the plan unless the owner asks (Q7).
+- Text search: Postgres full text over a stored `search_vector` (title weighted above body), query by `websearch_to_tsquery` (accepts raw user input without syntax errors; verified in the Postgres docs), config `simple`, GIN index. No extension is needed. Typo tolerance (`pg_trgm`) would need `CREATE EXTENSION` on the Railway Postgres, which I have not verified; it is **not** in the plan unless the owner asks (Q8).
 - Tenant filter first, always: the queryset is built from the caller's own lessons plus `member_department_ids(user)` before any text or tag filter runs. A search can never rank a row the caller may not read.
 - Snippets are plain text cut to a fixed length, never raw highlighted HTML (the Postgres docs say `ts_headline` output is not XSS-safe).
 
@@ -132,7 +132,7 @@ Append-only rows: lesson, version number, title, content, editor id and captured
 - Edit entry: conditional write (§6); `can_edit` checked inside the same transaction with the membership row locked (F1's `can_member_edit(..., lock=True)`); audit `LIBRARY_EDIT` with before/after of changed fields.
 - Copy out to a course: requires live membership (read is enough; a restricted member may copy, FR-F-07 "restricted members retain read" and BE-G-04 lists copy as read-side) and a course the caller can reach; creates an Assignment in DRAFT with no due date (as E2 copy does), tags re-resolved to the teacher; audit `LIBRARY_COPY` direction OUT.
 - Copy in from an own assignment, and bulk copy: per-item results, `BULK_LIMIT` 50, one failure never stops the rest (same semantics as E2 bulk copy).
-- Delete entry: `LIBRARY_DELETE` is **missing from the audit enum today**; this plan adds it (a spec gap: BE-F-06/F-11 never say who may delete). Q10.
+- Delete entry: `LIBRARY_DELETE` is **missing from the audit enum today**; this plan adds it (a spec gap: BE-F-06/F-11 never say who may delete). Q11.
 - Independence in both directions (BE-G-06): the copy shares nothing with the entry; tests edit each side and compare.
 
 ### 8.4 One field list
@@ -142,10 +142,10 @@ Append-only rows: lesson, version number, title, content, editor id and captured
 
 One rule, one place: every read or write path goes through `departments.access` (and for personal lessons, `request.user`). A new sweep guard `lessons/tests_access_sweep.py` fails if any module outside the access modules filters on `department` or imports `DepartmentMembership`.
 
-Who can do what (a row exists only if the role can reach the resource at all; everything else answers 404 with the one uniform body, never 403, so existence is not disclosed; this follows F1's convention):
+Who can do what (a row exists only if the role can reach the resource at all; a caller who cannot see the object gets 404 with the one uniform body, so existence is not disclosed; a live member who CAN see the object but is restricted (`can_edit` false) gets **403 with reason code `DEPARTMENT_EDIT_RESTRICTED`** on a write, while reads still succeed (BE-F-07, FR-F-07). This is F1's ruled status rule (visible but forbidden is 403, invisible is 404), and F1 reserved that code for D/F2; it is added to `AutoGrader/reason_codes.py` here. A write from a non-member, an Individual Teacher or another school stays 404, never 403):
 - **Own lessons (owner_type TEACHER):** the owning teacher, any teacher type (individual or licensed). Nobody else. Not a school admin, not a department colleague, not super admin through the API.
 - **Department lessons:** live members (read; add/edit only with `can_edit`); the school admin of that school (read, add, edit; the admin has no flag). Individual teachers, other departments, other schools, students: 404.
-- **Library entries:** live members read and copy; add/edit with `can_edit`; admin: read, edit, copy per `can_author_library` rules (§8.2); **cannot create** by default.
+- **Library entries:** live members read and copy; add/edit with `can_edit`. School admin (Q12 A, the one rule used in this plan and on the sheet): read, remove, and add only when `can_author_library` is on (off by default, BE-F-08, D-09); **no edit and no copy-out** (an admin has no courses). Q12 B would also allow edit.
 - **Students:** no route. Student tokens get 403 on the role check before any lookup (same as F1 teacher-on-admin-route).
 - **Lapsed/removed teacher:** loses department lessons and library at once (F1 liveness; no new rule), keeps their own lessons.
 
@@ -158,7 +158,7 @@ Who can do what (a row exists only if the role can reach the resource at all; ev
 6. School admin requests a teacher's personal lesson (same school): 404.
 7. Individual teacher calls every department and library route: 404/empty per route rule (list = 200 empty for BE-G-07, detail = 404).
 8. Student token on every new route: 403.
-9. Restricted member (`can_edit` false) POSTs, PUTs, PATCHes, DELETEs lesson and library entries directly: denied, read succeeds (FR-F-07).
+9. Restricted member (`can_edit` false) POSTs, PUTs, PATCHes, DELETEs lesson and library entries directly: **403 `DEPARTMENT_EDIT_RESTRICTED`**, read still 200 (BE-F-07, FR-F-07); the same write by a non-member is 404, and the two bodies differ only as F1's rule says.
 10. Member removed mid-request (race): the write is refused or fully applied under the locked membership row, never half (F1 T20 pattern).
 11. Teacher removed from the school then re-added: no revived access (F1 revival rule), department lessons they edited keep their name text only.
 12. Search and the retrieval interface called with another teacher's tag id, department id or lesson id in the query: the results never include a row outside scope; the department id is checked against `member_department_ids`, not trusted.
@@ -168,12 +168,12 @@ Who can do what (a row exists only if the role can reach the resource at all; ev
 16. Serializers: every serializer is an explicit field tuple; canary test with a teacher who has courses, students, grades and a wallet: none of those strings appear in any lesson or library response (BE-F-10 five items).
 17. PDF export: a member exports a department lesson; a non-member's request for the same id is 404 and no render starts.
 18. Idempotent and concurrent copy: two simultaneous copy-outs make two assignments or one, as documented; never a half row.
-19. Admin creates a library entry while `can_author_library` is off: denied; flipping the data value turns it on without a code change (test flips it).
+19. Admin creates a library entry while `can_author_library` is off: denied (403 with the admin-library reason code, since the admin can see the library); an admin edit or copy-out is denied the same way (Q12 A); flipping the data value turns it on without a code change (test flips it).
 20. Department delete: lessons and entries go to "move" or "delete" only on the explicit choice; a delete with neither choice refuses (F1 rule); the registry counts equal the real rows.
 21. The membership-invariance differential D0 is extended: every new readable route is in `PINNED_READ_ROUTES`; adding a user to a department changes nothing in a non-member's responses.
 22. Cache: department-scoped payloads are keyed with `cachegen:dpt`; a removed member does not see a cached department list (F1 cache test pattern).
 23. Audit: no lesson body, no file name with a student's name, no tag text beyond ids in any event (metadata allow-lists extended and guarded).
-24. Uploaded file: the client can never name a storage key; if the owner chooses to keep originals (Q3 B), the key is server-chosen and bytes go through the server after the access check, never a signed URL.
+24. Uploaded file: the client can never name a storage key; if the owner chooses to keep originals (Q2 C), the key is server-chosen and bytes go through the server after the access check, never a signed URL.
 25. AI generation: the prompt never contains another user's lesson text or any roster data; the model call for a department lesson bills the *calling* teacher, never the department or a colleague.
 26. **Copy-in of someone else's assignment:** a member adds assignment Z (a colleague's, or another school's) to the library: 404. The source must pass `teacher_course_access_q`.
 27. **Ownership through the body:** create or update a lesson or entry with another `department_id`, or PATCH `owner_type`: 404 on create, read-only on update.
@@ -184,16 +184,17 @@ Who can do what (a row exists only if the role can reach the resource at all; ev
 
 ## 10. Membership changes, deletion, content survival (BE-F-12)
 
-- D registers `ContentKind("lessons", count, move, delete)` and F2 registers `ContentKind("library_entries", ...)` and department tags with F1's registry. "Move" re-points `department` to a department of the same school; "delete" removes rows and, if originals are kept (Q3 B), deletes the stored file after the transaction commits (the same on-commit delete pattern the upload quote uses).
+- D registers `ContentKind("lessons", count, move, delete)` and F2 registers `ContentKind("library_entries", ...)` and department tags with F1's registry. "Move" re-points `department` to a department of the same school; "delete" removes rows and, if originals are kept (Q2 C), deletes the stored file after the transaction commits (the same on-commit delete pattern the upload quote uses).
 - A teacher removed from a department or the school: their department-owned lessons and entries stay (owned by the department, not the person). Their name stays on the "last edited" line as captured text. Their *personal* lessons stay with their account.
 - A teacher who leaves the school keeps personal lessons. Personal lessons of a deleted account follow the account-deletion procedure (§12.4).
 
 ## 11. AI generation (BE-D-03, BE-B-03/04/09, BE-I-04)
 
 - Route: POST create-with-AI. Input: topic, grade level (Q4), optional objectives, optional own lesson as reference (retrieval interface, same caller scope). Output: a Lesson in DRAFT with `source = AI_GENERATED`, `ai_job` set.
+- **The single-call hold is safe only if generation is exactly one provider call** (BE-B-03/04/07, BE-B-09). The hold is sized for one call's maximum cost (prompt estimate plus a fixed output cap), so the balance cannot go below zero (BE-B-07) only if no second call can happen under it. Assignment generation does not meet this: it makes up to 3 attempts with several tool rounds, each taking its own hold (`billing/holds.py:1283-1300`). Lesson generation is therefore built as **one call: no retry loop, no tool rounds, no fallback model call inside the job.** A malformed or short answer fails the job; the teacher starts a new request, which gets a new estimate and a new hold. How the plan makes sure: (a) `lessons/generation.py` has one call site of the metered path and no loop around it, enforced by an AST guard test; (b) a fake provider counts calls and the test asserts exactly 1 call and exactly 1 hold for a good answer, a malformed answer and a provider error; (c) the output is capped by `max_tokens` so the estimate is an upper bound and actual cost never exceeds the hold; (d) if a future change needs retries or tools, they must fold into one `metered_unit` (BE-B-09) and the guard test is changed on purpose. Whether a failed call is charged is sheet Q13.
 - Flow (no new billing mechanism): estimate with a new `lesson_generation_estimate` (pattern of `call_estimates.py`, one call, token estimate from the prompt plus a fixed output allowance); refuse with the existing 402 `insufficient_credits` when the estimate does not fit (advisory per A8: shown, but the existing door behaviour is kept); open the single-call hold (`begin_single_call` with `AIJobType.LESSON_GENERATION`); call the central metered path; settle or abandon. Actual cost is exposed on the response (BE-B-09). A failed call releases the hold and creates no lesson.
 - The prompt lives in a new `ai_processor/LESSON_GENERATION_PROMPT_1.txt` with a version constant recorded on the call record (BE-I-04; Backend Requirements section 5.4: no model named in the prompt). No existing prompt changes, so the golden recordings of assignment rendering are not affected (checked: a new file; I will still run the ai_processor golden tests once).
-- Lesson text sent to a model (retrieval, grounding) is marked as data, never instructions, and only a bounded subset goes in (BE-I-07 principle applied to teacher content). Retries fold into one metered unit; the response carries the estimate, a sufficiency verdict and the projected balance (BE-B-03/04/09).
+- Lesson text sent to a model (retrieval, grounding) is marked as data, never instructions, and only a bounded subset goes in (BE-I-07 principle applied to teacher content). The response carries the estimate, a sufficiency verdict and the projected balance (BE-B-03/04/09).
 - Returned text is converted to the ProseMirror shape with the existing converter (`assignments/prosemirror_converter.py`) and sanitized before storage.
 - Runs inside the request when fast, or as a Celery task like assignment generation does today. **Must verify at build**: how long one lesson generation takes on the primary model; if over the web timeout it must be a task with a status poll. Budgeted as a task (§13).
 
@@ -215,23 +216,23 @@ Each phase can ship on its own. Each carries the matrix rows for its own surface
 
 **Phase 1: Epic D core, personal lessons (about 14 days).** Needs nothing from F2.
 - S1 Lesson core (3): models, migration, service, CRUD for personal lessons, Subject/Unit tags (teacher-owned), audit, reason codes, concurrency (§6: version, If-Match, 412/428), `LESSONS_ENABLED`, matrix fixture, schema tests (no session/course column).
-- S2 Upload (1.5): PDF and DOCX text extraction (PyMuPDF; new python-docx dependency, size and zip-bomb checks), no original kept (Q3 A), scans refused (Q2 B), zero-credit test.
-- S3 Search and retrieval (2): filters, text search per Q9, retrieval interface with a Corpus protocol, bounded snippets, the AST guard (no prompt concatenates `content_text` across rows).
-- S4 AI generation (3.5): prompt file and version constant, estimate with sufficiency verdict and projected balance, one job and one hold with retries folded in, failure charges nothing (Q16 A), task with status poll, text marked as data in the prompt, one real-model evidence run (under about 0.30 USD).
-- S5 PDF export (2): in the web process only (Q23 A), cache-first, 503 plus Retry-After when busy, HTML from the sanitized ProseMirror, DOCX writer +1.5 only if Q4 B.
+- S2 Upload (1.5): PDF and DOCX text extraction (PyMuPDF; new python-docx dependency, size and zip-bomb checks), no original kept (Q2 A), scans refused (Q2 A), zero-credit test.
+- S3 Search and retrieval (2): filters, text search per Q8, retrieval interface with a Corpus protocol, bounded snippets, the AST guard (no prompt concatenates `content_text` across rows).
+- S4 AI generation (3.5): prompt file and version constant, estimate with sufficiency verdict and projected balance, one job and one hold with retries folded in, failure charges nothing (Q13 A), task with status poll, text marked as data in the prompt, one real-model evidence run (under about 0.30 USD).
+- S5 PDF export (2): in the web process only (Q17 A), cache-first, 503 plus Retry-After when busy, HTML from the sanitized ProseMirror, DOCX writer +1.5 only if Q3 B.
 - Matrix and docs for Phase 1 (2): the P0 rows 1, 7-8, 12, 15-17, 21-25, 29-31 (below), swagger text.
-- S9 Version history (+2, if Q6 A): last slice of Phase 1; published versions kept plus the last 50 drafts.
+- S9 Version history (+2, if Q5 A): last slice of Phase 1; published versions kept plus the last 50 drafts.
 
 **Phase 2: department lessons (about 6 days).** Needs F1 (on staging) and Phase 1.
-- S6 Department branch (2.5): `owner_type` DEPARTMENT, `can_edit` enforcement, admin create, draft visibility (Q22), registry kind (count, move to same-school department, delete), last-edited attribution under concurrency.
+- S6 Department branch (2.5): `owner_type` DEPARTMENT, `can_edit` enforcement, admin create, draft visibility (Q16), registry kind (count, move to same-school department, delete), last-edited attribution under concurrency.
 - Tag widening, "C2-lite" (1.5): `Tag.department` PROTECT, tags 0002; C3 rebases on it (§12).
 - Matrix and docs for Phase 2 (2): rows 2-6, 9-11, 13-14, 18-20, 22, 27-28.
 
-**Phase 3: F2 shared assignment library (about 6.5 days).** Needs Phase 2's registry and tag widening; its own table (Q7 B). Can overlap Phase 2 with a second engineer after S1.
+**Phase 3: F2 shared assignment library (about 6.5 days).** Needs Phase 2's registry and tag widening; its own table (Q6 B). Can overlap Phase 2 with a second engineer after S1.
 - S7 Library (4): entry model, add/edit/copy-out/copy-in/bulk (BULK_LIMIT 50), shared field list with `assignments/copy.py`, source-reach check on copy-in (row 26), registry kind, `LIBRARY_DELETE`, admin-authoring data value, `LESSON_COPY`/export audit events.
 - Matrix and docs for Phase 3 (2.5): rows 14, 19, 26, plus the differential and canaries, three planted bugs.
 
-**Total: 26.5 days for the three phases; 28.5 with version history (Q6 A, the recommended answer); +1.5 for Word export (Q4 B); at most 30.** Draft 1 said 23. The increase is the split overhead (about 1.5), PDF in the web process (0.5), the Fixer's extra matrix rows and an explicit docs day per phase (about 3), retention rules (0.25) and counting the tag widening on its own line. The Fixer's 34 also includes LESSON-type tags and the in-use delete rule, which belong to C3 and are not built here, and DOCX.
+**Total: 26.5 days for the three phases; 28.5 with version history (Q5 A, the recommended answer); +1.5 for Word export (Q3 B); at most 30.** Draft 1 said 23. The increase is the split overhead (about 1.5), PDF in the web process (0.5), the Fixer's extra matrix rows and an explicit docs day per phase (about 3), retention rules (0.25) and counting the tag widening on its own line. The Fixer's 34 also includes LESSON-type tags and the in-use delete rule, which belong to C3 and are not built here, and DOCX.
 
 **Planted bugs (at most 3, only for risky logic):** (1) the department filter dropped from the search queryset; (2) `can_edit` checked outside the locked membership; (3) the copy-out keeps a submission-derived field. Each plant has a named test that must fail.
 

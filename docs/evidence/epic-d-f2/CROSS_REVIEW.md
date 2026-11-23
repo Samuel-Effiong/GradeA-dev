@@ -29,3 +29,12 @@ Verdicts are from the lead's side: agree, partly agree, disagree. "Plan" is `STE
 - STEP0_PLAN.md: draft 2 header, new §0 findings 11-13, §13 rewritten as three phases with a new estimate, §9 matrix extended to 31, §11 and §7.3 prompt-safety, §12 migration numbering, §16 risks.
 - OWNER_SHEET.md: one numbering Q1-Q24 (my 15 and the Fixer's 16 with duplicates dropped), wording W1, W3, W5, W19 changed, W20 added.
 - SPEC_CONFLICTS.md: C-13 (PDF vs gevent) and G-21 to G-23.
+
+## Draft 3 (settles the Fixer's cross-review of draft 1, 7580cb26e section 12)
+Question numbers in the sections above are draft-2 numbers; the sheet is now 18 questions. Mapping from draft 2: Q2+Q3 became Q2; Q4-Q13 became Q3-Q12 (Q14, admin sees personal lessons, was dropped: BE section 5.2 decides it); Q15+Q16+Q17 became Q13; Q18 became Q14; Q19+Q20+Q21 became Q15; Q22 became Q16; Q23 became Q17; Q24 became Q18.
+- (3) **ACCEPT.** A restricted member's write is 403 `DEPARTMENT_EDIT_RESTRICTED` (BE-F-07, FR-F-07); a non-member stays 404. Plan §9 and P0 #9, #19.
+- (4) **ACCEPT.** CL-A5 is one confirmation line, Q7; no approval columns are planned unless the owner says B. Conflict C-1 reworded.
+- (5) **FIXED.** The admin rule is now one rule in plan §9 and sheet Q12 A: department lessons read/add/edit (BE-F-05); library read, remove, add only when the setting is on, no edit, no copy-out.
+- (7) **ACCEPT.** Plan §11: generation is exactly one provider call, no retry or tool loop; AST guard plus a call-count test (BE-B-03/04/07/09).
+- (8) **ACCEPT.** Plan §4.3 and sheet Q5/Q18: every published version plus the last 50 drafts, no row on autosave, each row capped at 500 KB (BE-D-07).
+- Question count: 24 down to 18, by merging questions about one thing (files and originals; the three AI money points; the three "when a teacher leaves" points) and dropping one the spec already answers.

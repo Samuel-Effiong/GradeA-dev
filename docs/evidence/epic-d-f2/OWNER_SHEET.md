@@ -1,6 +1,6 @@
 # Lessons and the department shared library: questions and wording for the owner
 
-These are all the questions in one place. Each says what it means, where the answer comes from (the Backend Requirements, or "the spec is silent" when it is our own inference), the options and what each one costs, and what we recommend. You can answer in one reply, for example "Q1 A, Q2 B, rest recommended". There are 24 questions; the ones we have no strong view on are Q9, Q11 and Q24.
+These are all the questions in one place. Each says what it means, where the answer comes from (the Backend Requirements, or "the spec is silent" when it is our own inference), the options and what each one costs, and what we recommend. You can answer in one reply, for example "Q1 A, Q2 B, rest recommended". There are 18 questions; the ones we have no strong view on are Q8, Q10 and Q18.
 
 The plan is in `STEP0_PLAN.md`. In short: lessons (a teacher's own, or a department's) with upload, AI creation, copy, search, PDF; and the department's shared assignment library. Delivered in three parts (personal lessons, department lessons, the shared library). About 28.5 working days with our recommendations, 2 less without version history, 1.5 more with Word export.
 
@@ -15,25 +15,16 @@ Options:
 - C. Both buttons ("Add a copy to the department" and "Move to the department").
 Recommendation: A. It matches the "no residual reference" rule for copies (BE-D-06) and nobody loses their own work by mistake.
 
-
-**Q2. Which files can a teacher upload as a lesson?**
-What it means: upload costs no AI credits (BE-D-03), so we can only read text from files without AI. Text PDFs and Word files can be read for free. Scanned PDFs and photos cannot.
-Spec basis: BE-D-02 says "upload of an existing lesson document"; BE-D-03 says upload is zero-credit. The spec is silent on file types.
+**Q2. Which files can a teacher upload as a lesson, and do we keep the original file?**
+What it means: upload costs no AI credits (BE-D-03), so we can only read text from files without AI. Text PDFs and Word files can be read for free; scans and photos cannot. Separately, after upload we always keep the lesson's text; we could also keep the file itself for a "download original" link. Kept files use Cloudinary storage on the Free plan, which is one pooled allowance for storage, bandwidth and transformations; it only grows, and copies and versions multiply it.
+Spec basis: BE-D-02 ("upload of an existing lesson document") and BE-D-03 (zero-credit). The spec is silent on file types and on keeping the original.
 Options:
-- A. PDF only.
-- B. PDF and Word (.docx). Scans and photos are refused with a clear message.
-- C. PDF, Word and images. Files we cannot read are kept and marked "no searchable text" (needs Q3 option B).
-Recommendation: B. It follows from Q3: if we do not keep the original file, there is nothing to store for a scan. File size stays at the current 10 MB limit. A scan could later be offered as a separate, paid AI read.
+- A. PDF and Word (.docx); keep only the text; scans and photos are refused with a clear message. A scan could later be offered as a separate paid AI read.
+- B. PDF only, keep only the text.
+- C. PDF, Word and images, keep the original file; files we cannot read are kept and marked "no searchable text".
+Recommendation: A. File size stays at the current 10 MB limit.
 
-**Q3. Do we keep the original file a teacher uploads?**
-What it means: after upload we always keep the lesson's text. We could also keep the file itself, for a "download original" link.
-Spec basis: BE-D-02 says both creation paths end as the same stored lesson; the spec is silent on keeping the original.
-Options:
-- A. Keep only the text. PDF downloads are rebuilt from it.
-- B. Also keep the original. It uses Cloudinary storage on the Free plan, which is one pooled allowance for storage, bandwidth and transformations; it only grows, and copies and versions multiply it.
-Recommendation: A.
-
-**Q4. Do lessons need Word (.docx) export now, or is PDF enough?**
+**Q3. Do lessons need Word (.docx) export now, or is PDF enough?**
 What it means: the PDF export reuses the engine already used for assignments. Word export needs a new library and a converter we write ourselves; complex layouts may not match exactly.
 Spec basis: BE-D-09 says "Support export to PDF and DOCX". The architecture notes (X-9) recommend PDF first and Word only if teachers need to edit the exported file, not just print it.
 Options:
@@ -41,8 +32,7 @@ Options:
 - B. Both now (+1.5 days).
 Recommendation: A for the first release, then ask schools. If observation and evaluation forms are the main use, PDF is what they need.
 
-
-**Q5. Where does the grade level come from for AI lessons?**
+**Q4. Where does the grade level come from for AI lessons?**
 What it means: the requirement says AI generation "respects the teacher's grade-level setting". We looked through the whole code and there is no such setting for a teacher today.
 Spec basis: BE-D-03. The spec assumes the setting exists; it does not.
 Options:
@@ -51,19 +41,17 @@ Options:
 - C. No grade level; the teacher writes it in the topic.
 Recommendation: A. Smallest change that meets the requirement. B can follow when the front end has a settings screen.
 
-
-**Q6. Do we build draft/published and full version history in this release?**
+**Q5. Do we build draft/published and full version history in this release?**
 What it means: "draft or published" is a label on each lesson. Version history means every save is kept and a teacher can restore an earlier one. We always keep a version number and who/when last edited (needed to stop two people overwriting each other).
 Spec basis: BE-D-07 "Support draft and published states and retain version history". The requirements file marks it as "should", and the earlier plan listed it as a possible follow-up.
 Options:
 - A. Draft/published and history, with restore (+1.5 days).
 - B. Draft/published now; history and restore later.
 - C. Neither now.
-How much history: every published version is kept, plus the last 50 drafts (so storage stays small). Say if you want something else.
+How much history (BE-D-07 does not say): a version is saved when a lesson is published and when a teacher saves a draft on purpose; automatic saves in the same minutes by the same person replace each other instead of piling up. We keep every published version and the last 50 drafts, and each version is capped at the lesson size limit (see Q18), so the history of one lesson cannot grow without bound. Say if you want different numbers.
 Recommendation: A, as the last slice of the build, so it cannot delay the safety work. It protects shared department lessons from a bad edit, which is exactly where it matters.
 
-
-**Q7. How is a shared-library assignment stored?**
+**Q6. How is a shared-library assignment stored?**
 What it means: the library holds assignments, but today every assignment must belong to a course. A library entry has no course.
 Spec basis: the spec is silent. The architecture notes assumed we change assignments so a course can be empty. That is the open question 17 in the roadmap.
 Options:
@@ -71,16 +59,15 @@ Options:
 - B. Give the library its own table that holds a copy of the assignment content. Library entries then never appear in any course screen or grading path. We reuse the same field list as assignment copy so the two cannot drift.
 Recommendation: B. It protects the rule that a department gives access to nothing else (BE-F-10) by design, and leaves the most-used table alone. Cost is about the same.
 
-
-**Q8. Do additions to the shared library need an admin's approval?**
-What it means: an older founder checklist note said teachers submit and the admin approves. The requirements say members add directly. The F1 notes left this as an open item that blocks the library design, so we ask once to be sure.
-Spec basis: BE-F-08 (members add directly, the admin may not create) against checklist item CL-A5 (approval). BE-F-08 binds.
+**Q7. Do additions to the shared library need an admin's approval? (one-line confirmation)**
+What it means: an older founder checklist note (CL-A5) said teachers submit and the admin approves. The requirements say members add directly. We build what the requirements say and ask you only to confirm, because it was left open in the F1 notes.
+Spec basis: BE-F-08 (members add directly, the admin may not create) against CL-A5. BE-F-08 binds.
 Options:
-- A. Members add directly; the admin can restrict a member with the existing edit switch.
+- A. Confirmed: members add directly; the admin can restrict a member with the existing edit switch.
 - B. Additions wait for admin approval (a new approval step and screens; more days).
 Recommendation: A.
 
-**Q9. How should lesson search work?**
+**Q8. How should lesson search work?**
 What it means: search must work well with hundreds of lessons (FR-D-10). We can search titles only, or titles and the lesson text. We can also forgive typos, but that needs a database extension we have not checked on the live host.
 Spec basis: FR-D-10 lists "title, subject, unit and last-edited date". Searching the lesson text and typo tolerance are not in it.
 Options:
@@ -89,8 +76,7 @@ Options:
 - C. B, plus typo tolerance (needs the extension; we would check the host first).
 Recommendation: B.
 
-
-**Q10. What happens when two teachers edit the same lesson at the same time?**
+**Q9. What happens when two teachers edit the same lesson at the same time?**
 What it means: the second person to save would overwrite the first without knowing. The requirement is that this never happens silently.
 Spec basis: NFR-REL-08 (optimistic concurrency) and BE-F-06 ("without it, no teacher can tell whether the version in front of them is the one they wrote"). The behaviour on a conflict is not specified.
 Options:
@@ -98,8 +84,7 @@ Options:
 - B. Last save wins, with a note. (Not recommended: someone's work is lost.)
 Recommendation: A. The front end must build the "reload or save as new" choice; we will tell them.
 
-
-**Q11. Does a copy show where it came from?**
+**Q10. Does a copy show where it came from?**
 What it means: copies must have no link to the original (BE-D-06). We can still keep a record of "copied from" for people to read.
 Spec basis: BE-D-06 says no residual reference to the source. Whether a note is allowed is silent.
 Options:
@@ -107,8 +92,7 @@ Options:
 - B. A plain text note on the copy ("Copied from the Maths department").
 Recommendation: A. It keeps the copy fully independent; the log is enough for questions.
 
-
-**Q12. Who can delete a department lesson or a library entry?**
+**Q11. Who can delete a department lesson or a library entry?**
 What it means: members can add and edit, and the school admin can create lessons. Deleting shared content is a different level of risk.
 Spec basis: the spec is silent (BE-F-04 and BE-F-08 list add, edit and copy, never delete). Deleting is also missing from the activity log's list of actions today; we would add "Library entry removed".
 Options:
@@ -117,51 +101,24 @@ Options:
 - C. Only the school admin.
 Recommendation: B.
 
-
-**Q13. What can the school admin do in department lessons and the shared library?**
+**Q12. What can the school admin do in department lessons and the shared library?**
 What it means: the spec says the admin may not create assignments in the library for now, and that this must be easy to change later. What else may the admin do?
-Spec basis: BE-F-08, D-09. Reading and deleting by the admin are not mentioned.
+Spec basis: BE-F-08, D-09. Reading and deleting by the admin are not mentioned. (Whether an admin can see a teacher's own non-department lessons is not asked: section 5.2 says a teacher sees only their own data, so the answer is no.)
 Options:
-- A. Department lessons: read, add and edit (BE-F-05). Library: read and remove entries; add only when the setting is turned on (off now); no edit.
-- B. Read, edit and remove, not create.
-- C. Read only.
+- A. Department lessons: read, add and edit (BE-F-05). Library: read and remove entries, and add only when the setting is turned on (off now); no editing and no copying into a course (an admin has no courses).
+- B. As A, but the admin may also edit library entries.
+- C. Read only, in both places.
 Recommendation: A. The admin can tidy up the library without editing teachers' work. Allowing the admin to create later is a single stored setting, not a code change.
 
-
-**Q14. Can a school admin see a teacher's own (non-department) lessons?**
-What it means: a teacher's own lessons could be visible only to that teacher, or also to their school's admins.
-Spec basis: the spec is silent. Section 5.2 says a teacher sees only their own data.
+**Q13. What does AI lesson creation cost the teacher, and when?**
+What it means: three small points about money. (1) Before creating a lesson we estimate the cost; what if it is more than the balance? (2) If the AI fails and no lesson comes out, is the teacher charged? (3) When a school admin creates a department lesson with AI, whose credits pay?
+Spec basis: (1) BE-B-04 (show whether it is enough), assumption A8 (advisory), BE-B-05; nothing is lost because no lesson exists yet. (2) BE-B-05 and B-06; silent on failed generation. (3) BE-F-05 and section 5.3 (credits are never pooled), BE-H-07.
 Options:
-- A. Only the teacher.
-- B. The teacher and their school's admins.
-Recommendation: A.
+- A. (1) Refuse before spending, with the existing "There aren't enough AI credits" message. (2) Charge nothing when no lesson is produced. (3) The admin's own balance.
+- B. (1) Warn but let the teacher continue. (2) Charge for the call if it ran. (3) No AI creation for admins in Part 1. Each of the three can be changed on its own; say so in the answer.
+Recommendation: A for all three. It matches what teachers see today, and the amounts are small.
 
-**Q15. If the AI lesson would cost more than the teacher has, what happens?**
-What it means: before creating a lesson with AI we estimate the cost.
-Spec basis: BE-B-04 (show whether it is enough), assumption A8 (the estimate is advisory), BE-B-05 (never lose submitted work). Nothing is lost here because no lesson exists yet.
-Options:
-- A. Same as assignment AI today: refuse before spending, with the existing "There aren't enough AI credits" message.
-- B. Warn but let the teacher continue.
-Recommendation: A. It matches what teachers already see, and a lesson has no earlier work to protect.
-
-
-**Q16. If AI lesson creation fails, is the teacher charged for the AI work already done?**
-What it means: one generation can make several AI calls (with retries); one can fail after others ran.
-Spec basis: BE-B-05 and B-06 (never lose work); the spec is silent on failed generation.
-Options:
-- A. Charge nothing when no lesson is produced.
-- B. Charge for the AI calls that ran, as assignment generation does today.
-Recommendation: A. The amounts are small, and it matches "never blocked or lost".
-
-**Q17. Whose credits pay when a school admin creates a department lesson with AI?**
-What it means: admins have their own balance.
-Spec basis: BE-F-05 (admins may create department lessons); section 5.3 (credits are never pooled); BE-H-07.
-Options:
-- A. The admin's own balance.
-- B. No AI creation for admins in Part 1.
-Recommendation: A.
-
-**Q18. Department tags: build the small tag change inside this work?**
+**Q14. Department tags: build the small tag change inside this work?**
 What it means: tags on department lessons and library entries belong to the department so every member can reuse them. The tag feature does not support that yet.
 Spec basis: A3 (tags shared inside a department) and BE-C-02, BE-C-06 (tags must carry over on copy).
 Options:
@@ -169,33 +126,15 @@ Options:
 - B. Wait for a separate tag task first (delays this work).
 Recommendation: A.
 
-
-**Q19. What happens to a teacher's own lessons if they leave the school?**
-What it means: department lessons stay with the department. A teacher's personal lessons are theirs.
-Spec basis: BE-F-12 covers only department content. The spec is silent on personal lessons.
+**Q15. When a teacher leaves a department or the school, what stays with them?**
+What it means: three things. (1) Their own lessons (department lessons stay with the department). (2) Copies they took from a department or the library, which became their own. (3) The name shown as "last edited by" on department lessons they edited; we store the name as it was at the edit.
+Spec basis: BE-F-12 covers only department content; BE-G-06 (a copy is independent); BE-F-06. The spec is silent on the three points.
 Options:
-- A. They keep their personal lessons (they are never shared with the school).
-- B. They are copied to the school as a leaving step. (Not recommended; they may contain private material.)
-Recommendation: A.
+- A. (1) They keep their own lessons. (2) They keep their copies. (3) The name stays as it was at the edit.
+- B. Any of: (1) own lessons copied to the school (not recommended; may be private), (2) copies removed (contradicts "independent copy"), (3) show "Former member" instead of the name. Say which.
+Recommendation: A for all three. The name is history that other members already saw.
 
-
-**Q20. Does a teacher who leaves a department keep the copies they took from it?**
-What it means: a copy from the library or a department lesson becomes the teacher's own.
-Spec basis: BE-G-06 (a copy is independent); BE-F-12 covers only the department's own content.
-Options:
-- A. They keep their copies.
-- B. Copies taken from a department are removed when they leave.
-Recommendation: A. B would contradict "independent copy".
-
-**Q21. When the author of a department lesson has left, what name shows as "last edited by"?**
-What it means: we store the name as it was at the edit.
-Spec basis: BE-F-06; F1 left this to D.
-Options:
-- A. The name as it was at the edit.
-- B. "Former member".
-Recommendation: A. It is history, and other members already saw that name.
-
-**Q22. Can department members see each other's drafts?**
+**Q16. Can department members see each other's drafts?**
 What it means: lessons are draft or published.
 Spec basis: BE-D-07 (states); BE-F-04 (members access and edit department lessons). Silent on drafts.
 Options:
@@ -203,7 +142,7 @@ Options:
 - B. Only the author sees a draft until it is published.
 Recommendation: A. It is a shared editing surface, and "last edited by" shows who is working on it.
 
-**Q23. Where do lesson PDFs get made?**
+**Q17. Where do lesson PDFs get made?**
 What it means: our PDF maker cannot run on the background worker that Railway uses (it refuses to start there, on purpose, because it broke the worker before). Assignment PDFs already render in the website service.
 Spec basis: BE-D-09; the worker decision of 2026-11-23.
 Options:
@@ -211,10 +150,10 @@ Options:
 - B. Add a small separate worker service just for PDFs (an extra monthly cost; the owner ruled this out for quotes).
 Recommendation: A.
 
-**Q24. Limits.**
+**Q18. Limits.**
 What it means: safety limits so one account cannot overload the system.
 Spec basis: silent.
-Options and recommendation: one file per lesson up to the upload size limit; up to 2,000 lessons per teacher and 2,000 library entries per department; a copy of up to 50 assignments at once (the same as assignment bulk copy today). If a limit is reached, the teacher sees W15. These are generous; the real limit people feel is the 10 MB file size.
+Options and recommendation: one file per lesson up to the upload size limit; lesson text up to 500 KB (which also caps each saved version); up to 2,000 lessons per teacher and 2,000 library entries per department; a copy of up to 50 assignments at once (the same as assignment bulk copy today). If a limit is reached, the teacher sees W15. These are generous; the real limit people feel is the 10 MB file size.
 
 ## Wording to approve
 
@@ -229,7 +168,7 @@ Each item says where the person sees it and gives the exact words. Please say "a
 **W7. When a save arrives from an out-of-date screen.** The teacher sees: This lesson has changed. Reload it and try again.
 **W8. When a school admin tries to add an assignment to the shared library.** The admin sees: School admins can't add assignments to the shared library. Ask a teacher in the department to add it.
 **W9. When AI cannot create the lesson.** The teacher sees: We couldn't create the lesson. You weren't charged. Try again.
-**W10. When the AI cost is more than the balance.** The existing message is used: "There aren't enough AI credits to do this. Top up your credits, then try again." (Only needed if you choose Q15 B, which would need its own wording.)
+**W10. When the AI cost is more than the balance.** The existing message is used: "There aren't enough AI credits to do this. Top up your credits, then try again." (Only needed if you choose Q13 B part 1, which would need its own wording.)
 **W11. After copying a lesson.** The teacher sees: Copy created. It's saved as a draft in your lessons.
 **W12. After adding to a department.** The teacher sees: Added to the {department} department.
 **W13. After copying a library assignment to a course.** The teacher sees: Copied to your course as a draft assignment.
@@ -246,4 +185,4 @@ Screen texts (empty states, delete confirmation, success messages not listed) ar
 
 ## Time
 
-About 28.5 working days with the recommended answers, in three parts: personal lessons about 14, department lessons about 6, shared library about 6.5 (26.5 in all), plus 2 for version history if Q6 A. Word export (Q4 B) adds 1.5. The safety tests are the long part (about 7 days spread over the three parts). Details in `STEP0_PLAN.md` section 13; the point-by-point comparison with the independent review is in `CROSS_REVIEW.md`.
+About 28.5 working days with the recommended answers, in three parts: personal lessons about 14, department lessons about 6, shared library about 6.5 (26.5 in all), plus 2 for version history if Q5 A. Word export (Q3 B) adds 1.5. The safety tests are the long part (about 7 days spread over the three parts). Details in `STEP0_PLAN.md` section 13; the point-by-point comparison with the independent review is in `CROSS_REVIEW.md`.
