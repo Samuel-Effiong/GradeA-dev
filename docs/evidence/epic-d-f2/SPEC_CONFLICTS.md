@@ -39,3 +39,7 @@ Rule: the Backend Requirements PDF (the founder's document) binds over 01a, 03, 
 - **G-18. Retrieval interface consumers.** E4 and H will call it; neither exists yet. Built and tested alone.
 - **G-19. Docs numbering.** 03_architecture sections cited by NFRs as "§3.4/§3.5" do not exist (F1 G-17). Not used.
 - **G-20. Frontend dependency.** The 412 conflict flow, the "Created with AI" label, and the notices W1/W2 need front-end work. Not a backend requirement but needs flagging to the SM.
+- **C-13. BE-D-09 "export to PDF" vs the deployed worker.** The renderer refuses gevent; Railway's worker is gevent. PDF renders in the web process (Q23).
+- **G-21. Keeping the original upload.** Silent. Q3.
+- **G-22. Who may see a teacher's personal lessons beyond the teacher.** Silent. Q14.
+- **G-23. Draft visibility inside a department.** Silent. Q22.
