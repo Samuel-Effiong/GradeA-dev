@@ -4,6 +4,12 @@ These are all the questions in one place. Each says what it means, where the ans
 
 The plan is in `STEP0_PLAN.md`. In short: lessons (a teacher's own, or a department's) with upload, AI creation, copy, search, PDF; and the department's shared assignment library. Delivered in three parts (personal lessons, department lessons, the shared library). About 28.5 working days with our recommendations, 2 less without version history, 1.5 more with Word export.
 
+## Owner answers (2026-11-28)
+
+Q1 A (copy). Q2 A, revised after research (research/UPLOAD_HANDLING.md, US_LESSON_PRACTICE.md): keep the uploaded lesson as written with its formatting (headings, lists, tables, bold), no fixed sections and no AI; PDF and Word only; pictures not imported in v1; scans refused (W5); +2 days. Q3 B (Word export now, +1.5 days). Q4 A, revised after research (research/AI_LESSON_CREATION.md): a short create-with-AI form (required Topic and Grade level; optional Subject, Lesson length, What students should learn, Standards, Build on one of my lessons, Anything else?), single grades K, 1-12, Higher education, pre-filled from the teacher's last choice; AI output in 11 fixed sections. Q5 A. Q6 B. Q7 A. Q8 B. Q9 A. Q10 A. Q11 B. Q12 A. Q13 A (all three). Q14 A (department tags built here; C2 folded into D/F2). Q15 A (all three). Q16 B (only the author sees a draft). Q17 A. Q18 approved.
+
+Estimate with these answers: about 32 working days (28.5 + 1.5 Word export + 2 formatted upload). Build waits for wording approval and the owner's explicit go.
+
 ## Questions
 
 **Q1. How does a teacher share a personal lesson with a department?**
@@ -179,7 +185,11 @@ Each item says where the person sees it and gives the exact words. Please say "a
 **W18. A label for AI lessons in lists.** The teacher sees: Created with AI. Uploaded lessons show: Uploaded.
 **W19. When the PDF cannot be made right now (busy).** We reuse the wording assignment downloads show today, to be confirmed at build. The lesson page asks the teacher to try again in a few seconds.
 
-**W20. A label for draft lessons in a department list.** Members see: Draft, last edited by {name}.
+**W20. A label for draft lessons (Q16 B: only the author sees a draft).** The author sees: Draft.
+**W21. After uploading a file that had pictures.** The teacher sees: Pictures in your file weren't imported. Add them in the editor if you need them.
+**W22. Create-with-AI form labels.** Topic; Grade level; Subject; Lesson length (minutes); What students should learn; Standards; Build on one of my lessons; Anything else?. Grade level choices: Kindergarten, Grade 1 to Grade 12, Higher education.
+**W23. When the topic is too short.** The teacher sees: The topic is too short. Write at least 3 characters.
+**W24. Section headings in every AI lesson.** Overview; Learning objectives; Success criteria; Key vocabulary; Materials and preparation; Lesson steps; Support for different learners; Check for understanding; Homework or follow-up; Teacher notes. (The title is written by the AI.) Each objective starts "Students will be able to".
 
 Screen texts (empty states, delete confirmation, success messages not listed) are approved with the screens, as before.
 
