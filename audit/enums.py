@@ -97,6 +97,8 @@ class AuditAction(models.TextChoices):
     LIBRARY_ADD = "LIBRARY_ADD", "Library item added"
     LIBRARY_EDIT = "LIBRARY_EDIT", "Library item edited"
     LIBRARY_COPY = "LIBRARY_COPY", "Library item copied"
+    # D/F2 S7 (Q11 B): label W16, owner-approved 2026-11-28.
+    LIBRARY_DELETE = "LIBRARY_DELETE", "Library assignment removed"
     ADMIN_ACTION = "ADMIN_ACTION", "Admin action"
     DATA_EXPORT = "DATA_EXPORT", "Data export"
     # NFR-CMP-04: a student's data erased, in full or from a teacher's
@@ -370,6 +372,28 @@ class ReasonCode(models.TextChoices):
     LESSON_LIMIT_REACHED = "LESSON_LIMIT_REACHED", "Lesson limit reached"
     LESSON_TOO_LARGE = "LESSON_TOO_LARGE", "Lesson too long"
     LESSON_TOO_MANY_TAGS = "LESSON_TOO_MANY_TAGS", "Too many tags on a lesson"
+    # D/F2 S7: the shared library (Q11 B, Q12 A, Q18).
+    LIBRARY_EDIT_CONFLICT = (
+        "LIBRARY_EDIT_CONFLICT",
+        "Library assignment saved from an old version",
+    )
+    LIBRARY_VERSION_REQUIRED = (
+        "LIBRARY_VERSION_REQUIRED",
+        "Library assignment save without a version",
+    )
+    LIBRARY_DELETE_NOT_ALLOWED = (
+        "LIBRARY_DELETE_NOT_ALLOWED",
+        "Library assignment removal not allowed",
+    )
+    LIBRARY_ADMIN_MAY_NOT_ADD = (
+        "LIBRARY_ADMIN_MAY_NOT_ADD",
+        "School admin may not add to the library",
+    )
+    LIBRARY_ADMIN_MAY_NOT_EDIT = (
+        "LIBRARY_ADMIN_MAY_NOT_EDIT",
+        "School admin may not edit the library",
+    )
+    LIBRARY_LIMIT_REACHED = "LIBRARY_LIMIT_REACHED", "Library limit reached"
     # Upload quote (plan rev 3 section 3): what an upload will cost, asked
     # before anything is processed. Wording approved by the owner, 2026-11-20
     # (docs/evidence/upload-quotes/WORDING.md).

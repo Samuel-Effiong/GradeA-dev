@@ -16,6 +16,7 @@ DEPARTMENTS_ENABLED is off.
 
 import importlib
 import uuid
+from datetime import timezone as dt_timezone
 
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
@@ -67,7 +68,8 @@ def body(response):
 
 
 def error(response):
-    return response.json()["error"]
+    """The coded body of an error response (F7, users/renderers.py)."""
+    return response.json()["error"]["field_errors"]
 
 
 class _Library(TestCase):
@@ -314,6 +316,14 @@ class EditTests(_Library):
         self.assertEqual(error(stale)["reason_code"], "LIBRARY_EDIT_CONFLICT")
         self.assertIn(
             "saved a newer version of this library assignment", stale.content.decode()
+        )
+        entry.refresh_from_db()
+        when = entry.last_edited_at.astimezone(dt_timezone.utc)
+        self.assertIn(  # owner answer B: UTC, as W6
+            when.strftime("at %-I:%M %p UTC on %b %-d, %Y."), stale.content.decode()
+        )
+        self.assertEqual(
+            error(stale)["params"]["time"], entry.last_edited_at.isoformat()
         )
         missing = self.patch(self.t1, entry, {"title": "B"})
         self.assertEqual(missing.status_code, 428)
@@ -566,6 +576,7 @@ class RegistryTests(_Library):
         # The target already holds an entry with the same title and content.
         models.LibraryEntry.objects.create(
             department=self.other_dept,
+            title=clash.title,
             **{name: getattr(clash, name) for name in copying.CONTENT_FIELDS},
             added_by_name="x",
             last_edited_by_name="x",

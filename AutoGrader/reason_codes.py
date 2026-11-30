@@ -48,6 +48,7 @@ from billing.errors import (
 )
 from departments import wording as dept_wording
 from lessons import wording as lesson_wording
+from library import wording as library_wording
 from tags import wording as tag_wording
 
 #: The keys a coded body adds next to "error". The renderer hides them from
@@ -835,6 +836,52 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         lesson_wording.TOO_MANY_TAGS,
         "",
         retryable=False,
+    ),
+    # D/F2 S7, the shared library. W8 and W15 owner-approved 2026-11-28,
+    # LB1-LB4 on 2026-11-30 (library/wording.py).
+    ReasonCode.LIBRARY_EDIT_CONFLICT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_412_PRECONDITION_FAILED,
+        library_wording.EDIT_CONFLICT,
+        "",
+        retryable=False,
+        params=frozenset({"name", "time", "version"}),
+    ),
+    ReasonCode.LIBRARY_VERSION_REQUIRED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_428_PRECONDITION_REQUIRED,
+        library_wording.VERSION_REQUIRED,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LIBRARY_DELETE_NOT_ALLOWED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        library_wording.DELETE_NOT_ALLOWED,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LIBRARY_ADMIN_MAY_NOT_ADD: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        library_wording.ADMIN_MAY_NOT_ADD,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LIBRARY_ADMIN_MAY_NOT_EDIT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        library_wording.ADMIN_MAY_NOT_EDIT,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LIBRARY_LIMIT_REACHED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        library_wording.LIMIT_REACHED,
+        "",
+        retryable=False,
+        params=frozenset({"limit"}),
     ),
     # Upload quote (plan rev 3 section 3). Wording APPROVED by the owner,
     # 2026-11-20 (docs/evidence/upload-quotes/WORDING.md). None names a file.
