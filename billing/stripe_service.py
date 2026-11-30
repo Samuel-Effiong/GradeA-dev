@@ -3644,6 +3644,7 @@ class StripeWebhookHandler:
         credit_requests.on_purchase_fulfilled(
             intent.credit_request_id or metadata.get("credit_request_id"),
             granted_teacher_ids=[d["teacher_id"] for d in fulfilled],
+            granted_blocks={d["teacher_id"]: d["blocks"] for d in fulfilled},
             intent=intent,
         )
         if refund_share:

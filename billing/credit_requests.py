@@ -280,11 +280,17 @@ def _email_admin_new(row):
     )
 
 
-def _email_teacher(row, kind, **fields):
+def _email_teacher(row, kind, n=None, **fields):
+    """`n` defaults to the blocks asked for (declined, closed: "your request
+    for {n}"); granted passes the blocks actually given."""
     _email(
         row.teacher.email,
         text(f"{kind}_subject"),
-        text(f"{kind}_body", n=row.requested_blocks, **fields),
+        text(
+            f"{kind}_body",
+            n=row.requested_blocks if n is None else n,
+            **fields,
+        ),
     )
 
 
@@ -476,13 +482,22 @@ def on_purchase_fulfilled(
     offline_request=None,
     actor=None,
     close_reason=TEACHER_LEFT,
+    granted_blocks=None,
 ):
     """In the fulfilment's transaction (webhook, offline approval, super admin
     grant). Matched by credit_request_id, not only by the link, so a crash
     between approve's steps 1 and 4 still ends GRANTED (review r2 M-e);
     accepts PENDING or APPROVED. The teacher skipped at fulfilment: CLOSED,
     never PENDING. Every other open intent for the request is SUPERSEDED and
-    its checkout expired after commit (review r3 r3-a)."""
+    its checkout expired after commit (review r3 r3-a).
+
+    `granted_blocks` ({teacher id: blocks}, the grant's own numbers) gives
+    the blocks this teacher received; without it they come from the
+    purchase's allocations. GRANTED sets approved_blocks to it (empty, or
+    different when an earlier purchase was paid late: the teacher got what
+    was paid for, SM ruling 2026-11-30), the W2 email quotes it and the
+    audit event records it as `blocks`, with `requested_blocks` beside it
+    (beta bug fix, owner 2026-11-30)."""
     if not credit_request_id:
         return None
     row = (
@@ -499,7 +514,16 @@ def on_purchase_fulfilled(
     if offline_request is not None:
         link["offline_request"] = offline_request
     granted = str(row.teacher_id) in {str(t) for t in granted_teacher_ids}
+    given = None
     if granted:
+        given = _blocks_given(
+            row.teacher_id,
+            granted_blocks=granted_blocks,
+            intent=intent,
+            offline_request=offline_request,
+        )
+        if given is not None and row.approved_blocks != given:
+            link["approved_blocks"] = given
         moved = _move(row.pk, OPEN, status=CreditRequestStatus.GRANTED, note="", **link)
     else:
         moved = _move(
@@ -513,8 +537,23 @@ def on_purchase_fulfilled(
     if not moved:
         return None
     if granted:
-        _audit(AuditAction.CREDIT_REQUEST_DECIDE, row, actor=actor, decision="granted")
-        _email_teacher(row, "granted", admin=_name(row.decided_by or actor))
+        _audit(
+            AuditAction.CREDIT_REQUEST_DECIDE,
+            row,
+            actor=actor,
+            decision="granted",
+            **(
+                {"blocks": given, "requested_blocks": row.requested_blocks}
+                if given is not None
+                else {}
+            ),
+        )
+        _email_teacher(
+            row,
+            "granted",
+            n=given if given is not None else row.approved_blocks,
+            admin=_name(row.decided_by or actor),
+        )
         return CreditRequestStatus.GRANTED
     _audit(
         AuditAction.CREDIT_REQUEST_DECIDE,
@@ -525,6 +564,28 @@ def on_purchase_fulfilled(
     )
     _email_teacher(row, "closed", school=row.license_subscription.school.name)
     return CreditRequestStatus.CLOSED
+
+
+def _blocks_given(
+    teacher_id, *, granted_blocks=None, intent=None, offline_request=None
+):
+    """The blocks this teacher received in the purchase: the grant's own
+    numbers, else the checkout intent's allocations, else the offline
+    request's fulfilled (then requested) allocations. Never requested_blocks.
+    None when no purchase record names the teacher."""
+    key = str(teacher_id)
+    sources = [granted_blocks]
+    if intent is not None:
+        sources.append(intent.allocations)
+    if offline_request is not None:
+        sources.append(offline_request.fulfilled_allocations)
+        sources.append(offline_request.allocations)
+    for source in sources:
+        if isinstance(source, list):
+            source = {str(d.get("teacher_id")): d.get("blocks") for d in source}
+        if source and source.get(key) is not None:
+            return int(source[key])
+    return None
 
 
 def _supersede_other_intents(request_pk, keep=None):
