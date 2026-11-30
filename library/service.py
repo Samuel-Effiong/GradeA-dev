@@ -18,6 +18,7 @@ import hashlib
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.http import Http404
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -97,6 +98,11 @@ def require_member_edit(actor, department):
     """Inside a transaction: lock the membership row and refuse a restricted
     member (W10). Only called for a live member (access already said so)."""
     if not access.member_may_edit(actor, department, lock=True):
+        # P0 row 10: a member removed since the view's check is no longer a
+        # member: the house 404, as for any non-member (lessons do the same).
+        live = access.dept_access.live_memberships(actor)
+        if not live.filter(department_id=department.pk).exists():
+            raise Http404(access.DEPARTMENT_NOT_FOUND)
         raise CodedError("DEPARTMENT_EDIT_RESTRICTED")
 
 

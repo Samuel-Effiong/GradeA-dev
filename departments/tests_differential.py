@@ -50,6 +50,45 @@ from departments.tests_matrix_fixture import (
 )
 
 flag_on = override_settings(DEPARTMENTS_ENABLED=True)
+lessons_on = override_settings(LESSONS_ENABLED=True)
+
+#: D/F2: a string in A's and T1's personal lessons and in D2's lesson; none
+#: may ever reach B, before or after B joins D1 (P0 rows 2, 3, 21).
+LESSON_CANARY = "CANARY-lesson-9c41"
+
+
+def _doc(text):
+    return {
+        "type": "doc",
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}],
+    }
+
+
+def add_lessons(w):
+    """Personal lessons for T5 (A) and T1, and a published lesson in D2 (A is
+    a member, B never is). Returns their ids by label."""
+    from lessons import service
+
+    def make(actor, owner=None, publish=False):
+        lesson = service.create_lesson(
+            actor,
+            title=f"{LESSON_CANARY} plan",
+            content=_doc(LESSON_CANARY),
+            source="UPLOAD",
+            owner=owner,
+        )
+        if publish:
+            lesson = service.update_lesson(
+                lesson, actor, expected_version=1, status="PUBLISHED"
+            )
+        return lesson.pk
+
+    return {
+        "a": make(w.t5),
+        "t1": make(w.t1),
+        "d2": make(w.t5, owner=w.d2, publish=True),
+    }
+
 
 #: Every readable route at staging e8fc8cc99 plus the four F1 routes and the
 #: two readable upload quote routes.
@@ -258,10 +297,13 @@ class D0Differential(TestCase):
     w: Any
     world = staticmethod(build_world)
 
+    lessons: dict
+
     @classmethod
     def setUpTestData(cls):
-        with override_settings(DEPARTMENTS_ENABLED=True):
+        with override_settings(DEPARTMENTS_ENABLED=True, LESSONS_ENABLED=True):
             cls.w = cls.world()
+            cls.lessons = add_lessons(cls.w)
 
     def setUp(self):
         cache.clear()
@@ -269,15 +311,25 @@ class D0Differential(TestCase):
         patcher = patch("celery.app.task.Task.apply_async")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # D/F2: with departments off (the test default) joining D1 could not
+        # change anything, and the comparison would prove nothing.
+        self.enterContext(flag_on)
+        self.enterContext(lessons_on)
         self.a = self.w.data["t5"]
         self.colleague = self.w.data["t1"]
         self.b = self.w.t4
 
     def id_pools(self):
-        return [
-            object_ids(self.a, allocation_id(self.a.teacher)),
-            object_ids(self.colleague, allocation_id(self.colleague.teacher)),
-        ]
+        a = object_ids(self.a, allocation_id(self.a.teacher))
+        colleague = object_ids(self.colleague, allocation_id(self.colleague.teacher))
+        # D/F2: personal lessons, and a lesson of D2 (B joins D1 only).
+        a.update(lesson=self.lessons["a"], department_lesson=self.lessons["d2"])
+        colleague["lesson"] = self.lessons["t1"]
+        return [a, colleague]
+
+    def assertNoCanary(self, snapshot, what):
+        leaked = [url for url, (_, body) in snapshot.items() if LESSON_CANARY in body]
+        self.assertEqual(leaked, [], f"{what}: lesson text reached {leaked[:10]}")
 
     def urls(self):
         urls = []
@@ -335,6 +387,9 @@ class D0Differential(TestCase):
         student_before = self.cold_and_warm(self.w.st, urls)
         helpers_before = self.access_helpers(self.b)
 
+        self.assertGreater(sum("/lessons/" in url for _, url in urls), 10)
+        self.assertNoCanary(before, "B before")
+        self.assertNoCanary(student_before, "student")
         membership = add_member(self.w.d1, self.b, can_edit=False)
         self.assertSame(before, self.cold_and_warm(self.b, urls), "restricted member")
         self.assertEqual(self.access_helpers(self.b), helpers_before)
@@ -354,6 +409,8 @@ class D0Differential(TestCase):
             ("student-submission-detail", "submission"),
             ("topic-detail", "topic"),
             ("student-course-detail", "enrollment"),
+            ("lesson-detail", "lesson"),
+            ("lesson-detail", "department_lesson"),
         ):
             with self.subTest(route=name):
                 pk = self.id_pools()[0][kind]
@@ -389,8 +446,25 @@ class D0DepartmentRoutesColdWarm(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        with override_settings(DEPARTMENTS_ENABLED=True):
+        with override_settings(DEPARTMENTS_ENABLED=True, LESSONS_ENABLED=True):
             cls.w = build_world()
+            # D/F2 row 22: something to show in D1's lesson and library lists.
+            from lessons import service as lessons_service
+            from library import service as library_service
+
+            lesson = lessons_service.create_lesson(
+                cls.w.t1,
+                title="Matrix lesson",
+                content=_doc("x"),
+                source="UPLOAD",
+                owner=cls.w.d1,
+            )
+            lessons_service.update_lesson(
+                lesson, cls.w.t1, expected_version=1, status="PUBLISHED"
+            )
+            library_service.create_entry(
+                cls.w.t1, cls.w.d1, title="Matrix entry", fields={}
+            )
 
     def setUp(self):
         cache.clear()
@@ -398,6 +472,7 @@ class D0DepartmentRoutesColdWarm(TestCase):
         patcher = patch("celery.app.task.Task.apply_async")
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.enterContext(lessons_on)
 
     def actors(self):
         w = self.w
@@ -408,9 +483,12 @@ class D0DepartmentRoutesColdWarm(TestCase):
 
         urls = [reverse("departments-mine")]
         for department in (self.w.d1, self.w.d2, self.w.d3):
-            urls.append(
-                reverse("departments-roster", kwargs={"department_id": department.id})
-            )
+            for name in (
+                "departments-roster",
+                "department-lesson-list",
+                "department-library-list",
+            ):
+                urls.append(reverse(name, kwargs={"department_id": department.id}))
         return urls
 
     def read(self, user):
