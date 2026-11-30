@@ -54,7 +54,6 @@ def valid_plan_payload(**overrides):
         "tier": PlanTier.PRO,
         "monthly_credits": 500,
         "carry_over_percent": 20.00,
-        "carry_over_max": 200,
         "carry_over_expiry_months": 2,
         "overage_block_size": 20,
         "overage_block_price": 10.00,

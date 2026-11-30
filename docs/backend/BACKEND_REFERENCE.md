@@ -370,7 +370,7 @@ assignment; re-submission **updates** the row.
 | --- | --- |
 | `PlanFeature` | **`key` is the primary key** (no surrogate). `label`, `is_gating_feature` — only `True` rows are enforced in code |
 | `PlanFeatureInclusion` | through-table: `plan` CASCADE, `feature` **PROTECT**, `included`, `display_order`; `unique_together(plan, feature)` |
-| `SubscriptionPlan` | `name` unique (from `PlanType`), `category` (INDIVIDUAL/LICENSE), `tier`, `interval` (MONTHLY/ANNUAL/NONE), Stripe `product_id`/`stripe_price_id`/`stripe_overage_price_id`, `price_cents`, `monthly_credits`, rollover (`carry_over_percent`, `carry_over_max`, `max_bank`, `carry_over_expiry_months`), overage (`overage_block_size`, `overage_block_price`, `max_overage_blocks`), display (`highlight`, `is_contact_sales`, `tagline`), `is_active` |
+| `SubscriptionPlan` | `name` unique (from `PlanType`), `category` (INDIVIDUAL/LICENSE), `tier`, `interval` (MONTHLY/ANNUAL/NONE), Stripe `product_id`/`stripe_price_id`/`stripe_overage_price_id`, `price_cents`, `monthly_credits`, rollover (`carry_over_percent`, `max_bank`, `carry_over_expiry_months`), overage (`overage_block_size`, `overage_block_price`, `max_overage_blocks`), display (`highlight`, `is_contact_sales`, `tagline`), `is_active` |
 
 `PLAN_TIER_HIERARCHY = [STANDARD, PRO, POWER]`; `get_tier_rank()` **raises `ValueError`** for a
 tier outside that list rather than silently ordering it.

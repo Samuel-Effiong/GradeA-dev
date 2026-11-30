@@ -185,6 +185,28 @@ def _claim_for_replay(event_row):
     return token if claimed else None
 
 
+def claim_for_manual_replay(event_row):
+    """
+    D11 (owner 2026-11-30): the claim `manage.py replay_stripe_events --apply`
+    takes before it runs a handler. The same conditional UPDATE as the
+    webhook and auto-replay claims (FAILED -> PROCESSING, fresh token), so a
+    Stripe redelivery racing the operator can't run the event a second time.
+    It does not count against MAX_AUTO_REPLAY_ATTEMPTS: a person chose it.
+    Returns the fencing token, or None when someone else holds the event.
+    """
+    token = timezone.now()
+    claimed = StripeEvent.objects.filter(
+        pk=event_row.pk, status=StripeEventStatus.FAILED
+    ).update(
+        status=StripeEventStatus.PROCESSING,
+        claimed_at=token,
+        handler_started_at=None,
+        attempts=F("attempts") + 1,
+        last_error="",
+    )
+    return token if claimed else None
+
+
 def replay_one(event_row):
     """Replay a single FAILED event if — and only if — it is allow-listed."""
     outcome, handler = classify(event_row)

@@ -75,7 +75,6 @@ def make_plan(
     category=PlanCategory.INDIVIDUAL,
     interval=BillingInterval.MONTHLY,
     carry_over_percent=0,
-    carry_over_max=0,
     carry_over_expiry_months=1,
     max_bank=None,
 ):
@@ -89,7 +88,6 @@ def make_plan(
         monthly_credits=monthly_credits,
         stripe_price_id=stripe_price_id,
         carry_over_percent=carry_over_percent,
-        carry_over_max=carry_over_max,
         carry_over_expiry_months=carry_over_expiry_months,
         max_bank=max_bank,
         is_active=True,
@@ -336,7 +334,6 @@ class SubscriptionUpgradeTestCase(TestCase):
             monthly_credits=30_000_000,
             stripe_price_id="price_pro_rollover",
             carry_over_percent=50,
-            carry_over_max=100_000_000,
             carry_over_expiry_months=1,
             max_bank=None,
         )

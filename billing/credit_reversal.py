@@ -230,10 +230,20 @@ def reverse_credits_for_payment(
     ledger_type,
     reference,
     metadata=None,
+    grant_rows=None,
+    live_buckets_only=False,
 ) -> ReversalOutcome:
     """
     Bring the total credits reclaimed for `payment_intent_id` up to
     `target_cumulative`, and no further.
+
+    `grant_rows`: the payment's grant rows when they don't carry its
+    PaymentIntent (a subscription invoice's monthly grants, D3). By default
+    they are looked up by the PaymentIntent.
+
+    `live_buckets_only`: take back only from buckets that can still be
+    spent. An expired bucket's leftover was already lost to expiry, so
+    taking it "back" would reclaim nothing real (D3).
 
     Expressed as a target rather than an amount so that repeated
     deliveries, out-of-order deliveries and a second cause acting on the
@@ -245,9 +255,10 @@ def reverse_credits_for_payment(
     if not payment_intent_id:
         return outcome
 
-    grant_rows = list(
-        grant_rows_for_payment(payment_intent_id).select_related("bucket")
-    )
+    if grant_rows is None:
+        grant_rows = list(
+            grant_rows_for_payment(payment_intent_id).select_related("bucket")
+        )
     outcome.granted = sum(row.amount for row in grant_rows)
     # Reclaimed AND already-recorded debt, across refunds and chargebacks
     # alike — see credits_settled_for_payment.
@@ -326,6 +337,12 @@ def reverse_credits_for_payment(
     # Pass 1 — proportional to what each bucket received, so a refund
     # spread over several teachers lands on them in the same shape the
     # purchase did.
+    if live_buckets_only:
+        buckets = {
+            bid: bucket
+            for bid, bucket in buckets.items()
+            if not bucket.is_processed and not bucket.is_expired()
+        }
     weights = [(bid, granted_by_bucket[bid]) for bid in bucket_ids if bid in buckets]
     shares = _allocate_proportionally(need, weights)
 

@@ -374,11 +374,6 @@ class SubscriptionPlan(models.Model):
         help_text="Percentage of unused credits to carry over (e.g. 25.00 for 25%)",
     )
 
-    carry_over_max = models.PositiveIntegerField(
-        default=0,
-        help_text="Maximum raw credits that can be carried over (display value × 1000)",
-    )
-
     max_bank = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -801,8 +796,12 @@ class CreditWallet(models.Model):
             "settled."
         ),
     )
-    overage_blocks_used = models.PositiveSmallIntegerField(
+    # D5 (owner 2026-11-30): an integer, not a smallint. School admins buy
+    # without a limit, and a license teacher past 32,767 blocks in a cycle
+    # made the grant fail.
+    overage_blocks_used = models.PositiveIntegerField(
         default=0,
+        db_default=0,
         help_text="Number of overage blocks used in the current billing cycle",
     )
 
@@ -1380,6 +1379,23 @@ class CreditBucket(models.Model):
     is_processed = models.BooleanField(
         default=False,
         help_text="True if the bucket has been handled by the expiry cleanup task",
+    )
+
+    # D1 (owner 2026-11-30): a removed teacher's OVERAGE is held, not
+    # forfeited. expires_at is set to the removal time, so every balance and
+    # spending path (all read "expires_at null or in the future") leaves it
+    # alone; this marker says it is held, so the Beat cleanup never expires
+    # it, and rejoining a license of this school restores it.
+    held_for_school = models.ForeignKey(
+        "classrooms.School",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="School whose license this overage waits for (D1); null when not held",
+    )
+    held_at = models.DateTimeField(
+        null=True, blank=True, help_text="When this overage was held (D1)"
     )
 
     class Meta:

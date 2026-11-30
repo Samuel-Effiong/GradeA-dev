@@ -28,12 +28,13 @@ from django.db.models import F, Q
 from django.template.loader import render_to_string
 from django.utils import timezone
 
-from audit.enums import ReasonCode
+from audit.enums import AuditAction, ReasonCode
 from AutoGrader.dispatch import safe_delay
 from AutoGrader.error_messages import describe_user_error, stripe_error_label
 from AutoGrader.reason_codes import CodedError, coded_entry
 from AutoGrader.tasks import send_email_task
 from billing.errors import BillingRequestError
+from billing.license_admins import is_license_admin
 from classrooms.models import School
 from users.admin_power import holds_admin_power
 from users.mailerlite_service import queue_sync
@@ -203,7 +204,11 @@ class LicenseSubscriptionService:
     ADMIN_ANALYTICS_CREDITS_RAW = 5_000 * CONVERSION_FACTOR
 
     _OVERAGE_LOCK_TIMEOUT_SECONDS = 30
-    MAX_BLOCKS_PER_PURCHASE = 1000  # Defensive cap against fat-finger/typo purchase
+    # Defensive cap against a fat-finger/typo purchase, per purchase. D5
+    # (owner 2026-11-30): school admins have no overage LIMIT, and the plan's
+    # max_overage_blocks never applies to a license. This guard stays at 1000
+    # (owner 2026-11-30); None would lift it everywhere it is read.
+    MAX_BLOCKS_PER_PURCHASE: Optional[int] = 1000
 
     @staticmethod
     def _is_superadmin_actor(user) -> bool:
@@ -211,7 +216,9 @@ class LicenseSubscriptionService:
 
     @staticmethod
     def _is_license_school_admin_actor(license_sub: LicenseSubscription, user) -> bool:
-        return bool(license_sub.admin_user_id == user.id)
+        # D8 (owner 2026-11-30): any active school admin of the license's
+        # school, not only the named admin_user.
+        return is_license_admin(license_sub, user)
 
     @staticmethod
     def _overage_eligible_allocations_q(license_sub: LicenseSubscription):
@@ -252,10 +259,11 @@ class LicenseSubscriptionService:
         if total_blocks <= 0:
             raise BillingRequestError("total_blocks must be a positive integer.")
 
-        if total_blocks > LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE:
+        limit = LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE
+        if limit is not None and total_blocks > limit:
             raise BillingRequestError(
                 f"total_blocks ({total_blocks}) exceeds the maximum of "
-                f"{LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE} blocks "
+                f"{limit} blocks "
                 f"per purchase. Split this into multiple purchases if needed."
             )
 
@@ -1542,6 +1550,9 @@ class LicenseSubscriptionService:
 
         queue_sync(teacher)
 
+        # D1: overage this school held when the teacher left comes back.
+        LicenseSubscriptionService._restore_held_overage(license_sub, teacher)
+
         # 3. Ensure teacher's CreditWallet exists
         wallet, wallet_created = CreditWallet.objects.get_or_create(user=teacher)
         if wallet_created:
@@ -2048,8 +2059,33 @@ class LicenseSubscriptionService:
                 is_processed=False,
             )
         )
+        held = 0
         for bucket in buckets:
             bucket.expires_at = now
+            if (
+                bucket.bucket_type == CreditBucketType.OVERAGE
+                and bucket.total_credits > bucket.used_credits
+            ):
+                # D1 (owner 2026-11-30): paid overage is HELD for this
+                # school, not forfeited. Unspendable from now (expires_at),
+                # never expired by Beat (held_for_school), no EXPIRE row;
+                # rejoining this school's license restores it. A spent
+                # bucket has nothing to hold and is closed as before.
+                bucket.held_for_school_id = license_sub.school_id
+                bucket.held_at = now
+                bucket.save(
+                    update_fields=[
+                        "expires_at",
+                        "held_for_school",
+                        "held_at",
+                        "updated_at",
+                    ]
+                )
+                LicenseSubscriptionService._emit_overage_hold(
+                    teacher, bucket, license_sub.school_id, "held"
+                )
+                held += 1
+                continue
             bucket.save(update_fields=["expires_at", "updated_at"])
             SubscriptionService.expire_bucket(
                 bucket,
@@ -2061,11 +2097,68 @@ class LicenseSubscriptionService:
 
         # Ids only: the teacher's email here was a BE-A-04 PII leak.
         logger.info(
-            "Removed teacher %s from license %s. Expired %d credit buckets.",
+            "Removed teacher %s from license %s. Expired %d credit buckets, "
+            "held %d overage bucket(s).",
             teacher.id,
             license_sub.id,
-            len(buckets),
+            len(buckets) - held,
+            held,
         )
+
+    @staticmethod
+    def _emit_overage_hold(teacher, bucket, school_id, state):
+        """D1: the trace a hold or restore leaves, since neither writes a
+        ledger row. The existing CREDIT_TRANSACTION action; ids and amounts
+        only."""
+        from audit.context import current_request_actor
+        from audit.emitter import emit
+
+        emit(
+            AuditAction.CREDIT_TRANSACTION,
+            actor=current_request_actor(),
+            target_type="CustomUser",
+            target_id=teacher.pk,
+            school_id=school_id,
+            metadata={
+                "overage_hold": state,
+                "bucket_id": str(bucket.pk),
+                "credits": max(0, bucket.total_credits - bucket.used_credits),
+            },
+        )
+
+    @staticmethod
+    def _restore_held_overage(license_sub, teacher):
+        """D1: a teacher back on a license of the school that held their
+        overage gets it back (overage never expires)."""
+        wallet = CreditWallet.objects.filter(user=teacher).first()
+        if wallet is None:
+            return 0
+        wallet = lock_wallet_first(wallet)
+        held = list(
+            CreditBucket.objects.select_for_update().filter(
+                wallet=wallet,
+                bucket_type=CreditBucketType.OVERAGE,
+                held_for_school_id=license_sub.school_id,
+            )
+        )
+        for bucket in held:
+            bucket.expires_at = None
+            bucket.held_for_school = None
+            bucket.held_at = None
+            bucket.save(
+                update_fields=["expires_at", "held_for_school", "held_at", "updated_at"]
+            )
+            LicenseSubscriptionService._emit_overage_hold(
+                teacher, bucket, license_sub.school_id, "restored"
+            )
+        if held:
+            logger.info(
+                "Restored %d held overage bucket(s) to teacher %s on license %s.",
+                len(held),
+                teacher.id,
+                license_sub.id,
+            )
+        return len(held)
 
     @staticmethod
     @transaction.atomic

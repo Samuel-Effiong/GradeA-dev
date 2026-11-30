@@ -39,8 +39,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from billing.event_replay import claim_for_manual_replay
 from billing.models import StripeEvent, StripeEventStatus
-from billing.webhooks import _EVENT_HANDLERS
+from billing.webhooks import _EVENT_HANDLERS, _run_handler_inline
 
 logger = logging.getLogger(__name__)
 
@@ -129,26 +130,39 @@ class Command(BaseCommand):
                     self.stdout.write(f"      last error: {event.last_error[:200]}")
                 continue
 
-            try:
-                handler(event.payload["object"])
-            except Exception as exc:
-                failed += 1
-                StripeEvent.objects.filter(pk=event.pk).update(
-                    status=StripeEventStatus.FAILED,
-                    completed_at=timezone.now(),
-                    last_error=repr(exc)[:2000],
-                )
-                self.stderr.write(self.style.ERROR(f"  FAILED AGAIN {label}: {exc}"))
-                logger.exception(
-                    "Manual replay of Stripe event %s failed.", event.stripe_event_id
+            # D11 (owner 2026-11-30): claimed and settled the way the live
+            # webhook path does it, fenced on a token, so a redelivery that
+            # claims the same FAILED row can't run it alongside us.
+            token = claim_for_manual_replay(event)
+            if token is None:
+                self.stdout.write(
+                    f"  SKIP {label}: another delivery or worker claimed it first."
                 )
                 continue
 
-            StripeEvent.objects.filter(pk=event.pk).update(
-                status=StripeEventStatus.SUCCEEDED,
-                completed_at=timezone.now(),
-                last_error="",
+            response = _run_handler_inline(
+                {
+                    "id": event.stripe_event_id,
+                    "type": event.event_type,
+                    "data": event.payload,
+                },
+                handler,
+                token,
+                log_prefix="Manual replay",
             )
+            if response.status_code != 200:
+                failed += 1
+                error = (
+                    StripeEvent.objects.filter(pk=event.pk)
+                    .values_list("last_error", flat=True)
+                    .first()
+                    or ""
+                )
+                self.stderr.write(
+                    self.style.ERROR(f"  FAILED AGAIN {label}: {error[:200]}")
+                )
+                continue
+
             replayed += 1
             self.stdout.write(self.style.SUCCESS(f"  REPLAYED {label}"))
             logger.warning(

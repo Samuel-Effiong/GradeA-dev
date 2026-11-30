@@ -74,7 +74,6 @@ def make_plan(name, *, carry_over_percent=100):
         monthly_credits=MONTHLY_CREDITS,
         is_active=True,
         carry_over_percent=carry_over_percent,
-        carry_over_max=10**9,
         carry_over_expiry_months=1,
         max_bank=10**9,
     )

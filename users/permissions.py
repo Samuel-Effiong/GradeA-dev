@@ -46,10 +46,17 @@ class HasCreditBalance(permissions.BasePermission):
         # refusal: users.exceptions answers it 402 "insufficient_credits"
         # with the generic message (billing/refusals.py) - never a 400, and
         # never markup in an API error body.
-        if (
-            not hasattr(target_user, "credit_wallet")
-            or target_user.credit_wallet.total_remaining_credits() <= 0
-        ):
+        #
+        # D7 (owner 2026-11-30): the SPENDABLE balance - what running work
+        # has not already reserved - not the total. Credits all held by
+        # running work cannot pay for a new call.
+        # Read fresh, not through the cached user.credit_wallet relation:
+        # holds are reserved by other requests and workers.
+        from billing.holds import spendable_credits
+        from billing.models import CreditWallet
+
+        wallet = CreditWallet.objects.filter(user_id=target_user.pk).first()
+        if wallet is None or spendable_credits(wallet) <= 0:
             if is_student:
                 # H-225: told as the student sentence (users.exceptions).
                 raise StudentEmptyWalletError("Credit wallet is empty")

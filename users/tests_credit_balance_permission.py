@@ -161,6 +161,39 @@ class HasCreditBalanceTests(TestCase):
         with self.assertRaises(EmptyWalletError):
             self.check(self.teacher)
 
+    # --- D7 (owner 2026-11-30): the spendable balance, not the total ------------
+
+    def hold(self, wallet, amount):
+        CreditWallet.objects.filter(pk=wallet.pk).update(reserved_credits=amount)
+
+    def test_credits_all_held_by_running_work_are_refused(self):
+        wallet = give_credits(self.teacher, 1_000)
+        self.hold(wallet, 1_000)
+
+        with self.assertRaises(EmptyWalletError) as ctx:
+            self.check(self.teacher)
+        self.assertEqual(ctx.exception.status_code, 402)
+
+    def test_credits_partly_held_still_allow_the_call(self):
+        wallet = give_credits(self.teacher, 1_000)
+        self.hold(wallet, 400)
+
+        self.assertTrue(self.check(self.teacher))
+
+    def test_holds_above_the_total_count_as_nothing_spendable(self):
+        wallet = give_credits(self.teacher, 1_000)
+        self.hold(wallet, 5_000)
+
+        with self.assertRaises(EmptyWalletError):
+            self.check(self.teacher)
+
+    def test_a_student_is_refused_when_their_teachers_credits_are_all_held(self):
+        wallet = give_credits(self.teacher, 1_000)
+        self.hold(wallet, 1_000)
+
+        with self.assertRaises(StudentEmptyWalletError):
+            self.check(self.student, assignment_id=self.assignment.id)
+
     # --- super admin ----------------------------------------------------------
 
     def test_super_admin_is_allowed_with_no_wallet(self):

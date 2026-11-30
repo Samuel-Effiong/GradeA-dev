@@ -439,7 +439,8 @@ class RealTaskSkipTests(TestCase):
         # 23 since beta took all of staging (13 Nov): the beta tallies
         # check (R2) and the credit request sweep (B1c) joined the 21. 25: the
         # upload quote purge and the stuck-measure sweep (upload quote).
-        self.assertEqual(len(beta_guarded), 25)
+        # 26: the overage price detector (D10, owner 2026-11-30).
+        self.assertEqual(len(beta_guarded), 26)
         for task, lock in guarded:
             with self.subTest(task):
                 assert lock is not None

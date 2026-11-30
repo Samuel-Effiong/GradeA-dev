@@ -80,12 +80,28 @@ grant rows carrying their PaymentIntent (see
 credit_reversal.grant_rows_for_payment). In practice that is the three
 overage purchase flows.
 
-Refunds of SUBSCRIPTION invoices deliberately fall through to money-only
-recording, unchanged. A subscription refund is entangled with the plan
-change, proration and renewal machinery, and reclaiming a cycle's
-allocation on a partial refund would be guesswork; the honest thing is to
-leave it visible in the money ledger for a human rather than to invent a
-rule here. Tracked as a separate piece of work.
+SUBSCRIPTION INVOICES (D3, owner 2026-11-30)
+-------------------------------------------
+A refunded renewal-type subscription charge (an individual subscription or
+trial conversion charge, or a license subscription charge) takes back the
+unspent credits of the cycle it paid for:
+
+  * individual: the MONTHLY grants made under the cycle's subscription row
+    (each renewal makes a new row, so the row IS the cycle; an annual plan's
+    mid-cycle grants carry it too);
+  * license: the license's MONTHLY grants made inside the invoice's period.
+
+Only live buckets give credits back. A full refund takes everything still
+unspent; a partial one takes granted x refunded / captured, rounded down,
+capped at what is unspent. Unlike a purchase, NO DEBT is recorded and the
+wallet is not blocked: the credits already spent stay spent (SM ruling).
+Plan-change (proration) charges stay money only.
+
+Under the pinned API version a Charge no longer names its invoice, so the
+invoice is found from the PaymentIntent (one Stripe read) when nothing local
+already explains the payment. The money side uses it too: before, a
+subscription refund matched no BillingTransaction and was written as a
+standalone row for manual review.
 
 RETAINING CREDITS DELIBERATELY
 ------------------------------
@@ -110,6 +126,7 @@ past what it granted.
 """
 
 import logging
+from datetime import timedelta
 
 from django.db import transaction
 
@@ -119,7 +136,16 @@ from .credit_reversal import (
     credits_granted_by_payment,
     reverse_credits_for_payment,
 )
-from .models import BillingTransaction, CreditLedgerType, CreditWallet, PaymentRefund
+from .models import (
+    BillingTransaction,
+    BillingTransactionType,
+    CreditBucketType,
+    CreditLedger,
+    CreditLedgerType,
+    CreditWallet,
+    PaymentRefund,
+    SchoolCreditAllocation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -196,6 +222,131 @@ def _resolve_payment_intent_id(charge):
     return payment_intent
 
 
+#: D3: subscription charges that pay for a cycle of credits. Plan-change
+#: (proration) charges are left money only.
+SUBSCRIPTION_RECLAIM_TYPES = frozenset(
+    {
+        BillingTransactionType.INDIVIDUAL_SUBSCRIPTION_CHARGE,
+        BillingTransactionType.INDIVIDUAL_TRIAL_CONVERSION_CHARGE,
+        BillingTransactionType.LICENSE_SUBSCRIPTION_CHARGE,
+    }
+)
+
+#: D3: a license renewal grant can land a little before the invoice's period
+#: starts (the renewal runs at the cycle end, the invoice is cut for the new
+#: cycle).
+LICENSE_PERIOD_SLACK = timedelta(days=1)
+
+
+def _invoice_for_payment(payment_intent_id):
+    """
+    The invoice a PaymentIntent paid, as (invoice_id, invoice), from Stripe.
+
+    A Charge stopped naming its invoice in API 2025-03-31, and an Invoice its
+    PaymentIntent, so the link is the InvoicePayment list. Expanded to the
+    invoice so a license refund can read its period without a second call.
+    A Stripe error propagates: the event is left FAILED and retried.
+    """
+    import stripe
+
+    from .stripe_service import _stripe_get
+
+    result = stripe.InvoicePayment.list(
+        payment={"type": "payment_intent", "payment_intent": payment_intent_id},
+        expand=["data.invoice"],
+        limit=10,
+    )
+    entries = _stripe_get(result, "data") or []
+    paid = [e for e in entries if _stripe_get(e, "status") == "paid"] or entries
+    for entry in paid:
+        invoice = _stripe_get(entry, "invoice")
+        if isinstance(invoice, str):
+            return invoice, None
+        if invoice:
+            return _stripe_get(invoice, "id"), invoice
+    return None, None
+
+
+def _resolve_invoice(charge, payment_intent_id, granted):
+    """
+    The invoice behind a refunded charge, as (invoice_id, invoice or None).
+
+    Local first: the charge itself (older API versions), then a transaction
+    an earlier delivery of this refund already matched (handle_refund stamps
+    the charge id). Stripe only when the payment granted nothing by its
+    PaymentIntent and no local transaction explains it.
+    """
+    if charge.get("invoice"):
+        return charge.get("invoice"), None
+    charge_id = charge.get("id")
+    if charge_id:
+        known = (
+            BillingTransaction.objects.filter(stripe_charge_id=charge_id)
+            .exclude(stripe_invoice_id__isnull=True)
+            .exclude(stripe_invoice_id="")
+            .values_list("stripe_invoice_id", flat=True)
+            .first()
+        )
+        if known:
+            return known, None
+    if not payment_intent_id or granted > 0:
+        return None, None
+    if BillingTransaction.objects.filter(
+        stripe_payment_intent_id=payment_intent_id
+    ).exists():
+        return None, None
+    return _invoice_for_payment(payment_intent_id)
+
+
+def _subscription_grant_rows(txn, invoice_id, invoice):
+    """D3: the MONTHLY grant rows a renewal-type subscription charge paid
+    for, or None when the charge is not one (or its cycle can't be told)."""
+    if txn is None or txn.transaction_type not in SUBSCRIPTION_RECLAIM_TYPES:
+        return None
+    grants = CreditLedger.objects.filter(
+        ledger_type=CreditLedgerType.GRANT,
+        amount__gt=0,
+        bucket__bucket_type=CreditBucketType.MONTHLY,
+    ).select_related("bucket")
+    if txn.user_subscription_id:
+        return list(
+            grants.filter(
+                bucket__wallet__user_id=txn.user_id,
+                metadata__subscription_id=str(txn.user_subscription_id),
+            )
+        )
+    if txn.license_subscription_id:
+        from .stripe_service import extract_invoice_billing_period
+
+        if invoice is None and invoice_id:
+            import stripe
+
+            invoice = stripe.Invoice.retrieve(invoice_id)
+        start, end = (
+            extract_invoice_billing_period(invoice) if invoice else (None, None)
+        )
+        if start is None:
+            logger.error(
+                "Refund of license invoice %s: no billing period on the "
+                "invoice, so its grants can't be told apart. Money recorded; "
+                "credits need a manual review.",
+                invoice_id,
+            )
+            return None
+        teachers = SchoolCreditAllocation.objects.filter(
+            license_subscription_id=txn.license_subscription_id
+        ).values_list("user_id", flat=True)
+        return list(
+            grants.filter(
+                bucket__wallet__user_id__in=list(teachers),
+                metadata__license_subscription_id=str(txn.license_subscription_id),
+                created_at__gte=start - LICENSE_PERIOD_SLACK,
+                created_at__lt=end,
+            )
+        )
+    return None
+
+
 class RefundService:
     """Applies a Stripe `charge.refunded` event to money AND entitlement."""
 
@@ -209,12 +360,21 @@ class RefundService:
         with events that arrive out of order. Returns the PaymentRefund
         row, or None when the refund touched no credits.
         """
-        # The money side is unchanged and runs first, so a refund is
-        # recorded even if everything below decides there is nothing to
-        # reclaim.
-        BillingTransactionService.handle_refund(charge)
-
         payment_intent_id = _resolve_payment_intent_id(charge)
+        granted = (
+            credits_granted_by_payment(payment_intent_id) if payment_intent_id else 0
+        )
+        # D3: before any row lock, since it may read Stripe.
+        invoice_id, invoice = _resolve_invoice(charge, payment_intent_id, granted)
+
+        # The money side runs first, so a refund is recorded even if
+        # everything below decides there is nothing to reclaim. It matches by
+        # invoice first, so the charge is handed the invoice it paid (D3).
+        money_charge = charge
+        if invoice_id and not charge.get("invoice"):
+            money_charge = {**charge, "invoice": invoice_id}
+        BillingTransactionService.handle_refund(money_charge)
+
         if not payment_intent_id:
             logger.info(
                 "charge.refunded for %s carries no payment_intent — money "
@@ -223,12 +383,24 @@ class RefundService:
             )
             return None
 
-        granted = credits_granted_by_payment(payment_intent_id)
         if granted <= 0:
-            # A subscription invoice refund, or a payment that never
-            # granted credits (e.g. one refused by the block cap). Money
-            # recorded; nothing to reverse. See WHICH PAYMENTS THIS
-            # APPLIES TO.
+            txn = (
+                BillingTransaction.objects.filter(stripe_invoice_id=invoice_id).first()
+                if invoice_id
+                else None
+            )
+            grant_rows = _subscription_grant_rows(txn, invoice_id, invoice)
+            if grant_rows:
+                return RefundService._apply_to_credits(
+                    charge,
+                    payment_intent_id,
+                    sum(row.amount for row in grant_rows),
+                    grant_rows=grant_rows,
+                    billing_transaction=txn,
+                )
+            # A plan-change charge, or a payment that never granted
+            # credits (e.g. one refused by the block cap). Money recorded;
+            # nothing to reverse. See WHICH PAYMENTS THIS APPLIES TO.
             logger.info(
                 "Refund of payment %s granted no attributable credits — "
                 "money recorded, entitlement untouched.",
@@ -239,7 +411,13 @@ class RefundService:
         return RefundService._apply_to_credits(charge, payment_intent_id, granted)
 
     @staticmethod
-    def _apply_to_credits(charge, payment_intent_id, granted):
+    def _apply_to_credits(
+        charge, payment_intent_id, granted, grant_rows=None, billing_transaction=None
+    ):
+        """`grant_rows` given means a subscription charge (D3): those rows
+        are its grants, only live buckets give back, and nothing becomes a
+        debt."""
+        subscription = grant_rows is not None
         amount_refunded = int(charge.get("amount_refunded") or 0)
         amount_captured = int(
             charge.get("amount_captured") or charge.get("amount") or 0
@@ -287,9 +465,12 @@ class RefundService:
         # Grant rows can still be arriving on a retry; take the larger view.
         row.credits_granted = max(row.credits_granted, granted)
         if not row.billing_transaction_id:
-            row.billing_transaction = BillingTransaction.objects.filter(
-                stripe_payment_intent_id=payment_intent_id
-            ).first()
+            row.billing_transaction = (
+                billing_transaction
+                or BillingTransaction.objects.filter(
+                    stripe_payment_intent_id=payment_intent_id
+                ).first()
+            )
 
         if _retention_requested(charge):
             row.retain_credits = True
@@ -318,9 +499,26 @@ class RefundService:
                 "amount_refunded_cents": row.amount_refunded_cents,
                 "amount_captured_cents": row.amount_captured_cents,
             },
+            grant_rows=grant_rows,
+            live_buckets_only=subscription,
         )
 
         row.credits_reversed += outcome.reclaimed
+        if subscription:
+            # D3 (SM 2026-11-30): spent subscription credits stay spent;
+            # no debt, no block.
+            row.save()
+            if outcome.reclaimed:
+                logger.warning(
+                    "Refund of subscription payment %s (%d/%d cents): "
+                    "reclaimed %d unspent credit(s).",
+                    payment_intent_id,
+                    row.amount_refunded_cents,
+                    row.amount_captured_cents,
+                    outcome.reclaimed,
+                )
+            return row
+
         row.credits_deficit += outcome.deficit
         row.save()
 

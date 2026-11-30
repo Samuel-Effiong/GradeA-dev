@@ -130,7 +130,6 @@ class TestLicenseCreation(TransactionTestCase):
             tier=PlanTier.PRO,
             monthly_credits=20000,
             carry_over_percent=25,
-            carry_over_max=5000,
             carry_over_expiry_months=1,
         )
 
@@ -667,7 +666,6 @@ class TestTeacherAllocation(TransactionTestCase):
             tier=PlanTier.PRO,
             monthly_credits=20000,
             carry_over_percent=25,
-            carry_over_max=5000,
         )
         self.license_sub = LicenseSubscription.objects.create(
             school=self.school,
@@ -792,7 +790,6 @@ class TestLicenseRenewal(TransactionTestCase):
             tier=PlanTier.PRO,
             monthly_credits=20000,
             carry_over_percent=25,
-            carry_over_max=5000,
             carry_over_expiry_months=1,
         )
         now = timezone.now()

@@ -93,6 +93,8 @@ def _receipt_stripe_client():
     # key fails the lookup the same way it always did (cast, not a check).
     return stripe.StripeClient(
         cast(str, stripe.api_key),
+        # D12: the app's pinned version, not this client's library default.
+        stripe_version=stripe.api_version,
         http_client=stripe.RequestsClient(timeout=RECEIPT_LOOKUP_TIMEOUT_SECONDS),
         max_network_retries=0,
     )

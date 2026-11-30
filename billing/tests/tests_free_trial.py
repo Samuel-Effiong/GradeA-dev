@@ -72,7 +72,6 @@ def make_individual_plan(
     display_name="Standard Grader",
     monthly_credits=10_000_000,  # 10K display
     carry_over_percent=15,
-    carry_over_max=1_500_000,
     carry_over_expiry_months=1,
 ):
     return SubscriptionPlan.objects.create(
@@ -82,7 +81,6 @@ def make_individual_plan(
         tier=PlanTier.STANDARD,
         monthly_credits=monthly_credits,
         carry_over_percent=carry_over_percent,
-        carry_over_max=carry_over_max,
         carry_over_expiry_months=carry_over_expiry_months,
         overage_block_size=5_000_000,
         overage_block_price=500,
@@ -99,7 +97,6 @@ def make_license_plan():
         tier=PlanTier.PRO,
         monthly_credits=20_000_000,
         carry_over_percent=25,
-        carry_over_max=5_000_000,
         carry_over_expiry_months=1,
         is_active=True,
     )
