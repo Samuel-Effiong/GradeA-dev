@@ -3293,6 +3293,7 @@ class LicenseSubscriptionService:
         credit_requests.on_purchase_fulfilled(
             credit_request_id,
             granted_teacher_ids=[d["teacher_id"] for d in granted_details],
+            granted_blocks={d["teacher_id"]: d["blocks"] for d in granted_details},
             actor=performed_by,
         )
         logger.info(
@@ -3752,6 +3753,7 @@ class LicenseSubscriptionService:
             credit_requests.on_purchase_fulfilled(
                 request_obj.credit_request_id,
                 granted_teacher_ids=[d["teacher_id"] for d in fulfilled],
+                granted_blocks={d["teacher_id"]: d["blocks"] for d in fulfilled},
                 offline_request=request_obj,
                 actor=performed_by,
             )
