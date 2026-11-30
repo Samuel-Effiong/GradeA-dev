@@ -801,8 +801,12 @@ class CreditWallet(models.Model):
             "settled."
         ),
     )
-    overage_blocks_used = models.PositiveSmallIntegerField(
+    # D5 (owner 2026-11-30): an integer, not a smallint. School admins buy
+    # without a limit, and a license teacher past 32,767 blocks in a cycle
+    # made the grant fail.
+    overage_blocks_used = models.PositiveIntegerField(
         default=0,
+        db_default=0,
         help_text="Number of overage blocks used in the current billing cycle",
     )
 

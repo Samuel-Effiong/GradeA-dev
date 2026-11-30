@@ -204,7 +204,11 @@ class LicenseSubscriptionService:
     ADMIN_ANALYTICS_CREDITS_RAW = 5_000 * CONVERSION_FACTOR
 
     _OVERAGE_LOCK_TIMEOUT_SECONDS = 30
-    MAX_BLOCKS_PER_PURCHASE = 1000  # Defensive cap against fat-finger/typo purchase
+    # Defensive cap against a fat-finger/typo purchase, per purchase. D5
+    # (owner 2026-11-30): school admins have no overage LIMIT, and the plan's
+    # max_overage_blocks never applies to a license. This guard stays at 1000
+    # (owner 2026-11-30); None would lift it everywhere it is read.
+    MAX_BLOCKS_PER_PURCHASE: Optional[int] = 1000
 
     @staticmethod
     def _is_superadmin_actor(user) -> bool:
@@ -255,10 +259,11 @@ class LicenseSubscriptionService:
         if total_blocks <= 0:
             raise BillingRequestError("total_blocks must be a positive integer.")
 
-        if total_blocks > LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE:
+        limit = LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE
+        if limit is not None and total_blocks > limit:
             raise BillingRequestError(
                 f"total_blocks ({total_blocks}) exceeds the maximum of "
-                f"{LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE} blocks "
+                f"{limit} blocks "
                 f"per purchase. Split this into multiple purchases if needed."
             )
 
