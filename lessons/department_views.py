@@ -159,7 +159,12 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
     @extend_schema(
         tags=[docs.TAG],
         summary="Read a department lesson (school admin)",
-        description="As GET /lessons/{id}. A teacher's draft is not visible.",
+        description=(
+            "One lesson of a department in the admin's own school, with its "
+            "content and tags; the ETag header carries its version. Another "
+            "author's draft, a personal lesson, a lesson of another department "
+            "or school, or an unknown id: 404, the same body for each."
+        ),
         responses={200: LessonSerializer, 403: docs.FORBIDDEN, 404: docs.NOT_FOUND},
     )
     def get(self, request, department_id, pk):
@@ -168,7 +173,13 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
     @extend_schema(
         tags=[docs.TAG],
         summary="Save a department lesson (school admin)",
-        description="As PATCH /lessons/{id}, with If-Match.",
+        description=(
+            "Saves the given fields of a department lesson. Send If-Match with "
+            "the version you read: a newer version gives 412 with who saved it "
+            "and when, no header gives 428. The owner and department cannot be "
+            "changed here. Another author's draft or a lesson the admin cannot "
+            "see: 404."
+        ),
         parameters=[docs.IF_MATCH],
         request=docs.LessonUpdateSerializer,
         responses={
@@ -188,7 +199,11 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
     @extend_schema(
         tags=[docs.TAG],
         summary="Delete a department lesson (school admin)",
-        description="Deletes the lesson and its tag links; never a tag.",
+        description=(
+            "Deletes a department lesson of the admin's own school and its tag "
+            "links; the tags themselves stay. Another author's draft or a "
+            "lesson the admin cannot see: 404."
+        ),
         responses={204: None, 403: docs.FORBIDDEN, 404: docs.NOT_FOUND},
     )
     def delete(self, request, department_id, pk):
