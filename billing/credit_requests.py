@@ -41,6 +41,11 @@ from audit.emitter import emit
 from audit.enums import AuditAction
 
 from .errors import BillingRequestError
+from .license_admins import (
+    is_license_admin,
+    license_admin_emails,
+    licenses_managed_by_q,
+)
 from .models import (
     CREDIT_REQUEST_OPEN_STATUSES,
     CreditRequest,
@@ -183,9 +188,8 @@ def _active_allocation(teacher_id, license_id=None):
 
 
 def can_answer(user, row):
-    return _is_super(user) or (
-        user is not None and row.license_subscription.admin_user_id == user.id
-    )
+    # D8: any active school admin of the license's school (license_admins).
+    return _is_super(user) or is_license_admin(row.license_subscription, user)
 
 
 def visible_to(user):
@@ -196,14 +200,16 @@ def visible_to(user):
     )
     if _is_super(user):
         return rows
-    return rows.filter(Q(teacher=user) | Q(license_subscription__admin_user=user))
+    return rows.filter(
+        Q(teacher=user) | licenses_managed_by_q(user, prefix="license_subscription__")
+    )
 
 
 def answerable_by(user):
     rows = CreditRequest.objects.all()
     if _is_super(user):
         return rows
-    return rows.filter(license_subscription__admin_user=user)
+    return rows.filter(licenses_managed_by_q(user, prefix="license_subscription__"))
 
 
 def counts_for(user):
@@ -263,21 +269,22 @@ def _email(recipient, subject, body):
 
 
 def _email_admin_new(row):
-    admin = row.license_subscription.admin_user
+    # W1 (owner 2026-11-30): every active school admin of the school, as
+    # well as the named admin_user, one email each.
+    recipients = license_admin_emails(row.license_subscription)
     body_template = CREDIT_REQUEST_TEXTS["admin_new_body"]
     if not row.message:
         body_template = body_template.replace(_NOTE_SENTENCE, "")
     teacher = _name(row.teacher)
-    _email(
-        admin.email if admin else None,
-        text("admin_new_subject", teacher=teacher),
-        body_template.format(
-            teacher=teacher,
-            n=row.requested_blocks,
-            school=row.license_subscription.school.name,
-            note=row.message,
-        ),
+    subject = text("admin_new_subject", teacher=teacher)
+    body = body_template.format(
+        teacher=teacher,
+        n=row.requested_blocks,
+        school=row.license_subscription.school.name,
+        note=row.message,
     )
+    for recipient in recipients:
+        _email(recipient, subject, body)
 
 
 def _email_teacher(row, kind, n=None, **fields):

@@ -8,9 +8,9 @@ overage purchase (`_is_license_school_admin_actor`) and the credit request
 answer and lists (`can_answer`, `visible_to`, `answerable_by`) keyed on
 `admin_user_id == user.id`, so they refused or hid everything.
 
-Unchanged: the new-request email (W1) still goes to the named admin_user,
-and an admin of another school, an inactive admin or a teacher is still
-refused.
+The new-request email (W1) goes to every active school admin of the school
+too, once each (owner 2026-11-30). An admin of another school, an inactive
+admin or a teacher is still refused and not emailed.
 """
 
 from unittest.mock import patch
@@ -134,15 +134,45 @@ class SecondSchoolAdminTests(Fixture):
         self.assertEqual(list(cr().visible_to(outsider)), [])
         self.assertEqual(list(cr().answerable_by(outsider)), [])
 
-    def test_the_new_request_email_still_goes_to_the_named_admin_only(self):
+    # W1 (owner 2026-11-30): every active school admin is told.
+
+    def new_request_recipients(self):
         model().objects.filter(pk=self.request.pk).delete()
         with patch(SEND) as send:
             with self.captureOnCommitCallbacks(execute=True):
                 cr().create_request(self.teacher, 2, "More")
-        recipients = [
-            c.kwargs.get("recipient_list") or c.kwargs.get("to") or c.args
+        return [
+            tuple(c.kwargs["recipient_list"])
             for c in send.call_args_list
+            if c.kwargs.get("subject") == "Tess Teacher asked for more credits"
         ]
-        flat = repr(recipients)
-        self.assertIn(self.admin.email, flat)
-        self.assertNotIn(self.second.email, flat)
+
+    def test_both_school_admins_get_the_new_request_email(self):
+        self.assertEqual(
+            sorted(self.new_request_recipients()),
+            sorted([(self.admin.email,), (self.second.email,)]),
+        )
+
+    def test_an_admin_of_another_school_is_not_emailed(self):
+        outsider = self.make_admin("outside", School.objects.create(name="Other"))
+        self.assertNotIn((outsider.email,), self.new_request_recipients())
+
+    def test_an_inactive_admin_of_the_school_is_not_emailed(self):
+        sleeping = self.make_admin("sleeping", self.school, is_active=False)
+        self.assertNotIn((sleeping.email,), self.new_request_recipients())
+
+    def test_the_named_admin_gets_one_email_not_two(self):
+        recipients = self.new_request_recipients()
+        self.assertEqual(recipients.count((self.admin.email,)), 1)
+
+    def test_every_admin_gets_the_same_text(self):
+        model().objects.filter(pk=self.request.pk).delete()
+        with patch(SEND) as send:
+            with self.captureOnCommitCallbacks(execute=True):
+                cr().create_request(self.teacher, 2, "More")
+        bodies = {
+            c.kwargs["message"]
+            for c in send.call_args_list
+            if c.kwargs.get("subject") == "Tess Teacher asked for more credits"
+        }
+        self.assertEqual(len(bodies), 1)

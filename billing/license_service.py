@@ -34,6 +34,7 @@ from AutoGrader.error_messages import describe_user_error, stripe_error_label
 from AutoGrader.reason_codes import CodedError, coded_entry
 from AutoGrader.tasks import send_email_task
 from billing.errors import BillingRequestError
+from billing.license_admins import is_license_admin
 from classrooms.models import School
 from users.admin_power import holds_admin_power
 from users.mailerlite_service import queue_sync
@@ -211,7 +212,9 @@ class LicenseSubscriptionService:
 
     @staticmethod
     def _is_license_school_admin_actor(license_sub: LicenseSubscription, user) -> bool:
-        return bool(license_sub.admin_user_id == user.id)
+        # D8 (owner 2026-11-30): any active school admin of the license's
+        # school, not only the named admin_user.
+        return is_license_admin(license_sub, user)
 
     @staticmethod
     def _overage_eligible_allocations_q(license_sub: LicenseSubscription):
