@@ -416,6 +416,25 @@ def _run_handler_inline(event, handler, claim_token, *, log_prefix):
     return HttpResponse(status=200)
 
 
+def warn_if_api_version_differs(event):
+    """D12: a webhook payload follows the API version configured on the
+    Stripe endpoint, not the one this app pins. Shapes differ between
+    versions, so a delivery on another version is said out loud (once per
+    event; it is still processed)."""
+    version = event.get("api_version") if hasattr(event, "get") else None
+    pinned = getattr(settings, "STRIPE_API_VERSION", None)
+    if version and pinned and version != pinned:
+        logger.warning(
+            "Stripe event %s (%s) is on API version %s, but the app is "
+            "written against %s. Check the webhook endpoint's version in the "
+            "Stripe Dashboard.",
+            event.get("id"),
+            event.get("type"),
+            version,
+            pinned,
+        )
+
+
 @csrf_exempt
 @require_POST
 def stripe_webhook(request):
@@ -433,6 +452,7 @@ def stripe_webhook(request):
         logger.warning("Stripe webhook: signature verification failed.")
         return HttpResponseBadRequest("Invalid signature")
 
+    warn_if_api_version_differs(event)
     return _record_and_dispatch(event, log_prefix="Stripe webhook")
 
 

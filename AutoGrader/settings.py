@@ -1662,6 +1662,15 @@ else:
     STRIPE_SECRET_KEY = env.str("LOCAL_STRIPE_SECRET_KEY")
     STRIPE_WEBHOOK_SECRET = env.str("LOCAL_STRIPE_WEBHOOK_SECRET")
 
+# D12 (owner 2026-11-30): the Stripe API version the billing code is written
+# against (stripe 14.4.1's own default; field shapes verified against the live
+# test API, see billing/stripe_service.py). Set on the client in
+# billing/imports.py. A stripe library upgrade that moves its default fails
+# billing.tests.test_stripe_api_version_pinned, so moving this is a decision.
+# Webhook payloads follow the Stripe endpoint's configured version instead;
+# a delivery on another one is logged (billing.webhooks).
+STRIPE_API_VERSION = "2026-02-25.clover"
+
 
 # --- Personal vs business email rules ---------------------------------------
 #
