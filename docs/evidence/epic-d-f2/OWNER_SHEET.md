@@ -8,7 +8,7 @@ The plan is in `STEP0_PLAN.md`. In short: lessons (a teacher's own, or a departm
 
 Q1 A (copy). Q2 A, revised after research (research/UPLOAD_HANDLING.md, US_LESSON_PRACTICE.md): keep the uploaded lesson as written with its formatting (headings, lists, tables, bold), no fixed sections and no AI; PDF and Word only; pictures not imported in v1; scans refused (W5); +2 days. Q3 B (Word export now, +1.5 days). Q4 A, revised after research (research/AI_LESSON_CREATION.md): a short create-with-AI form (required Topic and Grade level; optional Subject, Lesson length, What students should learn, Standards, Build on one of my lessons, Anything else?), single grades K, 1-12, Higher education, pre-filled from the teacher's last choice; AI output in 11 fixed sections. Q5 A. Q6 B. Q7 A. Q8 B. Q9 A. Q10 A. Q11 B. Q12 A. Q13 A (all three). Q14 A (department tags built here; C2 folded into D/F2). Q15 A (all three). Q16 B (only the author sees a draft). Q17 A. Q18 approved.
 
-Wording (2026-11-28): W3-W24 approved. W1 and W2 asked about (purpose; we can't detect names without AI); waiting.
+Wording: W3-W24 approved (2026-11-28). W1 and W2: option C, both notices dropped (2026-11-30; they were reminders only, nothing checks for names). All wording settled; build waits only for the owner's explicit go.
 
 Estimate with these answers: about 32 working days (28.5 + 1.5 Word export + 2 formatted upload). Build waits for wording approval and the owner's explicit go.
 
