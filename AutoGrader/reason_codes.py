@@ -47,6 +47,7 @@ from billing.errors import (
     INSUFFICIENT_CREDITS_MESSAGE,
 )
 from departments import wording as dept_wording
+from lessons import wording as lesson_wording
 from tags import wording as tag_wording
 
 #: The keys a coded body adds next to "error". The renderer hides them from
@@ -178,6 +179,8 @@ NO_REMEDIATION = ""
 #: remediation. The student route keeps the spec's remediation. The upload
 #: quote routes reuse both names, so keep them stable.
 REQUEST_VARIANT = "request"
+#: D/F2 S2: FILE_TYPE_UNSUPPORTED on a lesson upload (W3).
+LESSON_VARIANT = "lesson"
 REQUEST_TOO_LARGE_REMEDIATION = "Upload fewer files at a time, then try again."
 
 
@@ -217,6 +220,10 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         retryable=False,
         params=_FILE | {"detected_type", "accepted_types"},
         defaults={"accepted_types": ACCEPTED_FILE_TYPES},
+        # D/F2 S2: a lesson upload takes PDF and Word, not images. W3
+        # (owner-approved 2026-11-28) says it whole, so the raiser passes
+        # remediation=NO_REMEDIATION with this variant.
+        alternative_messages={LESSON_VARIANT: lesson_wording.FILE_TYPE_UNSUPPORTED},
     ),
     ReasonCode.FILE_TOO_LARGE: ReasonSpec(
         ErrorClass.USER,
@@ -470,6 +477,16 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "Upload the photo or scan as an image (JPEG, PNG, GIF or WebP).",
         retryable=False,
         params=_FILE,
+    ),
+    # D/F2 S2: a lesson file with no readable text, a scan or a photo (W5,
+    # owner-approved 2026-11-28). Lesson upload never reads with AI
+    # (BE-D-03), so there is nothing else to try; the message says what to do.
+    ReasonCode.LESSON_FILE_NO_TEXT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_422_UNPROCESSABLE_ENTITY,
+        lesson_wording.FILE_NO_TEXT,
+        "",
+        retryable=False,
     ),
     # D1. Roster import: the whole request (the import doesn't start).
     ReasonCode.ROSTER_NO_INPUT: ReasonSpec(
