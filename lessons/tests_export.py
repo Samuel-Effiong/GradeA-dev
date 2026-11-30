@@ -162,6 +162,19 @@ class HtmlTests(SimpleTestCase):
         self.assertIn("Only a title", page)
 
 
+class TitleOnceTests(SimpleTestCase):
+    def test_a_title_that_is_the_first_heading_shows_once(self):
+        page = lesson_document_html("Photosynthesis", RICH)
+        self.assertEqual(page.count(">Photosynthesis<"), 1 + 1)  # <title> + h1
+        self.assertNotIn('class="lesson-title"', page)
+        _, document = docx_text(render_lesson_docx("photosynthesis ", RICH))
+        self.assertNotIn("Title", [p.style.name for p in document.paragraphs])
+
+    def test_a_different_title_is_shown(self):
+        page = lesson_document_html("Plants, week 3", RICH)
+        self.assertIn('<div class="lesson-title">Plants, week 3</div>', page)
+
+
 class PdfTests(SimpleTestCase):
     def test_renders_through_the_shared_renderer(self):
         with mock.patch.object(
