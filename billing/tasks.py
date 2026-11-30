@@ -1451,6 +1451,7 @@ def reconcile_stripe_prices(self):
 
 
 @shared_task(bind=True, max_retries=0)
+@single_instance(max_hold=beat_locks.PRICE_SWEEP)
 def reconcile_overage_prices(self):
     """
     Daily detector for quoted-vs-charged overage price divergence.

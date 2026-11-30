@@ -1087,6 +1087,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "billing.tasks.reconcile_stripe_prices",
         "schedule": crontab(minute=30, hour=2),
     },
+    # D10 (owner 2026-11-30): the daily quoted-vs-charged overage price
+    # detector (billing.tasks.reconcile_overage_prices), never scheduled
+    # before. Detection only, like the sweep above. 03:30: clear of the
+    # 02:30 plan-price sweep and the 04:30 subscription-price check.
+    "reconcile-overage-prices-daily": {
+        "task": "billing.tasks.reconcile_overage_prices",
+        "schedule": crontab(minute=30, hour=3),
+    },
     # R2: the beta tallies back to the wallet charges (billing/beta_tallies.py).
     # 00:10, so the 00:30 scoring below reads corrected tallies; clear of
     # process-license-renewals at 00:00. Analytics only.
@@ -1274,6 +1282,22 @@ BEAT_HEALTH_EXPECTATIONS = {
     "send-weekly-school-admin-summaries": (timedelta(weeks=1), timedelta(days=10)),
     "sweep-audit-retention-daily": (timedelta(days=1), timedelta(days=2)),
     "sweep-audit-pii-short-retention-daily": (timedelta(days=1), timedelta(days=2)),
+    # D10 (owner 2026-11-30): every other Beat entry is watched too. A test
+    # (AutoGrader.tests_beat_watchdog_coverage) fails on a new entry with no
+    # line here; check-beat-health itself is watched by AutoGrader.health.
+    "sweep-stale-credit-holds": (timedelta(minutes=5), timedelta(minutes=30)),
+    "promote-queued-batch-jobs": (timedelta(minutes=5), timedelta(minutes=30)),
+    "expire-queued-batch-jobs": (timedelta(minutes=5), timedelta(minutes=30)),
+    "sweep-credit-requests": (timedelta(minutes=5), timedelta(minutes=30)),
+    "purge-upload-quotes": (timedelta(minutes=5), timedelta(minutes=30)),
+    "requeue-stuck-quote-measures": (timedelta(minutes=5), timedelta(minutes=30)),
+    "purge-kept-uploads-hourly": (timedelta(hours=1), timedelta(hours=3)),
+    "check-credit-hold-invariants-daily": (timedelta(days=1), timedelta(days=2)),
+    "reconcile-subscription-prices-daily": (timedelta(days=1), timedelta(days=2)),
+    "reconcile-overage-prices-daily": (timedelta(days=1), timedelta(days=2)),
+    "reconcile-beta-tallies": (timedelta(days=1), timedelta(days=2)),
+    "recalculate-conversion-probabilities": (timedelta(days=1), timedelta(days=2)),
+    "check-credit-estimate-drift-monthly": (timedelta(days=31), timedelta(days=35)),
 }
 
 # Static files (CSS, JavaScript, Images)
