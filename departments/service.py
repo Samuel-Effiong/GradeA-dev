@@ -214,6 +214,26 @@ def delete_department(actor, department, content=None, target_id=None, request=N
 # --- members ---------------------------------------------------------------
 
 
+def delete_school_content(school_id):
+    """Remove every department's content in a school, through every
+    registered kind, and return how many items went. For the one code path
+    that hard-deletes a school (the live-QA license scenario's cleanup):
+    department content is PROTECTed, so the school delete is refused while
+    any is left (SM ruling on C2, point 1). No audit event: the school and
+    everything in it is going."""
+    removed = 0
+    with transaction.atomic():
+        departments = (
+            Department.objects.select_for_update()
+            .filter(school_id=school_id)
+            .order_by("pk")
+        )
+        for department in departments:
+            for kind in registry.kinds():
+                removed += kind.delete(department) or 0
+    return removed
+
+
 def _parse_uuid(value):
     try:
         return uuid.UUID(str(value))

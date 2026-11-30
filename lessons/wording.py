@@ -26,3 +26,21 @@ PICTURES_NOT_IMPORTED = (
     "Pictures in your file weren't imported. Add them in the editor if you "
     "need them."
 )
+
+# --- the lesson core (S1, the lead) ---------------------------------------------
+
+# W6 (Q9 A): a save made from an older version is refused. {time} reads as a
+# date and time (the body's params also carry it as ISO 8601).
+EDIT_CONFLICT = (
+    "{name} saved a newer version of this lesson at {time}. Reload to see their "
+    "changes, or save yours as a new lesson."
+)
+# W7: a save that does not say which version it was made from.
+VERSION_REQUIRED = "This lesson has changed. Reload it and try again."
+# W15 (Q18), its lesson form.
+LIMIT_REACHED = (
+    "You've reached the limit of {limit} lessons. Delete some, then try again."
+)
+# DRAFTS L1, L2: sent to the owner through the SM; not to ship before approval.
+TOO_LARGE = "This lesson is too long. A lesson can have up to 500 KB of text."
+TOO_MANY_TAGS = "A lesson can have up to 50 tags."

@@ -514,8 +514,8 @@ def delete_department_tags(department):
     """Remove `department`'s tags and their links, never an item (the
     "delete" choice of a department delete, or an empty department)."""
     with zero_credit_scope("tag.delete"):
-        deleted, _ = Tag.objects.filter(department=department).delete()
-    return deleted
+        _, per_model = Tag.objects.filter(department=department).delete()
+    return per_model.get(Tag._meta.label, 0)
 
 
 def _never_counted(department):

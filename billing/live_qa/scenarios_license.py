@@ -162,6 +162,11 @@ class LicenseActor:
         return LicenseSubscription.objects.filter(pk=self.license_sub_id).first()
 
     def cleanup(self) -> None:
+        from departments.service import delete_school_content
+
+        # Department content (tags, lessons) is PROTECTed: remove it first,
+        # or the school delete is refused (D/F2 C2, SM ruling).
+        delete_school_content(self.school.id)
         # School cascades LicenseSubscription -> SchoolCreditAllocation.
         # Only after that is the admin no longer PROTECTed.
         School.objects.filter(id=self.school.id).delete()

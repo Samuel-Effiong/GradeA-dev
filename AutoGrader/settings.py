@@ -401,6 +401,7 @@ INSTALLED_APPS = [
     "audit",
     "tags",
     "departments",
+    "lessons",
     "django_celery_results",
     "django_celery_beat",
     # Third-party packages
@@ -1628,6 +1629,14 @@ TAGS_ENABLED = env.bool("TAGS_ENABLED", default=not _RUNNING_TESTS)
 # turn it on themselves. Set DEPARTMENTS_ENABLED=false on a server to turn it
 # off: the routes then answer exactly as an unknown URL does.
 DEPARTMENTS_ENABLED = env.bool("DEPARTMENTS_ENABLED", default=not _RUNNING_TESTS)
+
+# D/F2: lessons (docs/evidence/epic-d-f2/STEP0_PLAN.md). On by default (owner
+# rule: features default on, 2026-11-28); off only under the test runner,
+# where tests turn it on themselves. Set LESSONS_ENABLED=false on a server to
+# turn it off: the lesson routes then answer exactly as an unknown URL does.
+LESSONS_ENABLED = env.bool("LESSONS_ENABLED", default=not _RUNNING_TESTS)
+# Q18 (owner, 2026-11-28): lessons one teacher (or one department) may hold.
+LESSONS_PER_OWNER_LIMIT = env.int("LESSONS_PER_OWNER_LIMIT", default=2000)
 
 # NFR-CMP-04: a student's data export and erasure. On by default (owner,
 # 2026-11-18); off only under the test runner, where tests turn it on

@@ -50,6 +50,8 @@ core_urlpatterns = [
     path("", include("tags.urls")),
     # Epic F1: dark until DEPARTMENTS_ENABLED (departments/views.py).
     path("", include("departments.urls")),
+    # D/F2: lessons, dark until LESSONS_ENABLED (lessons/views.py).
+    path("", include("lessons.urls")),
     path("auth/login", TokenObtainPairView.as_view(), name="login"),
     path("auth/refresh", TokenRefreshView.as_view(), name="refresh"),
     path("health", health, name="health"),

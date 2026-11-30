@@ -797,6 +797,45 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "",
         retryable=False,
     ),
+    # D/F2 S1, the lesson core. W6, W7 and W15 owner-approved 2026-11-28;
+    # L1 (too large) and L2 (too many tags) are drafts (lessons/wording.py).
+    ReasonCode.LESSON_EDIT_CONFLICT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_412_PRECONDITION_FAILED,
+        lesson_wording.EDIT_CONFLICT,
+        "",
+        retryable=False,
+        params=frozenset({"name", "time", "version"}),
+    ),
+    ReasonCode.LESSON_VERSION_REQUIRED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_428_PRECONDITION_REQUIRED,
+        lesson_wording.VERSION_REQUIRED,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LESSON_LIMIT_REACHED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        lesson_wording.LIMIT_REACHED,
+        "",
+        retryable=False,
+        params=frozenset({"limit"}),
+    ),
+    ReasonCode.LESSON_TOO_LARGE: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        lesson_wording.TOO_LARGE,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LESSON_TOO_MANY_TAGS: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        lesson_wording.TOO_MANY_TAGS,
+        "",
+        retryable=False,
+    ),
     # Upload quote (plan rev 3 section 3). Wording APPROVED by the owner,
     # 2026-11-20 (docs/evidence/upload-quotes/WORDING.md). None names a file.
     ReasonCode.QUOTE_NOT_READY: ReasonSpec(

@@ -64,6 +64,8 @@ class AuditAction(models.TextChoices):
     LESSON_CREATE = "LESSON_CREATE", "Lesson created"
     LESSON_UPDATE = "LESSON_UPDATE", "Lesson updated"
     LESSON_DELETE = "LESSON_DELETE", "Lesson deleted"
+    # D/F2 (BE-D-06): label W16, owner-approved 2026-11-28.
+    LESSON_COPY = "LESSON_COPY", "Lesson copied"
     TAG_CREATE = "TAG_CREATE", "Tag created"
     TAG_RENAME = "TAG_RENAME", "Tag renamed"
     TAG_DELETE = "TAG_DELETE", "Tag deleted"
@@ -359,6 +361,15 @@ class ReasonCode(models.TextChoices):
     )
     TAG_MERGE_SAME = "TAG_MERGE_SAME", "Tag merge: same tag"
     TAG_MERGE_TYPE_MISMATCH = "TAG_MERGE_TYPE_MISMATCH", "Tag merge: types differ"
+    # D/F2 S1: the lesson core (Q9 A, Q18).
+    LESSON_EDIT_CONFLICT = "LESSON_EDIT_CONFLICT", "Lesson saved from an old version"
+    LESSON_VERSION_REQUIRED = (
+        "LESSON_VERSION_REQUIRED",
+        "Lesson save without a version",
+    )
+    LESSON_LIMIT_REACHED = "LESSON_LIMIT_REACHED", "Lesson limit reached"
+    LESSON_TOO_LARGE = "LESSON_TOO_LARGE", "Lesson too long"
+    LESSON_TOO_MANY_TAGS = "LESSON_TOO_MANY_TAGS", "Too many tags on a lesson"
     # Upload quote (plan rev 3 section 3): what an upload will cost, asked
     # before anything is processed. Wording approved by the owner, 2026-11-20
     # (docs/evidence/upload-quotes/WORDING.md).

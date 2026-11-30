@@ -11,6 +11,8 @@ _TARGET_LABEL = {
     "DepartmentMembership": wording.TARGET_LABEL_MEMBER,
     "StudentSubmission": "Student submission",
     "Assignment": "Assignment",
+    # D/F2: W16, owner-approved 2026-11-28.
+    "Lesson": "Lesson",
     "AuditEvent": "Audit event",
     "Course": "Course",
     "School": "School",
