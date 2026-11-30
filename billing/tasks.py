@@ -384,6 +384,8 @@ def cleanup_expired_credit_buckets(self):
     expired_buckets = CreditBucket.objects.filter(
         expires_at__lte=now,
         is_processed=False,
+        # D1: a removed teacher's held overage is waiting, not expired.
+        held_for_school__isnull=True,
     ).select_related("wallet__user")
     owed = _monthly_buckets_owed_a_refresh(expired_buckets)
 

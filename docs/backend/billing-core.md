@@ -102,7 +102,6 @@ Raw credits are consumed at **1 credit per provider token** — `execute_graded_
 | `price_cents` | Decimal | |
 | `monthly_credits` | PositiveInt | **raw** |
 | `carry_over_percent` | Decimal | share of unused credits that may roll over |
-| `carry_over_max` | PositiveInt | |
 | `max_bank` | PositiveInt, nullable | **ceiling on total live banked balance** |
 | `carry_over_expiry_months` | PositiveSmallInt | how long a carry-over bucket lives |
 | `overage_block_size` | PositiveInt | raw credits per purchasable block |

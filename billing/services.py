@@ -682,7 +682,7 @@ class SubscriptionService:
         without touching Stripe, and without resolving pending_plan — none of
         that happens until the real annual renewal at billing_cycle_end.
         Rollover of unused credits between months follows the same
-        carry_over_percent/carry_over_max rules as a normal full renewal.
+        carry_over_percent/max_bank rules as a normal full renewal.
 
         Returns the subscription after a grant, or None when, under the row
         lock, the subscription is no longer due (see below).
@@ -1585,7 +1585,12 @@ class SubscriptionService:
 
                 if amount:
                     target = bucket
-                    if bucket.is_processed or bucket.is_expired():
+                    # D1 first: a held overage bucket takes its refund back
+                    # in place and stays held, so a removed teacher never
+                    # gets a spendable bucket out of a refund.
+                    if bucket.held_for_school_id is None and (
+                        bucket.is_processed or bucket.is_expired()
+                    ):
                         # D2 (owner 2026-11-30): giving credits back to an
                         # expired or retired bucket gives nothing spendable.
                         restored = restore_buckets.get(bucket.id)

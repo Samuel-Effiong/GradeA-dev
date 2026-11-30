@@ -97,7 +97,6 @@ class LicenseRenewalTransactionBoundaryTests(TransactionTestCase):
             monthly_credits=MONTHLY_ALLOCATION,
             is_active=True,
             carry_over_percent=100,
-            carry_over_max=10**9,
             carry_over_expiry_months=1,
             max_bank=10**9,
         )
@@ -310,7 +309,6 @@ class OfflineRenewalTransactionBoundaryTests(TransactionTestCase):
             monthly_credits=MONTHLY_ALLOCATION,
             is_active=True,
             carry_over_percent=100,
-            carry_over_max=10**9,
             carry_over_expiry_months=1,
             max_bank=10**9,
         )

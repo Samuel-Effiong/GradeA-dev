@@ -63,8 +63,11 @@ ALLOWED_KEYS = frozenset(
         "item_id",
         "credits_released",
         "scrubbed",
+        # D1: "held" or "restored", a removed teacher's overage.
+        "overage_hold",
         # identifiers of the things involved (ids, never names)
         "ledger_id",
+        "bucket_id",
         "batch_id",
         "job_id",
         "task_id",
@@ -349,7 +352,16 @@ METADATA_ALLOWLIST = {
     ),
     AuditAction.UPLOAD_QUOTE_ENDED: frozenset({"quote_id", "reason", "file_count"}),
     AuditAction.CREDIT_TRANSACTION: frozenset(
-        {"credits", "credits_estimated", "credits_actual", "ledger_type", "ledger_id"}
+        {
+            "credits",
+            "credits_estimated",
+            "credits_actual",
+            "ledger_type",
+            "ledger_id",
+            # D1: a removed teacher's overage held / restored (no ledger row).
+            "bucket_id",
+            "overage_hold",
+        }
     ),
     AuditAction.CREDIT_HOLD_RESERVED: frozenset({"credits", "job_type", "item_id"}),
     AuditAction.CREDIT_HOLD_SETTLED: frozenset(
