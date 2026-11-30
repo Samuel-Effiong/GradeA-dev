@@ -17,6 +17,7 @@ write's transaction, by `access.check_add` / `access.check_write` (S6: the
 membership row is locked there, after the department or lesson row).
 """
 
+import datetime
 import uuid
 
 from django.conf import settings
@@ -279,6 +280,14 @@ def create_lesson(
 
 _UNSET = object()
 
+#: W6's time (owner answer B, 2026-11-30): "3:05 PM UTC on Nov 30, 2026".
+EDIT_TIME_FORMAT = "%-I:%M %p UTC on %b %-d, %Y"
+
+
+def edit_time_display(when):
+    """`when` as W6 shows it, in UTC. Shared with the library's W6 (LB1)."""
+    return when.astimezone(datetime.timezone.utc).strftime(EDIT_TIME_FORMAT)
+
 
 def _conflict(row):
     when = row.last_edited_at
@@ -289,7 +298,7 @@ def _conflict(row):
             "time": when.isoformat(),
             "version": row.version,
         },
-        display={"time": timezone.localtime(when).strftime("%-I:%M %p on %b %-d, %Y")},
+        display={"time": edit_time_display(when)},
     )
 
 

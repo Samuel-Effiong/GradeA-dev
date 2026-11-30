@@ -69,7 +69,7 @@ class AuditAction(models.TextChoices):
     TAG_CREATE = "TAG_CREATE", "Tag created"
     TAG_RENAME = "TAG_RENAME", "Tag renamed"
     TAG_DELETE = "TAG_DELETE", "Tag deleted"
-    # D/F2: two tags merged into one (BE-C-05). Label T4, a draft (tags/wording.py).
+    # D/F2: two tags merged into one (BE-C-05). Label T4 (owner-approved 2026-11-30).
     TAG_MERGE = "TAG_MERGE", "Tag merged"
     # Epic C1: an assignment's tags replaced as one set (plan 11 §3.3).
     ASSIGNMENT_TAGS_SET = "ASSIGNMENT_TAGS_SET", "Assignment tags changed"

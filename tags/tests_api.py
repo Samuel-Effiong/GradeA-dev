@@ -250,7 +250,7 @@ class RenameDeleteTest(_ApiCase):
         self.assertCoded(response, "TAG_CHANGED_SINCE_CHECK", 409)
         self.assertEqual(
             envelope(response)["error"],
-            "This tag's assignments changed since you checked. Review the new "
+            "The items with this tag changed since you checked. Review the new "
             "count and try again.",
         )
         self.assertTrue(envelope(response)["retryable"])
