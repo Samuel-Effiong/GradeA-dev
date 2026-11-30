@@ -572,6 +572,9 @@ class BackgroundTaskType(models.TextChoices):
     # `meta` instead, and students.task_context.get_task_context reads them
     # back from there.
     STUDENT_SUMMARY = "student_summary", _("Student Summary")
+    # D/F2 S4: create a lesson with AI. No FK either: the form, the target
+    # department and, once made, the lesson id live in `meta`.
+    LESSON_GENERATION = "lesson_generation", _("Lesson Generation")
 
 
 class BackgroundTaskStatus(models.TextChoices):

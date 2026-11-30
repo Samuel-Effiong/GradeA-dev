@@ -1921,7 +1921,11 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
 
         grading_cats = ["Grading Assignment"]
         feedback_cats = ["Formatted Grade", "Student Summary"]
-        creation_cats = ["Assignment Extraction", "Assignment Generation"]
+        creation_cats = [
+            "Assignment Extraction",
+            "Assignment Generation",
+            "Lesson Generation",
+        ]
 
         category_trends = (
             self.get_cohort_usage_logs()
@@ -2002,7 +2006,11 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
 
         grading_cats = ["Grading Assignment"]
         feedback_cats = ["Formatted Grade", "Student Summary"]
-        creation_cats = ["Assignment Extraction", "Assignment Generation"]
+        creation_cats = [
+            "Assignment Extraction",
+            "Assignment Generation",
+            "Lesson Generation",
+        ]
 
         for i in range(5):
             start_idx = i * quintile_size
@@ -2182,7 +2190,11 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         # 1. Define categories
         grading_cats = ["Grading Assignment"]
         feedback_cats = ["Formatted Grade", "Student Summary"]
-        creation_cats = ["Assignment Extraction", "Assignment Generation"]
+        creation_cats = [
+            "Assignment Extraction",
+            "Assignment Generation",
+            "Lesson Generation",
+        ]
 
         # 2. The cohort's totals, one row per profile, and the event counts
         # from the cohort's usage logs in a query of their own. They used to

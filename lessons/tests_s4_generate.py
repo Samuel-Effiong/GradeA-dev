@@ -65,6 +65,7 @@ HEADINGS = [
     "Teacher notes",
 ]
 TOKENS = 5_400
+W10 = "There aren't enough AI credits to do this. Top up your credits, then try again."
 
 
 def generation():
@@ -149,7 +150,7 @@ def client(user):
 
 
 def error_message(response):
-    return response.json()["error"]["message"]
+    return response.data["error"]
 
 
 class _World(TestCase):
@@ -293,7 +294,9 @@ class EstimateTests(_World):
             )
         self.assertEqual(data(estimate)["verdict"], "INSUFFICIENT")
         self.assertEqual(response.status_code, 402)
-        self.assertEqual(error_message(response), INSUFFICIENT_CREDITS_MESSAGE)
+        # W10: the existing message, in its individual-teacher form (H-281).
+        self.assertEqual(error_message(response), W10)
+        self.assertTrue(INSUFFICIENT_CREDITS_MESSAGE.startswith(W10[:42]))
         delay.assert_not_called()
         self.assertEqual(provider.calls, [])
         self.assertFalse(BackgroundProcessingTask.objects.exists())
@@ -536,13 +539,17 @@ class DocumentTests(_World):
 @on
 @holds_on
 class PromptTests(_World):
-    def sent(self, **over):
+    def sent_call(self, **over):
         provider = FakeProvider()
         row = self.start(**over)
         with provider.patch():
             self.run_row(row)
-        args, kwargs = provider.calls[0]
-        return provider.messages(), kwargs
+        self.provider = provider
+        return provider.calls[0]
+
+    def sent(self, **over):
+        _, kwargs = self.sent_call(**over)
+        return self.provider.messages(), kwargs
 
     def test_the_prompt_file_and_its_version_are_sent(self):
         messages, kwargs = self.sent()
@@ -582,9 +589,9 @@ class PromptTests(_World):
         )
 
     def test_the_output_is_capped_and_the_reply_is_a_fixed_json_shape(self):
-        _, kwargs = self.sent()
+        args, kwargs = self.sent_call()
         self.assertEqual(kwargs["max_tokens"], 4_000)
-        schema = kwargs.get("response_schema")
+        schema = kwargs.get("response_schema") or args[5]
         self.assertIsNotNone(schema)
         self.assertEqual(schema["name"], "lesson")
 

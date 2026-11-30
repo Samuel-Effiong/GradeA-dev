@@ -1053,6 +1053,7 @@ class CreditWalletSerializer(serializers.ModelSerializer):
             "Answer Extraction": 0,
             "Grading Assignment": 0,
             "Assignment Generation": 0,
+            "Lesson Generation": 0,
         }
 
         start = subscription.billing_cycle_start

@@ -96,6 +96,7 @@ class MixedFixture(Base):
             (2_000, "Assignment Extraction", False),
             (5_000, "Answer Extraction", True),
             (300, "Assignment Generation", False),
+            (450, "Lesson Generation", False),
             (700, "Some Other Feature", False),
         ):
             self.used(individual, amount, refunded=refunded, feature=feature)

@@ -99,6 +99,10 @@ CONCEALED_ROUTES = frozenset(
         "department-lesson-upload",
         "admin-department-lesson-upload",
         "admin-department-lesson-detail",
+        # D/F2 S4: create a lesson with AI, dark the same way.
+        "lesson-generate-estimate",
+        "lesson-generate",
+        "admin-department-lesson-generate",
         # D/F2 S7: the shared library is dark until DEPARTMENTS_ENABLED.
         "department-library-list",
         "department-library-copy-in",

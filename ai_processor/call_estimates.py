@@ -41,6 +41,10 @@ CALL_HEADROOM = {
     "grade_assignment": 8_000,
     "formatted_grade": 4_000,
     "student_summary": 3_000,
+    # D/F2 S4 (plan §11, research AI_LESSON_CREATION §6): the lesson call's
+    # output is capped at 4,000 tokens (max_tokens); 1.5x that, with no data
+    # yet. Check against the real-model run's total_tokens.
+    "generate_lesson": 6_000,
 }
 FALLBACK_CALL_HEADROOM = 20_000
 

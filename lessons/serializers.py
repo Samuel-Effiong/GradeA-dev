@@ -5,6 +5,7 @@ from rest_framework import serializers
 
 from tags.serializers import TagSerializer
 
+from . import wording
 from .models import GradeLevel, Lesson, LessonStatus
 
 _ROW = (
@@ -102,3 +103,43 @@ class LessonUpdateSerializer(serializers.Serializer):
         choices=GradeLevel.choices, required=False, allow_null=True
     )
     tag_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+
+
+class LessonGenerateSerializer(serializers.Serializer):
+    """The create-with-AI form (S4; Q4 A revised, W22; research
+    AI_LESSON_CREATION §3). Topic and grade level are required; the free
+    text fields are optional and bounded."""
+
+    topic = serializers.CharField(max_length=200)
+    grade_level = serializers.ChoiceField(choices=GradeLevel.choices)
+    subject = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    duration_minutes = serializers.IntegerField(
+        min_value=15, max_value=180, required=False, default=45
+    )
+    objectives = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    standards = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    reference_lesson_id = serializers.UUIDField(required=False, allow_null=True)
+    extra_instructions = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True
+    )
+    #: The teacher route only: a department the caller may add to.
+    department_id = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate_topic(self, value):
+        if len(value.strip()) < 3:
+            raise serializers.ValidationError(wording.TOPIC_TOO_SHORT)
+        return value.strip()
+
+
+class LessonGenerateEstimateSerializer(serializers.Serializer):
+    """BE-B-03/04/09: display credits, as the wallet shows them."""
+
+    estimate = serializers.IntegerField()
+    verdict = serializers.ChoiceField(choices=["SUFFICIENT", "INSUFFICIENT"])
+    spendable = serializers.IntegerField()
+    projected_remaining = serializers.IntegerField()
+
+
+class LessonGenerateStartedSerializer(LessonGenerateEstimateSerializer):
+    #: Poll GET tasks/status/{task_id}; on success it names the lesson.
+    task_id = serializers.CharField()

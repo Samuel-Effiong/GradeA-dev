@@ -62,6 +62,8 @@ CORE_FEATURES = {
     "Answer Extraction": "list_usage_answer_extraction",
     "Grading Assignment": "list_usage_grading_assignment",
     "Assignment Generation": "list_usage_assignment_generation",
+    # D/F2 S4 (owner, 2026-11-30): counted the same way.
+    "Lesson Generation": "list_usage_lesson_generation",
 }
 
 # Prefetch attribute names the list serializers read.

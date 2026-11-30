@@ -127,6 +127,9 @@ ADMIN_ALLOWED_AI_FEATURES = frozenset(
         "Weekly Course Summary",
         "Schooladmin Custom AI Prompt",
         "Weekly School Admin Summary",
+        # D/F2 S4 (owner Q13 A3): an admin creates department lessons with
+        # AI on their own allocation.
+        "Lesson Generation",
     }
 )
 

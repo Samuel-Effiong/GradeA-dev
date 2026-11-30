@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from encrypted_model_fields.fields import EncryptedCharField
 
 from AutoGrader.image_formats import to_profile_webp
+from lessons.models import GradeLevel
 from users.services import OTPManager
 
 otp_manager = OTPManager()
@@ -516,6 +517,13 @@ class Settings(models.Model):
     )
     notify_at_risk_student_alerts = models.BooleanField(
         default=False, null=True, blank=True
+    )
+
+    #: D/F2 S4 (BE-D-03, Q4 A revised): the teacher's grade-level setting.
+    #: The create-with-AI form is pre-filled from it and saves the chosen
+    #: grade back here on every request.
+    default_grade_level = models.CharField(
+        max_length=16, choices=GradeLevel.choices, null=True, blank=True
     )
 
 
