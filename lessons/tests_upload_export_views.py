@@ -24,7 +24,7 @@ from unittest import mock
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
-from django.urls import reverse
+from django.urls import resolve, reverse
 from rest_framework.test import APIClient
 
 from assignments.pdf_renderer import PDFRendererBusy
@@ -108,6 +108,15 @@ class UploadTests(_World):
         self.assertEqual(response["ETag"], '"1"')
         self.assertEqual(body["pictures_dropped"], 0)
         self.assertIsNone(body["notice"])
+
+    def test_upload_is_not_caught_by_the_lesson_detail_route(self):
+        # lessons/{pk} accepts any segment; "upload" must reach its own view.
+        url = reverse("lesson-upload")
+        self.assertEqual(url, "/api/v1/lessons/upload")
+        self.assertEqual(resolve(url).url_name, "lesson-upload")
+        # A GET reaches the upload view (POST only: 405), not lesson-detail,
+        # which would answer the house 404 for the id "upload".
+        self.assertEqual(self.client_for(self.teacher).get(url).status_code, 405)
 
     def test_a_title_given_with_the_file_is_used(self):
         response = self.upload(title="  Week 3: plants ")
