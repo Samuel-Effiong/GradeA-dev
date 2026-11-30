@@ -2049,11 +2049,15 @@ class LicenseSubscriptionService:
         held = 0
         for bucket in buckets:
             bucket.expires_at = now
-            if bucket.bucket_type == CreditBucketType.OVERAGE:
+            if (
+                bucket.bucket_type == CreditBucketType.OVERAGE
+                and bucket.total_credits > bucket.used_credits
+            ):
                 # D1 (owner 2026-11-30): paid overage is HELD for this
                 # school, not forfeited. Unspendable from now (expires_at),
                 # never expired by Beat (held_for_school), no EXPIRE row;
-                # rejoining this school's license restores it.
+                # rejoining this school's license restores it. A spent
+                # bucket has nothing to hold and is closed as before.
                 bucket.held_for_school_id = license_sub.school_id
                 bucket.held_at = now
                 bucket.save(
