@@ -836,6 +836,14 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "",
         retryable=False,
     ),
+    # S6, Q11 B: draft L3 (with the owner).
+    ReasonCode.LESSON_DELETE_NOT_ALLOWED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        lesson_wording.DELETE_NOT_ALLOWED,
+        "",
+        retryable=False,
+    ),
     # Upload quote (plan rev 3 section 3). Wording APPROVED by the owner,
     # 2026-11-20 (docs/evidence/upload-quotes/WORDING.md). None names a file.
     ReasonCode.QUOTE_NOT_READY: ReasonSpec(

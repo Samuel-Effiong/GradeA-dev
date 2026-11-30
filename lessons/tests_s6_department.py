@@ -286,16 +286,17 @@ class RegistryTests(_DeptWorld):
         )[0]
 
     def tagged(self, department, *tags):
-        lesson = self.make(owner=department)
+        actor = self.editor if department == self.dept else self.outsider
+        lesson = self.make(owner=department, actor=actor)
         return service.update_lesson(
-            lesson, self.editor, expected_version=2, tag_ids=[t.pk for t in tags]
+            lesson, actor, expected_version=2, tag_ids=[t.pk for t in tags]
         )
 
     def test_the_kind_is_registered_and_counts_real_rows(self):
         self.assertIn("lessons", [kind.key for kind in registry.kinds()])
         self.make()
         self.make(publish=False)
-        self.make(owner=self.other_dept)
+        self.make(owner=self.other_dept, actor=self.outsider)
         self.assertEqual(registry.counts(self.dept), {"lessons": 2})
 
     def test_a_delete_with_lessons_needs_a_choice(self):  # P0 20
@@ -579,17 +580,23 @@ class ConcurrentDepartmentSaveTests(TransactionTestCase):  # BE-F-06, QA-D-06
         lesson = service.create_lesson(
             one, title="Race", content=doc(), source="UPLOAD", owner=dept
         )
+        # Published, or the other member could not see it (Q16 B).
+        lesson = service.update_lesson(
+            lesson, one, expected_version=1, status=PUBLISHED
+        )
         results, barrier = {}, threading.Barrier(2)
 
         def save(user):
             try:
                 barrier.wait()
                 service.update_lesson(
-                    lesson, user, expected_version=1, title=str(user.pk)
+                    lesson, user, expected_version=2, title=str(user.pk)
                 )
                 results[user.pk] = "won"
             except service.CodedError as error:
                 results[user.pk] = error.params["name"]
+            except Exception as error:  # noqa: BLE001 - shown by the assert
+                results[user.pk] = repr(error)
             finally:
                 connection.close()
 
@@ -604,5 +611,5 @@ class ConcurrentDepartmentSaveTests(TransactionTestCase):  # BE-F-06, QA-D-06
         lesson.refresh_from_db()
         self.assertEqual(
             (lesson.last_edited_by_id, lesson.title, lesson.version),
-            (winner.pk, str(winner.pk), 2),
+            (winner.pk, str(winner.pk), 3),
         )

@@ -370,6 +370,10 @@ class ReasonCode(models.TextChoices):
     LESSON_LIMIT_REACHED = "LESSON_LIMIT_REACHED", "Lesson limit reached"
     LESSON_TOO_LARGE = "LESSON_TOO_LARGE", "Lesson too long"
     LESSON_TOO_MANY_TAGS = "LESSON_TOO_MANY_TAGS", "Too many tags on a lesson"
+    LESSON_DELETE_NOT_ALLOWED = (
+        "LESSON_DELETE_NOT_ALLOWED",
+        "Department lesson delete by someone who did not add it",
+    )
     # Upload quote (plan rev 3 section 3): what an upload will cost, asked
     # before anything is processed. Wording approved by the owner, 2026-11-20
     # (docs/evidence/upload-quotes/WORDING.md).

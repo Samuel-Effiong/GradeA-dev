@@ -122,6 +122,8 @@ PINNED_READ_ROUTES = (
             "dashboard-teachers",
             "health",
             "lesson-detail",
+            "lesson-download-docx",
+            "lesson-download-pdf",
             "lesson-list",
             "license-overage-offline-request-detail",
             "license-overage-offline-request-list",

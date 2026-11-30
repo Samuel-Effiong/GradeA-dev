@@ -11,8 +11,10 @@ locked, and a save made from any other version is refused with W6 and
 changes nothing. Two saves from one version: the first wins, the second
 waits for the lock, then sees the new version and is refused.
 
-The caller has already checked that `actor` may read the lesson
-(`lessons.access`); the service checks nothing about who may change it.
+The caller has already checked that `actor` may see the lesson
+(`lessons.access`). Whether they may change it is checked here, inside the
+write's transaction, by `access.check_add` / `access.check_write` (S6: the
+membership row is locked there, after the department or lesson row).
 """
 
 import uuid
@@ -30,6 +32,7 @@ from billing.zero_credit import register_zero_credit_operations, zero_credit_sco
 from tags import services as tag_services
 from tags.models import OwnerType, Tag
 
+from . import access
 from .models import (
     GradeLevel,
     Lesson,
@@ -61,7 +64,11 @@ MAX_TAGS_PER_LESSON = 50
 COPY_SUFFIX = " (copy)"
 
 register_zero_credit_operations(
-    "lesson.create", "lesson.edit", "lesson.copy", "lesson.delete"
+    "lesson.create",
+    "lesson.edit",
+    "lesson.copy",
+    "lesson.delete",
+    "lesson.department_move",
 )
 
 
@@ -112,10 +119,15 @@ def _owner_scope(lesson_or_fields):
     return {"teacher_id": lesson_or_fields["teacher"].pk}
 
 
-def _check_room(owner, fields):
+def _check_room(actor, owner, fields):
     """Q18: at most LESSONS_PER_OWNER_LIMIT lessons per owner. The owner's
-    row is locked first, so two creates at the limit cannot both pass."""
+    row is locked first, so two creates at the limit cannot both pass, and
+    before the membership row (F1's lock order: department, membership)."""
     type(owner).objects.select_for_update().filter(pk=owner.pk).exists()
+    if "department" in fields:
+        access.check_add(actor, owner)
+    elif owner.pk != actor.pk:
+        raise Http404(access.NOT_FOUND)
     limit = settings.LESSONS_PER_OWNER_LIMIT
     if Lesson.objects.filter(**_owner_scope(fields)).count() >= limit:
         raise CodedError("LESSON_LIMIT_REACHED", params={"limit": limit})
@@ -216,7 +228,7 @@ def _create(actor, owner, *, title, content, source, status, grade_level, tag_id
         last_edited_by_name=_name(actor),
         last_edited_at=now,
     )
-    _check_room(owner, fields)
+    _check_room(actor, owner, fields)
     _owner_tags(ids, _tag_scope(fields))
     lesson.save()
     _set_links(lesson, ids)
@@ -299,6 +311,7 @@ def update_lesson(
     with transaction.atomic():
         with zero_credit_scope("lesson.edit"):
             row = Lesson.objects.select_for_update().get(pk=lesson.pk)
+            access.check_write(actor, row)
             if row.version != expected_version:
                 raise _conflict(row)
             changed = []
@@ -387,6 +400,7 @@ def delete_lesson(lesson, actor):
     with transaction.atomic():
         with zero_credit_scope("lesson.delete"):
             row = Lesson.objects.select_for_update().get(pk=lesson.pk)
+            access.check_write(actor, row, delete=True)
             version = row.version
             row_for_event = Lesson(
                 pk=row.pk, department_id=row.department_id, version=version
@@ -394,3 +408,25 @@ def delete_lesson(lesson, actor):
             row_for_event.department = row.department
             row.delete()
         _audit(AuditAction.LESSON_DELETE, row_for_event, actor, {"version": version})
+
+
+# --- department delete (BE-F-12, F1's registry) ----------------------------------
+
+
+def count_department_lessons(department):
+    return Lesson.objects.filter(department=department).count()
+
+
+def move_department_lessons(department, target):
+    """The "reassign" choice: the lessons go to `target` (the same school,
+    checked by the department delete), versions and attribution unchanged.
+    Runs before the tags kind, which then moves their tag links."""
+    with zero_credit_scope("lesson.department_move"):
+        return Lesson.objects.filter(department=department).update(department=target)
+
+
+def delete_department_lessons(department):
+    """The "delete" choice: the lessons and their tag links, never a tag."""
+    with zero_credit_scope("lesson.delete"):
+        _, per_model = Lesson.objects.filter(department=department).delete()
+    return per_model.get(Lesson._meta.label, 0)

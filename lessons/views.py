@@ -1,4 +1,6 @@
-"""D/F2: the lesson API (plan §4). S1: a teacher's own lessons.
+"""D/F2: the lesson API (plan §4). S1: a teacher's own lessons; S6: the
+department lessons a live member may see, on the same routes (the school
+admin's routes are lessons.department_views).
 
 Dark while LESSONS_ENABLED is off: every route answers exactly what an
 unknown URL answers (AutoGrader.handlers.json_404), from `dispatch()`,
@@ -62,6 +64,21 @@ def _expected_version(request):
         return -1
 
 
+def save_from_request(request, lesson):
+    """PATCH: If-Match, the tag-count bound, the body, then the service."""
+    expected = _expected_version(request)
+    raw_ids = request.data.get("tag_ids") if hasattr(request.data, "get") else None
+    if isinstance(raw_ids, list) and len(raw_ids) > service.MAX_TAGS_PER_LESSON:
+        # Before parsing, so 10,000 ids cost nothing.
+        raise CodedError("LESSON_TOO_MANY_TAGS")
+    body = LessonUpdateSerializer(data=request.data, partial=True)
+    body.is_valid(raise_exception=True)
+    saved = service.update_lesson(
+        lesson, request.user, expected_version=expected, **body.validated_data
+    )
+    return _with_etag(saved)
+
+
 def _with_etag(lesson, response_status=status.HTTP_200_OK):
     response = Response(LessonSerializer(lesson).data, status=response_status)
     response["ETag"] = _etag(lesson)
@@ -80,26 +97,13 @@ class LessonViewSet(
     serializer_class = LessonListSerializer
 
     def get_queryset(self):
-        return access.readable_lessons(self.request.user).order_by(
-            "-last_edited_at", "id"
-        )
+        return access.own_lessons(self.request.user).order_by("-last_edited_at", "id")
 
     def retrieve(self, request, pk=None):
         return _with_etag(access.readable_lesson(request.user, pk))
 
     def partial_update(self, request, pk=None):
-        lesson = access.editable_lesson(request.user, pk)
-        expected = _expected_version(request)
-        raw_ids = request.data.get("tag_ids") if hasattr(request.data, "get") else None
-        if isinstance(raw_ids, list) and len(raw_ids) > service.MAX_TAGS_PER_LESSON:
-            # Before parsing, so 10,000 ids cost nothing.
-            raise CodedError("LESSON_TOO_MANY_TAGS")
-        body = LessonUpdateSerializer(data=request.data, partial=True)
-        body.is_valid(raise_exception=True)
-        saved = service.update_lesson(
-            lesson, request.user, expected_version=expected, **body.validated_data
-        )
-        return _with_etag(saved)
+        return save_from_request(request, access.editable_lesson(request.user, pk))
 
     def destroy(self, request, pk=None):
         service.delete_lesson(access.editable_lesson(request.user, pk), request.user)
@@ -107,8 +111,16 @@ class LessonViewSet(
 
     @action(detail=True, methods=["post"])
     def copy(self, request, pk=None):
-        """A deep copy into the teacher's own lessons, as a draft (BE-D-06)."""
-        copy = service.copy_lesson(
-            access.readable_lesson(request.user, pk), request.user
+        """A deep copy, as a draft (BE-D-06): into the teacher's own lessons,
+        or with `department_id` into that department (Q1 A, sharing)."""
+        source = access.readable_lesson(request.user, pk)
+        department_id = (
+            request.data.get("department_id") if hasattr(request.data, "get") else None
         )
+        owner = (
+            access.member_department(request.user, department_id)
+            if department_id
+            else None
+        )
+        copy = service.copy_lesson(source, request.user, owner=owner)
         return _with_etag(copy, status.HTTP_201_CREATED)

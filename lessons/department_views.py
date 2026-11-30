@@ -1,0 +1,196 @@
+"""D/F2 S6: department lesson routes, on F1's two prefixes.
+
+`/departments/{id}/lessons...` for the department's live members,
+`/school-admin/departments/{id}/lessons...` for its school's admin. Dark
+unless LESSONS_ENABLED and DEPARTMENTS_ENABLED are both on. Members read,
+save, copy and download a department lesson on the ordinary /lessons/{pk}
+routes (lessons.views); the admin, who has no lessons of their own, does so
+here. Who reaches what is `lessons.access`; anyone else gets the house 404.
+Q16 B: a draft is listed and reachable for its author alone.
+"""
+
+from django.conf import settings
+from django.http import Http404
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import status
+from rest_framework.generics import GenericAPIView
+from rest_framework.response import Response
+
+from AutoGrader.handlers import json_404
+from classrooms.permissions import IsTeacher
+from departments.views import DepartmentAdminPermission
+
+from . import access, docs, service
+from .serializers import LessonListSerializer, LessonSerializer
+from .upload_views import UPLOAD_REPLY, LessonUploadSerializer, LessonUploadView
+from .views import DarkUntilEnabled, _with_etag, save_from_request
+
+
+class DepartmentLessonsDark(DarkUntilEnabled):
+    """Dark (an unknown URL's answer) unless departments are on too."""
+
+    def dispatch(self, request, *args, **kwargs):
+        if not getattr(settings, "DEPARTMENTS_ENABLED", False):
+            return json_404(request)
+        return super().dispatch(request, *args, **kwargs)
+
+
+class _ListBase(DepartmentLessonsDark, GenericAPIView):
+    serializer_class = LessonListSerializer
+
+    def department(self, request, department_id):
+        raise NotImplementedError
+
+    def get(self, request, department_id):
+        department = self.department(request, department_id)
+        queryset = access.department_lessons(request.user, department).order_by(
+            "-last_edited_at", "id"
+        )
+        page = self.paginate_queryset(queryset)
+        rows = page if page is not None else queryset
+        data = LessonListSerializer(rows, many=True).data
+        if page is not None:
+            return self.get_paginated_response(data)
+        return Response(data)
+
+
+LIST_DOC = extend_schema(
+    tags=[docs.TAG],
+    summary="List a department's lessons",
+    description="The department's published lessons and your own drafts, "
+    "most recently edited first. Rows have no content.",
+    responses={
+        200: LessonListSerializer(many=True),
+        403: docs.FORBIDDEN,
+        404: docs.NOT_FOUND,
+    },
+)
+
+
+class DepartmentLessonListView(_ListBase):
+    permission_classes = (IsTeacher,)
+
+    def department(self, request, department_id):
+        return access.member_department(request.user, department_id)
+
+    @LIST_DOC
+    def get(self, request, department_id):
+        return super().get(request, department_id)
+
+
+class AdminDepartmentLessonListView(_ListBase):
+    permission_classes = (DepartmentAdminPermission,)
+
+    def department(self, request, department_id):
+        return access.admin_lesson_department(request.user, department_id)
+
+    @LIST_DOC
+    def get(self, request, department_id):
+        return super().get(request, department_id)
+
+
+def _upload_doc(summary):
+    """The upload's schema, plus the department's 404."""
+    return extend_schema(
+        tags=[docs.TAG],
+        summary=summary,
+        description="As POST /lessons/upload, but the draft belongs to the "
+        "department. 403 also for DEPARTMENT_EDIT_RESTRICTED (editing off).",
+        request={"multipart/form-data": LessonUploadSerializer},
+        responses={
+            201: UPLOAD_REPLY,
+            400: OpenApiResponse(docs.ERROR_BODY, description="A field is not valid."),
+            403: docs.RESTRICTED,
+            404: docs.NOT_FOUND,
+            409: OpenApiResponse(docs.ERROR_BODY, description="LESSON_LIMIT_REACHED"),
+            413: OpenApiResponse(docs.ERROR_BODY, description="FILE_TOO_LARGE"),
+            415: OpenApiResponse(docs.ERROR_BODY, description="FILE_TYPE_UNSUPPORTED"),
+            422: OpenApiResponse(
+                docs.ERROR_BODY, description="FILE_UNREADABLE or LESSON_FILE_NO_TEXT"
+            ),
+        },
+    )
+
+
+class DepartmentLessonUploadView(DepartmentLessonsDark, LessonUploadView):
+    """POST departments/{id}/lessons/upload: the upload, owned by the
+    department (members with editing on)."""
+
+    permission_classes = (IsTeacher,)
+
+    def lesson_owner(self, request, **kwargs):
+        return access.member_department(request.user, kwargs["department_id"])
+
+    @_upload_doc("Upload a lesson file into a department")
+    def post(self, request, **kwargs):
+        return super().post(request, **kwargs)
+
+
+class AdminDepartmentLessonUploadView(DepartmentLessonsDark, LessonUploadView):
+    # The admin's permission in place of the base view's IsTeacher.
+    permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
+
+    def lesson_owner(self, request, **kwargs):
+        return access.admin_lesson_department(request.user, kwargs["department_id"])
+
+    @_upload_doc("Upload a lesson file into a department (school admin)")
+    def post(self, request, **kwargs):
+        return super().post(request, **kwargs)
+
+
+class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
+    """The school admin reads, saves and deletes a department lesson."""
+
+    permission_classes = (DepartmentAdminPermission,)
+    serializer_class = LessonSerializer
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+
+    def lesson(self, request, department_id, pk):
+        department = access.admin_lesson_department(request.user, department_id)
+        found = (
+            access.department_lessons(request.user, department)
+            .filter(pk=access._parse(pk))
+            .first()
+        )
+        if found is None:
+            raise Http404(access.NOT_FOUND)
+        return found
+
+    @extend_schema(
+        tags=[docs.TAG],
+        summary="Read a department lesson (school admin)",
+        description="As GET /lessons/{id}. A teacher's draft is not visible.",
+        responses={200: LessonSerializer, 403: docs.FORBIDDEN, 404: docs.NOT_FOUND},
+    )
+    def get(self, request, department_id, pk):
+        return _with_etag(self.lesson(request, department_id, pk))
+
+    @extend_schema(
+        tags=[docs.TAG],
+        summary="Save a department lesson (school admin)",
+        description="As PATCH /lessons/{id}, with If-Match.",
+        parameters=[docs.IF_MATCH],
+        request=docs.LessonUpdateSerializer,
+        responses={
+            200: LessonSerializer,
+            400: OpenApiResponse(docs.ERROR_BODY, description="A field is not valid."),
+            403: docs.FORBIDDEN,
+            404: docs.NOT_FOUND,
+            412: OpenApiResponse(docs.ERROR_BODY, description="LESSON_EDIT_CONFLICT"),
+            428: OpenApiResponse(
+                docs.ERROR_BODY, description="LESSON_VERSION_REQUIRED"
+            ),
+        },
+    )
+    def patch(self, request, department_id, pk):
+        return save_from_request(request, self.lesson(request, department_id, pk))
+
+    @extend_schema(
+        tags=[docs.TAG],
+        summary="Delete a department lesson (school admin)",
+        description="Deletes the lesson and its tag links; never a tag.",
+        responses={204: None, 403: docs.FORBIDDEN, 404: docs.NOT_FOUND},
+    )
+    def delete(self, request, department_id, pk):
+        service.delete_lesson(self.lesson(request, department_id, pk), request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)

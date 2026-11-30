@@ -27,6 +27,21 @@ NOT_FOUND = OpenApiResponse(
     description="No such lesson, or one the teacher may not read (the same answer).",
 )
 FORBIDDEN = OpenApiResponse(ERROR_BODY, description="Not a teacher.")
+RESTRICTED = OpenApiResponse(
+    ERROR_BODY,
+    description="Not a teacher; or, on a department lesson, "
+    "DEPARTMENT_EDIT_RESTRICTED (editing is off for you in this department).",
+)
+DELETE_REFUSED = OpenApiResponse(
+    ERROR_BODY,
+    description="Not a teacher; DEPARTMENT_EDIT_RESTRICTED; or "
+    "LESSON_DELETE_NOT_ALLOWED (a department lesson is deleted by the teacher "
+    "who added it or the school admin).",
+)
+DEPARTMENT_NOTE = (
+    " A department lesson is reachable here by the department's live members "
+    "(a draft by its author only)."
+)
 IF_MATCH = OpenApiParameter(
     "If-Match",
     OpenApiTypes.STR,
@@ -47,7 +62,7 @@ LESSON_VIEWS = {
         tags=[TAG],
         summary="Read a lesson",
         description="The lesson with its content and tags. The ETag header "
-        "holds its version, for If-Match on save.",
+        "holds its version, for If-Match on save." + DEPARTMENT_NOTE,
         responses={200: LessonSerializer, 403: FORBIDDEN, 404: NOT_FOUND},
     ),
     "partial_update": extend_schema(
@@ -56,13 +71,14 @@ LESSON_VIEWS = {
         description="Change the title, content, status, grade level or tags. "
         "If-Match must name the version the edit was made from: an older one "
         "is 412 LESSON_EDIT_CONFLICT (who saved last, and when), none is 428 "
-        "LESSON_VERSION_REQUIRED. Owner, version and source cannot be changed.",
+        "LESSON_VERSION_REQUIRED. Owner, version and source cannot be changed."
+        + DEPARTMENT_NOTE,
         parameters=[IF_MATCH],
         request=LessonUpdateSerializer,
         responses={
             200: LessonSerializer,
             400: OpenApiResponse(ERROR_BODY, description="A field is not valid."),
-            403: FORBIDDEN,
+            403: RESTRICTED,
             404: NOT_FOUND,
             412: OpenApiResponse(ERROR_BODY, description="LESSON_EDIT_CONFLICT"),
             428: OpenApiResponse(ERROR_BODY, description="LESSON_VERSION_REQUIRED"),
@@ -71,18 +87,29 @@ LESSON_VIEWS = {
     "destroy": extend_schema(
         tags=[TAG],
         summary="Delete a lesson",
-        description="Deletes the lesson and its tag links; never a tag.",
-        responses={204: None, 403: FORBIDDEN, 404: NOT_FOUND},
+        description="Deletes the lesson and its tag links; never a tag."
+        + DEPARTMENT_NOTE,
+        responses={204: None, 403: DELETE_REFUSED, 404: NOT_FOUND},
     ),
     "copy": extend_schema(
         tags=[TAG],
         summary="Copy a lesson",
         description="A deep copy into the teacher's own lessons: a draft at "
-        'version 1, titled "<title> (copy)", with the same tags. No credits.',
-        request=None,
+        'version 1, titled "<title> (copy)", with the same tags. No credits. '
+        "With department_id, the copy goes to that department instead "
+        "(sharing; tags are matched by name in the department).",
+        request=inline_serializer(
+            "LessonCopyRequest",
+            {
+                "department_id": serializers.UUIDField(
+                    required=False,
+                    help_text="Optional: a department you are a member of.",
+                )
+            },
+        ),
         responses={
             201: LessonSerializer,
-            403: FORBIDDEN,
+            403: RESTRICTED,
             404: NOT_FOUND,
             409: OpenApiResponse(ERROR_BODY, description="LESSON_LIMIT_REACHED"),
         },
