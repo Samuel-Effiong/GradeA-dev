@@ -88,7 +88,8 @@ class TagFilterGapTests(TestCase):
         _, plain = self.queries("")
         response, sql = self.queries(f"tags={self.t1.pk},{foreign.pk}")
         self.assertEqual(ids(response), [])
-        self.assertEqual(len(sql), len(plain))
+        # An empty page skips the per-page reads; the point is no extra query.
+        self.assertLessEqual(len(sql), len(plain), sql)
         self.assertEqual(ids(self.get(f"tags={foreign.pk}")), [])
 
     def test_pagination_count_matches_the_filtered_rows(self):

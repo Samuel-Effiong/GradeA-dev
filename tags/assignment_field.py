@@ -15,7 +15,8 @@ from django.conf import settings
 from django.db.models import Count, Prefetch
 from rest_framework import serializers
 
-from .models import AssignmentTag, OwnerType, Tag
+from .models import AssignmentTag, OwnerType
+from .services import MAX_TAGS_PER_ASSIGNMENT
 
 PREFETCH_TO = "prefetched_tag_links"
 
@@ -72,32 +73,42 @@ class AssignmentTagsFieldMixin(_SerializerBase):
 def filter_by_tags(queryset, request):
     """S13: `?tags=<id>,<id>` or `?tags=<id>&tags=<id>` keeps the assignments
     that carry every one of the teacher's own tags named. Ignored while the
-    flag is off. A subquery, so a row is never multiplied."""
+    flag is off. A subquery, so a row is never multiplied.
+
+    FE-C-04 (owner 2026-11-30): the ownership check lives in the same
+    subquery, so the filter adds no query of its own. A tag id that is not
+    the teacher's (another teacher's, or none at all) never counts towards
+    the match, so a list naming one can match nothing - and nothing about
+    that tag is revealed. More than MAX_TAGS_PER_ASSIGNMENT distinct ids can
+    never all be carried by one assignment: the answer is an empty list,
+    decided before any id is parsed or any tag table is read.
+    """
     if not tags_enabled():
         return queryset
-    values = [
+    values = {
         part.strip()
         for raw in request.query_params.getlist("tags")
         for part in raw.split(",")
         if part.strip()
-    ]
+    }
     if not values:
         return queryset
+    if len(values) > MAX_TAGS_PER_ASSIGNMENT:
+        return queryset.none()
     wanted = set()
-    for value in values:
+    for value in sorted(values):
         try:
             wanted.add(uuid.UUID(value))
         except ValueError:
             raise serializers.ValidationError(
                 {"tags": [f"{value!r} is not a valid UUID."]}
             ) from None
-    mine = Tag.objects.filter(
-        pk__in=wanted, owner_type=OwnerType.TEACHER, teacher_id=request.user.pk
-    ).count()
-    if mine != len(wanted):
-        return queryset.none()
     matching = (
-        AssignmentTag.objects.filter(tag_id__in=wanted)
+        AssignmentTag.objects.filter(
+            tag_id__in=wanted,
+            tag__owner_type=OwnerType.TEACHER,
+            tag__teacher_id=request.user.pk,
+        )
         .values("assignment_id")
         .annotate(matched=Count("tag_id", distinct=True))
         .filter(matched=len(wanted))

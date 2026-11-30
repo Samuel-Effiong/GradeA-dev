@@ -88,6 +88,7 @@ from students.task_tracking import (
     record_refused_item,
 )
 from tags.assignment_field import filter_by_tags, prefetch_tags
+from tags.services import MAX_TAGS_PER_ASSIGNMENT
 from users.mixins import UserCacheMixin
 from users.models import UserTypes
 from users.permissions import HasCreditBalance
@@ -176,6 +177,18 @@ def _not_graded_entries(submissions):
                 type=OpenApiTypes.UUID,
                 location=OpenApiParameter.QUERY,
                 many=True,
+                description=(
+                    "Teachers only, while tags are switched on (TAGS_ENABLED); "
+                    "ignored otherwise. Tag ids, comma separated "
+                    "(?tags=<id>,<id>) or repeated (?tags=<id>&tags=<id>). "
+                    "Keeps the assignments that carry all of the given tags. "
+                    "Only the teacher's own tags count: an id that is not "
+                    "theirs, or does not exist, matches nothing (200 with an "
+                    "empty list, never 403). More than "
+                    f"{MAX_TAGS_PER_ASSIGNMENT} distinct ids also gives an "
+                    "empty list, since an assignment carries at most "
+                    f"{MAX_TAGS_PER_ASSIGNMENT} tags. A malformed id is a 400."
+                ),
             ),
         ],
         responses={
