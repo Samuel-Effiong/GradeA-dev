@@ -16,8 +16,11 @@ quotes it. The email wording is unchanged; only the number is.
 
 from unittest.mock import patch
 
+from django.urls import reverse
 from rest_framework.test import APIClient
 
+from audit.enums import AuditAction
+from audit.models import AuditEvent
 from billing.license_service import LicenseSubscriptionService
 from billing.models import (
     LicenseOverageOfflineRequest,
@@ -26,6 +29,7 @@ from billing.models import (
 )
 from billing.tests.test_credit_requests import (
     BASE,
+    BLOCK,
     CUSTOMER,
     ON,
     PRICE,
@@ -184,6 +188,74 @@ class GrantedAmountTests(Fixture):
     def test_a_value_already_set_that_matches_is_kept(self):
         self.complete(self.card(blocks=5))
         self.assertEqual(self.row().approved_blocks, 5)
+
+    def test_a_late_paid_earlier_purchase_overwrites_a_different_value(self):
+        """Approved 5 (intent A), put back to waiting, re-approved 3 (intent
+        B), then A is paid: the teacher got 5, so the record says 5 (SM
+        ruling, option a, 2026-11-30)."""
+        first = self.card(blocks=5)
+        self.put_back_to_waiting()
+        with patch(CUSTOMER, return_value="cus_cr"), patch(
+            SESSION_CREATE, return_value=fake_session("cs_b")
+        ):
+            cr().approve_request(
+                self.request.pk, self.admin, blocks=3, payment_method="stripe", **URLS
+            )
+        self.assertEqual(self.row().approved_blocks, 3)
+        send, _, _ = self.complete(first)
+        row = self.row()
+        self.assertEqual((row.status, row.approved_blocks), ("GRANTED", 5))
+        self.assertEqual(row.purchase_intent_id, first.pk)
+        self.assertEqual(self.overage_credits(self.teacher), 5 * BLOCK)
+        self.assertEqual(granted_messages(send), [w2("Ada Admin", 5)])
+
+    # The audit event for "granted" records the blocks given.
+
+    def granted_event(self):
+        events = AuditEvent.objects.filter(
+            action=AuditAction.CREDIT_REQUEST_DECIDE,
+            target_id=self.request.pk,
+            metadata__decision="granted",
+        )
+        self.assertEqual(events.count(), 1)
+        return events.get()
+
+    def test_the_granted_audit_event_records_given_and_asked(self):
+        self.complete(self.card(blocks=5))
+        metadata = self.granted_event().metadata
+        self.assertEqual((metadata["blocks"], metadata["requested_blocks"]), (5, 2))
+
+    def test_the_granted_audit_event_after_a_late_payment(self):
+        intent = self.card(blocks=5)
+        self.put_back_to_waiting()
+        self.complete(intent)
+        metadata = self.granted_event().metadata
+        self.assertEqual((metadata["blocks"], metadata["requested_blocks"]), (5, 2))
+
+    def test_the_activity_log_shows_the_granted_event_with_both_numbers(self):
+        self.complete(self.card(blocks=5))
+        event = self.granted_event()
+        api = APIClient()
+        api.force_authenticate(self.super_admin)
+        reply = api.get(
+            reverse("super-admin-audit-events"), {"target_id": str(self.request.pk)}
+        )
+        self.assertEqual(reply.status_code, 200, reply.content[:300])
+        rows = reply.data["results"]
+        mine = [r for r in rows if str(r["id"]) == str(event.pk)]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["target_label"], "Credit request")
+        self.assertEqual(mine[0]["metadata"]["blocks"], 5)
+        self.assertEqual(mine[0]["metadata"]["requested_blocks"], 2)
+
+    def test_create_and_decline_events_keep_only_the_blocks_asked_for(self):
+        with patch(SEND):
+            cr().decline_request(self.request.pk, self.admin, "Budget")
+        events = AuditEvent.objects.filter(target_id=self.request.pk)
+        self.assertEqual(events.count(), 2)
+        for event in events:
+            self.assertEqual(event.metadata["blocks"], 2)
+            self.assertNotIn("requested_blocks", event.metadata)
 
     def test_a_skipped_teacher_closes_with_the_value_untouched(self):
         intent = self.card(blocks=5)
