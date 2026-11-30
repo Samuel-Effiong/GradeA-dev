@@ -221,6 +221,8 @@ class ReasonCode(models.TextChoices):
     REGISTRATION_PAUSED = "REGISTRATION_PAUSED", "Student registration paused"
     # C: a photo or scan uploaded as a PDF.
     FILE_NOT_A_PDF = "FILE_NOT_A_PDF", "File is not a PDF"
+    # D/F2 S2: an uploaded lesson file with no readable text (a scan).
+    LESSON_FILE_NO_TEXT = "LESSON_FILE_NO_TEXT", "Lesson file has no text"
     # D1: roster import, whole request.
     ROSTER_NO_INPUT = "ROSTER_NO_INPUT", "Roster: no input"
     ROSTER_EMPTY = "ROSTER_EMPTY", "Roster: no student rows"
