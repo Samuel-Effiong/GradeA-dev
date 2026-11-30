@@ -154,6 +154,9 @@ ALLOWED_KEYS = frozenset(
         # answered (approve, decline or withdraw).
         "blocks",
         "decision",
+        # On a credit request's "granted" event `blocks` is what the teacher
+        # was given; this keeps what they asked for (beta, 2026-11-30).
+        "requested_blocks",
         # H-273: reason label derived from exception class or status code
         "reason_label",
         # H-273: failing field names on ValidationError (names only, never messages)
@@ -360,7 +363,7 @@ METADATA_ALLOWLIST = {
     ),
     AuditAction.CREDIT_REQUEST_CREATE: frozenset({"blocks", "license_id"}),
     AuditAction.CREDIT_REQUEST_DECIDE: frozenset(
-        {"blocks", "license_id", "decision", "reason_label"}
+        {"blocks", "requested_blocks", "license_id", "decision", "reason_label"}
     ),
     AuditAction.DEPARTMENT_CREATE: frozenset(),
     AuditAction.DEPARTMENT_UPDATE: frozenset(),

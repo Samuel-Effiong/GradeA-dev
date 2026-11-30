@@ -493,9 +493,11 @@ def on_purchase_fulfilled(
 
     `granted_blocks` ({teacher id: blocks}, the grant's own numbers) gives
     the blocks this teacher received; without it they come from the
-    purchase's allocations. GRANTED fills an empty approved_blocks with it
-    and the W2 email quotes it (beta bug fix, owner 2026-11-30); a value
-    already set is never changed here."""
+    purchase's allocations. GRANTED sets approved_blocks to it (empty, or
+    different when an earlier purchase was paid late: the teacher got what
+    was paid for, SM ruling 2026-11-30), the W2 email quotes it and the
+    audit event records it as `blocks`, with `requested_blocks` beside it
+    (beta bug fix, owner 2026-11-30)."""
     if not credit_request_id:
         return None
     row = (
@@ -520,7 +522,7 @@ def on_purchase_fulfilled(
             intent=intent,
             offline_request=offline_request,
         )
-        if row.approved_blocks is None and given is not None:
+        if given is not None and row.approved_blocks != given:
             link["approved_blocks"] = given
         moved = _move(row.pk, OPEN, status=CreditRequestStatus.GRANTED, note="", **link)
     else:
@@ -535,7 +537,17 @@ def on_purchase_fulfilled(
     if not moved:
         return None
     if granted:
-        _audit(AuditAction.CREDIT_REQUEST_DECIDE, row, actor=actor, decision="granted")
+        _audit(
+            AuditAction.CREDIT_REQUEST_DECIDE,
+            row,
+            actor=actor,
+            decision="granted",
+            **(
+                {"blocks": given, "requested_blocks": row.requested_blocks}
+                if given is not None
+                else {}
+            ),
+        )
         _email_teacher(
             row,
             "granted",
