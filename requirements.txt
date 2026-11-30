@@ -23,6 +23,7 @@ click-didyoumean==0.3.1
 click-plugins==1.1.1.2
 click-repl==0.3.0
 cloudinary==1.44.1
+cobble==0.1.4
 colorlog==6.9.0
 cron_descriptor==2.0.6
 cryptography==50.0.0
@@ -74,6 +75,7 @@ jsonschema-specifications==2025.9.1
 kombu==5.5.4
 lxml==6.1.0
 mailerlite==0.2.0
+mammoth==1.13.0
 markdown-it-py==4.0.0
 MarkupSafe==3.0.2
 marshmallow==4.1.2
@@ -116,6 +118,7 @@ pyperclip==1.9.0
 pyphen==0.17.2
 python-crontab==3.3.0
 python-dateutil==2.9.0.post0
+python-docx==1.2.0
 pytz==2025.2
 PyYAML==6.0.2
 redis==7.1.0

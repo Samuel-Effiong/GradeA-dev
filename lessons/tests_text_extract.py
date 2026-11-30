@@ -20,11 +20,7 @@ from AutoGrader.reason_codes import CodedError
 from lessons import text_extract, wording
 from lessons.text_extract import extract_lesson
 
-PNG_1PX = (
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08"
-    b"\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?"
-    b"\x00\x05\xfe\x02\xfe\xa7\x35\x81\x84\x00\x00\x00\x00IEND\xaeB`\x82"
-)
+PNG_1PX = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 4, 4), False).tobytes("png")
 
 
 def docx_bytes(build):
@@ -360,8 +356,12 @@ class PdfTests(CodedAssertions):
         ]
         self.assertCountEqual(cells, [f"r{r}c{c}" for r in range(3) for c in range(2)])
         # The cell text is not repeated as loose paragraphs.
-        loose = [text_of(p) for p in nodes(result.content, "paragraph")]
-        self.assertNotIn("r1c1", " ".join(p for p in loose if "r1c1" == p))
+        loose = [
+            text_of(node)
+            for node in result.content["content"]
+            if node["type"] == "paragraph"
+        ]
+        self.assertFalse([p for p in loose if "r1c1" in p], loose)
 
 
 class TypeAndSizeTests(CodedAssertions):
