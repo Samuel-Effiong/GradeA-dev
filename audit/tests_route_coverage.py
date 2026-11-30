@@ -94,6 +94,7 @@ CONCEALED_ROUTES = frozenset(
         # D/F2 S1: lessons are dark under the test runner (LESSONS_ENABLED).
         "lesson-detail",
         "lesson-copy",
+        "lesson-upload",
         # NFR-CMP-04: while STUDENT_DATA_TOOLS_ENABLED is off (test runner)
         # the erasure route answers everyone as an unknown URL does.
         "student-data-erase",

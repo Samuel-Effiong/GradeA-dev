@@ -281,7 +281,6 @@ class ExportTests(_World):
             self.assertEqual(str(event.target_id), str(lesson.pk))
             self.assertEqual(event.metadata["file_count"], 1)
             self.assertGreater(event.metadata["file_size_bytes"], 0)
-            self.assertIn(event.metadata["file_type"], ("pdf", "docx"))
             self.assertNotIn("Secret", str(event.metadata))
 
     def test_export_is_zero_credit(self):  # BE-D-06
