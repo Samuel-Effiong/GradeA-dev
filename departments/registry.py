@@ -6,7 +6,10 @@ empty or member-only department just works; the choice flow is built and
 tested against a test-only kind so those epics inherit working behavior.
 
 `count(department)` -> int, `move(department, target)` -> int moved,
-`delete(department)` -> int deleted. All run inside the delete's transaction.
+`delete(department)` -> int deleted. All run inside the delete's transaction,
+in key order, whatever the counts: a kind whose count is always 0 is never
+"content" the admin must choose about, but still follows the choice (D/F2 C2
+registers "tags" this way, so a department's tags move or go with it).
 """
 
 from dataclasses import dataclass

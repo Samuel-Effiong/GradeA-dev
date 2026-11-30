@@ -341,13 +341,20 @@ SWEEP_EXCLUDED = {
     "swagger-ui": "HTML shell for the schema",
 }
 
-#: The four F1 readable routes (INTERFACE.md, ad1fb1d09).
+#: The F1 readable routes (INTERFACE.md, ad1fb1d09) and D/F2's department
+#: tag routes.
 DEPARTMENT_READ_ROUTES = frozenset(
     {
         "departments-admin-list",
         "departments-admin-detail",
         "departments-mine",
         "departments-roster",
+        # D/F2 C2: department tags (what they show depends on membership by
+        # design, so they sit with the department routes, not in D0).
+        "department-tag-list",
+        "department-tag-impact",
+        "admin-department-tag-list",
+        "admin-department-tag-impact",
     }
 )
 

@@ -75,6 +75,7 @@ PINNED_READ_ROUTES = (
             "assignment-generation-session-list",
             "assignment-list",
             "beat-health",
+            "beta-chart-churn-monthly",
             "beta-chart-credit-usage-distribution",
             "beta-chart-daily-credit-consumption",
             "beta-chart-daily-credit-consumption-grouping",

@@ -82,6 +82,15 @@ CONCEALED_ROUTES = frozenset(
         "departments-admin-member-detail",
         "tag-detail",
         "assignment-tags",
+        # D/F2 C2: tag merge and department tags, dark the same way (department
+        # tags need TAGS_ENABLED and DEPARTMENTS_ENABLED both on).
+        "tag-merge",
+        "department-tag-list",
+        "department-tag-detail",
+        "department-tag-merge",
+        "admin-department-tag-list",
+        "admin-department-tag-detail",
+        "admin-department-tag-merge",
         # NFR-CMP-04: while STUDENT_DATA_TOOLS_ENABLED is off (test runner)
         # the erasure route answers everyone as an unknown URL does.
         "student-data-erase",

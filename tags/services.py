@@ -1,23 +1,32 @@
 """Epic C1: the tag service, the only code that writes tags and their links
-(plan 11 §3.3).
+(plan 11 §3.3). D/F2 C2 adds department tags (FR-C-02, A3) and merge
+(BE-C-05).
 
 Every read and write of tags and links runs inside `zero_credit_scope`
 (FR-B-10). Each change records its own audit event (FR-A-01), with ids,
 counts and the type label only, never a tag's name (audit/metadata.py),
 just after the scope closes and inside the same transaction (see _audit).
+An event on a department tag also carries the department and its school.
+
+A tag's scope is its owner: one teacher, or one department. Rename, merge
+and the name rules work inside one scope; nothing crosses scopes except
+`resolve_in_scope`, which copies by type and name.
 
 Races (plan 11 §5.3, Gate 3):
 * Two callers creating the same tag: the database's unique key decides,
   and the loser re-reads the winner's row (one row, one id for everyone).
-* A delete racing an attach: both lock the tag row first. If the delete
-  goes first, the attach finds no tag ("not found"); if the attach goes
-  first, the delete's count no longer matches the preview and is refused
-  (TAG_CHANGED_SINCE_CHECK). A link to a deleted tag can't happen.
+* A delete or merge racing an attach: both lock the tag row first. If the
+  delete or merge goes first, the attach finds no tag ("not found"); if the
+  attach goes first, the count no longer matches the preview and is
+  refused (TAG_CHANGED_SINCE_CHECK). A link to a deleted tag can't happen.
 """
 
 import uuid
+from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
+from django.db.models import Count, IntegerField, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.http import Http404
 
 from assignments.models import Assignment
@@ -42,18 +51,128 @@ register_zero_credit_operations(
     "tag.rename",
     "tag.impact",
     "tag.delete",
+    "tag.merge",
     "tag.set_assignment_tags",
     "tag.resolve_in_scope",
+    "tag.department_move",
 )
 
 
-def _audit(action, **fields):
+# --- the kinds of item a tag is linked to ------------------------------------
+
+
+@dataclass(frozen=True)
+class LinkKind:
+    """A link table: its model (with a `tag` foreign key) and the column
+    naming the item it links."""
+
+    model: type
+    item_field: str
+
+
+#: One entry per link table. Lessons (S1) and library entries (S7) add theirs
+#: with `register_link`; impact, merge and the department move then cover
+#: them with no other change.
+_LINKS: dict[str, LinkKind] = {"assignment": LinkKind(AssignmentTag, "assignment_id")}
+
+
+def register_link(key, model, item_field):
+    if key in _LINKS:
+        raise ValueError(f"tag link {key!r} is already registered")
+    _LINKS[key] = LinkKind(model, item_field)
+
+
+def _link_kinds():
+    return [_LINKS[key] for key in sorted(_LINKS)]
+
+
+def _link_count(tag_id):
+    return sum(
+        kind.model.objects.filter(tag_id=tag_id).count() for kind in _link_kinds()
+    )
+
+
+def with_usage_count(queryset):
+    """Annotate `usage_count`: how many items carry each tag, every link
+    table counted (one subquery each, no query per row)."""
+    terms = []
+    for kind in _link_kinds():
+        per_tag = (
+            kind.model.objects.filter(tag_id=OuterRef("pk"))
+            .order_by()
+            .values("tag_id")
+            .annotate(n=Count("pk"))
+            .values("n")
+        )
+        terms.append(Coalesce(Subquery(per_tag, output_field=IntegerField()), 0))
+    return queryset.annotate(usage_count=sum(terms[1:], terms[0]))
+
+
+def _has_source(model):
+    return any(field.name == "source" for field in model._meta.fields)
+
+
+def _move_links(old, kept):
+    """Point every link of `old` at `kept`. An item carrying both keeps one
+    link; if either was USER it is USER, so `backfill_topic_tags --reverse`
+    never strips a tag the teacher chose."""
+    for kind in _link_kinds():
+        model, item = kind.model, kind.item_field
+        on_kept = model.objects.filter(tag_id=kept.pk).values(item)
+        shared = model.objects.filter(tag_id=old.pk, **{f"{item}__in": on_kept})
+        if _has_source(model):
+            chosen = shared.filter(source=LinkSource.USER).values(item)
+            model.objects.filter(tag_id=kept.pk, **{f"{item}__in": chosen}).update(
+                source=LinkSource.USER
+            )
+        shared.delete()
+        model.objects.filter(tag_id=old.pk).update(tag_id=kept.pk)
+
+
+# --- scopes, events and refusals ----------------------------------------------
+
+
+def _is_department(owner):
+    """Is `owner` a Department? By label: tags never import the departments
+    models (departments.tests_guards: only departments.access reads them)."""
+    return (
+        getattr(getattr(owner, "_meta", None), "label", "") == "departments.Department"
+    )
+
+
+def _scope_of(tag):
+    return (tag.owner_type, tag.teacher_id, tag.department_id)
+
+
+def _scope_filter(tag):
+    return {
+        "owner_type": tag.owner_type,
+        "teacher_id": tag.teacher_id,
+        "department_id": tag.department_id,
+    }
+
+
+def _department_fields(tag):
+    """The event fields that place a department tag's event."""
+    if tag.department_id is None:
+        return {}
+    return {"department_id": tag.department_id, "school_id": tag.department.school_id}
+
+
+def _audit(action, tag, actor, **fields):
     """Record the event after the operation's zero-credit scope has closed,
     inside the same transaction (a rollback removes both). This placement is
     a choice: the scope covers the tag work alone. Since H-299, billing's
     append-only guard exempts AuditEvent, so an event written inside a scope
     is stored as well (it was dropped before that fix)."""
-    emit(action, **fields)
+    emit(
+        action,
+        actor=actor,
+        target_type="Tag",
+        target_id=tag.pk,
+        **_department_fields(tag),
+        **fields,
+    )
 
 
 def _check_type(tag_type):
@@ -63,27 +182,33 @@ def _check_type(tag_type):
 
 
 def _name_taken(existing):
-    """D6, SM ruling (i): the existing tag's type label and stored spelling."""
+    """D6, SM ruling (i): the existing tag's type label and stored spelling.
+    A department's clash says so (T3)."""
     tag_type = TagType(existing.tag_type)
+    code = (
+        "DEPARTMENT_TAG_NAME_TAKEN"
+        if existing.owner_type == OwnerType.DEPARTMENT
+        else "TAG_NAME_TAKEN"
+    )
     return CodedError(
-        "TAG_NAME_TAKEN",
+        code,
         params={"tag_type": tag_type.value, "name": existing.name},
         display={"tag_type": tag_type.label},
     )
 
 
-def get_or_create_tag(teacher, tag_type, name):
-    """Return `(tag, created)`. A name that normalizes to one of the
-    teacher's tags of this type reuses it (the first spelling wins)."""
+# --- create -------------------------------------------------------------------
+
+
+def _get_or_create(owner, actor, tag_type, name):
     with zero_credit_scope("tag.get_or_create"):
         tag_type = _check_type(tag_type)
         display, key = clean_tag_name(name)
-        scope = {
-            "owner_type": OwnerType.TEACHER,
-            "teacher": teacher,
-            "tag_type": tag_type,
-            "normalized_name": key,
-        }
+        if _is_department(owner):
+            scope = {"owner_type": OwnerType.DEPARTMENT, "department": owner}
+        else:
+            scope = {"owner_type": OwnerType.TEACHER, "teacher": owner}
+        scope.update(tag_type=tag_type, normalized_name=key)
         existing = Tag.objects.filter(**scope).first()
     if existing is not None:
         return existing, False
@@ -91,13 +216,14 @@ def get_or_create_tag(teacher, tag_type, name):
         with transaction.atomic():
             with zero_credit_scope("tag.get_or_create"):
                 tag = Tag.objects.create(
-                    **scope, name=display, created_by_id=teacher.pk
+                    **scope,
+                    name=display,
+                    created_by_id=actor.pk if actor is not None else None,
                 )
             _audit(
                 AuditAction.TAG_CREATE,
-                actor=teacher,
-                target_type="Tag",
-                target_id=tag.pk,
+                tag,
+                actor,
                 metadata={"tag_type": tag_type.value},
             )
     except IntegrityError:
@@ -105,6 +231,21 @@ def get_or_create_tag(teacher, tag_type, name):
         with zero_credit_scope("tag.get_or_create"):
             return Tag.objects.get(**scope), False
     return tag, True
+
+
+def get_or_create_tag(teacher, tag_type, name):
+    """Return `(tag, created)`. A name that normalizes to one of the
+    teacher's tags of this type reuses it (the first spelling wins)."""
+    return _get_or_create(teacher, teacher, tag_type, name)
+
+
+def get_or_create_department_tag(actor, department, tag_type, name):
+    """The department's tag of this type and name, made if needed. The
+    caller has checked that `actor` may change the department's tags."""
+    return _get_or_create(department, actor, tag_type, name)
+
+
+# --- rename, impact, delete, merge --------------------------------------------
 
 
 def _refresh_assignment_lists(*, tag_id=None, course_ids=None):
@@ -116,24 +257,28 @@ def _refresh_assignment_lists(*, tag_id=None, course_ids=None):
     from assignments.signals import bump_assignment_course_scopes_bulk
 
     if course_ids is None:
-        course_ids = (
-            AssignmentTag.objects.filter(tag_id=tag_id)
-            .values_list("assignment__course_id", flat=True)
-            .distinct()
-        )
+        course_ids = _course_ids(tag_id)
     bump_assignment_course_scopes_bulk(list(course_ids))
 
 
-def rename_tag(tag, name):
-    """Rename the tag. A name that normalizes to another of the teacher's
-    tags of this type is refused, never merged (TAG_NAME_TAKEN)."""
+def _course_ids(tag_id):
+    return list(
+        AssignmentTag.objects.filter(tag_id=tag_id)
+        .values_list("assignment__course_id", flat=True)
+        .distinct()
+    )
+
+
+def rename_tag(tag, name, *, actor=None):
+    """Rename the tag. A name that normalizes to another tag of this type in
+    the same scope is refused, never merged (TAG_NAME_TAKEN, or
+    DEPARTMENT_TAG_NAME_TAKEN). `actor` defaults to the owning teacher."""
     display, key = clean_tag_name(name)
     with transaction.atomic():
         with zero_credit_scope("tag.rename"):
             locked = Tag.objects.select_for_update().get(pk=tag.pk)
             same_key = Tag.objects.filter(
-                owner_type=locked.owner_type,
-                teacher_id=locked.teacher_id,
+                **_scope_filter(locked),
                 tag_type=locked.tag_type,
                 normalized_name=key,
             ).exclude(pk=locked.pk)
@@ -149,9 +294,8 @@ def rename_tag(tag, name):
                 raise _name_taken(same_key.get()) from None
         _audit(
             AuditAction.TAG_RENAME,
-            actor=locked.teacher,
-            target_type="Tag",
-            target_id=locked.pk,
+            locked,
+            actor or locked.teacher,
             metadata={"tag_type": locked.tag_type},
         )
         _refresh_assignment_lists(tag_id=locked.pk)
@@ -160,41 +304,86 @@ def rename_tag(tag, name):
 
 
 def tag_impact(tag):
-    """How many assignments the tag is on: the delete preview (FR-C-05)."""
+    """How many items carry the tag: the preview for delete and for merge
+    (FR-C-05: the count shown is the count of links that change)."""
     with zero_credit_scope("tag.impact"):
-        return AssignmentTag.objects.filter(tag_id=tag.pk).count()
+        return _link_count(tag.pk)
 
 
-def delete_tag(tag, expected_count):
-    """Delete the tag and its links, never an assignment, if it is still on
-    `expected_count` assignments (the count the teacher was shown).
-    Otherwise refuse with TAG_CHANGED_SINCE_CHECK and change nothing.
-    Returns the number of links removed."""
+def delete_tag(tag, expected_count, *, actor=None):
+    """Delete the tag and its links, never an item, if it is still on
+    `expected_count` items (the count the teacher was shown). Otherwise
+    refuse with TAG_CHANGED_SINCE_CHECK and change nothing. Returns the
+    number of links removed."""
     with transaction.atomic():
         with zero_credit_scope("tag.delete"):
             locked = Tag.objects.select_for_update().filter(pk=tag.pk).first()
             if locked is None:
                 raise Http404(NOT_FOUND)
-            count = AssignmentTag.objects.filter(tag_id=locked.pk).count()
+            count = _link_count(locked.pk)
             if count != expected_count:
                 raise CodedError("TAG_CHANGED_SINCE_CHECK")
-            tag_id, actor = locked.pk, locked.teacher
             # Before the delete: the links go with the tag.
-            course_ids = list(
-                AssignmentTag.objects.filter(tag_id=tag_id)
-                .values_list("assignment__course_id", flat=True)
-                .distinct()
+            course_ids = _course_ids(locked.pk)
+            event_actor = actor or locked.teacher
+            event = {"tag_type": locked.tag_type, "affected_count": count}
+            gone = Tag(
+                pk=locked.pk,
+                owner_type=locked.owner_type,
+                department_id=locked.department_id,
             )
             locked.delete()
+        _audit(AuditAction.TAG_DELETE, gone, event_actor, metadata=event)
+        _refresh_assignment_lists(course_ids=course_ids)
+    return count
+
+
+def merge_tags(tag, into, expected_count, *, actor=None):
+    """Merge `tag` into `into` (BE-C-05): every item on `tag` moves to
+    `into`, an item carrying both keeps one link (USER wins), and `tag` is
+    removed, if `tag` is still on `expected_count` items (the impact count
+    the teacher was shown). Both must be of one type in one scope. Returns
+    the number of items that moved."""
+    if tag.pk == into.pk:
+        raise CodedError("TAG_MERGE_SAME")
+    with transaction.atomic():
+        with zero_credit_scope("tag.merge"):
+            rows = {
+                row.pk: row
+                for row in Tag.objects.select_for_update()
+                .filter(pk__in=[tag.pk, into.pk])
+                .order_by("pk")
+            }
+            old, kept = rows.get(tag.pk), rows.get(into.pk)
+            if old is None or kept is None or _scope_of(old) != _scope_of(kept):
+                raise Http404(NOT_FOUND)
+            if old.tag_type != kept.tag_type:
+                raise CodedError("TAG_MERGE_TYPE_MISMATCH")
+            count = _link_count(old.pk)
+            if count != expected_count:
+                raise CodedError("TAG_CHANGED_SINCE_CHECK")
+            course_ids = _course_ids(old.pk)
+            event_actor = actor or old.teacher
+            _move_links(old, kept)
+            gone = Tag(
+                pk=old.pk, owner_type=old.owner_type, department_id=old.department_id
+            )
+            old.delete()
         _audit(
-            AuditAction.TAG_DELETE,
-            actor=actor,
-            target_type="Tag",
-            target_id=tag_id,
-            metadata={"tag_type": locked.tag_type, "affected_count": count},
+            AuditAction.TAG_MERGE,
+            gone,
+            event_actor,
+            metadata={
+                "tag_type": kept.tag_type,
+                "affected_count": count,
+                "kept_tag_id": str(kept.pk),
+            },
         )
         _refresh_assignment_lists(course_ids=course_ids)
     return count
+
+
+# --- assignment links -----------------------------------------------------------
 
 
 def _as_ids(tag_ids):
@@ -214,7 +403,8 @@ def set_assignment_tags(assignment, tag_ids, *, teacher):
     count once) and return the tags in that order.
 
     Every id must be one of `teacher`'s own tags, or nothing changes and
-    the answer is "not found" (an id from another teacher is not revealed).
+    the answer is "not found" (an id from another teacher, or a department
+    tag, is not revealed: department tags go on department content only).
     A link that stays keeps its source, so a backfilled link the teacher
     keeps is still removed by `backfill_topic_tags --reverse` (SM, C1 (ii));
     a link added here is USER. The caller checks access to the assignment.
@@ -253,7 +443,7 @@ def set_assignment_tags(assignment, tag_ids, *, teacher):
                 for tag_id in ids
                 if tag_id not in current
             )
-        _audit(
+        emit(
             AuditAction.ASSIGNMENT_TAGS_SET,
             actor=teacher,
             target_type="Assignment",
@@ -266,13 +456,69 @@ def set_assignment_tags(assignment, tag_ids, *, teacher):
     return [found[tag_id] for tag_id in ids]
 
 
-def resolve_in_scope(tag, owner):
-    """The same tag in `owner`'s scope, for copying (E2, plan 11 §0.3): the
-    tag itself if `owner` has it, else `owner`'s tag of that type and name,
-    made if needed (by get_or_create_tag, inside its own scope)."""
+def resolve_in_scope(tag, owner, *, actor=None):
+    """The same tag in `owner`'s scope (a teacher or a Department), for
+    copying (E2, plan 11 §0.3; BE-C-06): the tag itself if it is already
+    `owner`'s, else `owner`'s tag of that type and name, made if needed (by
+    get_or_create, inside its own scope). `actor` is who made it, for a
+    department; a teacher owner makes their own."""
     with zero_credit_scope("tag.resolve_in_scope"):
-        if tag.owner_type == OwnerType.TEACHER and tag.teacher_id == owner.pk:
+        if _is_department(owner):
+            if tag.owner_type == OwnerType.DEPARTMENT and tag.department_id == owner.pk:
+                return tag
+        elif tag.owner_type == OwnerType.TEACHER and tag.teacher_id == owner.pk:
             return tag
         tag_type, name = tag.tag_type, tag.name
-    resolved, _ = get_or_create_tag(owner, tag_type, name)
+    if _is_department(owner):
+        resolved, _ = get_or_create_department_tag(actor, owner, tag_type, name)
+    else:
+        resolved, _ = get_or_create_tag(owner, tag_type, name)
     return resolved
+
+
+# --- department delete (departments.registry kind "tags") ------------------------
+
+
+def move_department_tags(department, target):
+    """Move `department`'s tags to `target` (the "reassign" choice of a
+    department delete). A tag whose type and name `target` already has
+    joins that tag, as a merge does. Runs inside the delete's transaction,
+    after the content kinds have moved, so their links come along."""
+    moved = 0
+    with zero_credit_scope("tag.department_move"):
+        tags = (
+            Tag.objects.select_for_update().filter(department=department).order_by("pk")
+        )
+        for tag in tags:
+            same = (
+                Tag.objects.select_for_update()
+                .filter(
+                    owner_type=OwnerType.DEPARTMENT,
+                    department=target,
+                    tag_type=tag.tag_type,
+                    normalized_name=tag.normalized_name,
+                )
+                .first()
+            )
+            if same is None:
+                tag.department = target
+                tag.save(update_fields=["department"])
+            else:
+                _move_links(tag, same)
+                tag.delete()
+            moved += 1
+    return moved
+
+
+def delete_department_tags(department):
+    """Remove `department`'s tags and their links, never an item (the
+    "delete" choice of a department delete, or an empty department)."""
+    with zero_credit_scope("tag.delete"):
+        deleted, _ = Tag.objects.filter(department=department).delete()
+    return deleted
+
+
+def _never_counted(department):
+    """Tags are not content the admin chooses about (W17 counts lessons and
+    library assignments only); they follow the content."""
+    return 0

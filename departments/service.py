@@ -170,12 +170,14 @@ def delete_department(actor, department, content=None, target_id=None, request=N
             choice = "reassign"
         if content == "delete" and not item_count:
             choice = "delete"
-        if item_count:
-            for kind in registry.kinds():
-                if content == "reassign":
-                    kind.move(department, target)
-                else:
-                    kind.delete(department)
+        # Every kind runs, counted or not: a kind that is never counted (a
+        # department's tags, D/F2 C2) must still follow the choice, and a
+        # counted kind with nothing to move or delete does nothing.
+        for kind in registry.kinds():
+            if choice == "reassign":
+                kind.move(department, target)
+            else:
+                kind.delete(department)
         member_ids = [
             str(pk)
             for pk in DepartmentMembership.objects.filter(department=department)

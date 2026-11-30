@@ -47,6 +47,7 @@ from billing.errors import (
     INSUFFICIENT_CREDITS_MESSAGE,
 )
 from departments import wording as dept_wording
+from tags import wording as tag_wording
 
 #: The keys a coded body adds next to "error". The renderer hides them from
 #: the display message (users/renderers.py).
@@ -745,6 +746,37 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         ErrorClass.VALIDATION,
         status.HTTP_400_BAD_REQUEST,
         dept_wording.BATCH_TOO_LARGE,
+        "",
+        retryable=False,
+    ),
+    # D/F2. W10 was approved with F1 (departments/wording.py); T1-T3 are
+    # drafts awaiting the owner (tags/wording.py).
+    ReasonCode.DEPARTMENT_EDIT_RESTRICTED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        dept_wording.EDITING_OFF,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.DEPARTMENT_TAG_NAME_TAKEN: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.DEPARTMENT_NAME_TAKEN,
+        "",
+        retryable=False,
+        params=frozenset({"tag_type", "name"}),
+    ),
+    ReasonCode.TAG_MERGE_SAME: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.MERGE_SAME,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.TAG_MERGE_TYPE_MISMATCH: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.MERGE_TYPE_MISMATCH,
         "",
         retryable=False,
     ),

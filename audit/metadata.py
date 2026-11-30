@@ -181,6 +181,8 @@ ALLOWED_KEYS = frozenset(
         "target_department_id",
         "teacher_id",
         "can_edit",
+        # D/F2: the tag a merge kept (an id).
+        "kept_tag_id",
     }
 )
 
@@ -345,6 +347,7 @@ METADATA_ALLOWLIST = {
     AuditAction.TAG_CREATE: frozenset({"tag_type"}),
     AuditAction.TAG_RENAME: frozenset({"tag_type"}),
     AuditAction.TAG_DELETE: frozenset({"tag_type", "affected_count"}),
+    AuditAction.TAG_MERGE: frozenset({"tag_type", "affected_count", "kept_tag_id"}),
     AuditAction.ASSIGNMENT_TAGS_SET: frozenset({"course_id"}),
     AuditAction.ROSTER_CHANGE: frozenset(
         {
