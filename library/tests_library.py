@@ -433,6 +433,23 @@ class CopyOutTests(_Library):
         entry.refresh_from_db()
         self.assertEqual(entry.questions[0]["question_text"], "2+2?")
 
+    def test_a_copy_out_carries_nothing_from_the_sources_submissions(self):  # row 15
+        # a1 is published, has a submission holding CANARY and was overridden.
+        self.a1.status = AssignmentStatus.PUBLISHED
+        self.a1.was_overridden = True
+        self.a1.save()
+        entry = self.entry(self.t1)
+        destination = make_course(self.t2)
+        result = body(self.copy_out(self.t2, [entry], destination))["results"][0]
+        self.assertTrue(result["ok"], result)
+        new = Assignment.objects.get(pk=result["assignment_id"])
+        self.assertNotIn(CANARY, str(Assignment.objects.filter(pk=new.pk).values()[0]))
+        self.assertFalse(StudentSubmission.objects.filter(assignment=new).exists())
+        self.assertEqual(new.status, AssignmentStatus.DRAFT)
+        self.assertFalse(new.was_overridden)
+        self.assertIsNone(new.overridden_at)
+        self.assertIsNone(new.scheduled_grading_at)
+
     def test_a_restricted_member_may_copy_out(self):  # FR-F-07
         entry = self.entry(self.t1)
         result = body(self.copy_out(self.t3, [entry], make_course(self.t3)))["results"][
