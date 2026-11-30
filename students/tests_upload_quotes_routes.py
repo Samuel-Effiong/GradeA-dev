@@ -1,7 +1,7 @@
 """Upload quote, slice 3 (plan rev 3 section 3, with the owner's change of
 2026-11-20): the routes.
 
-POST /upload-quotes/ is multipart and does create + files in one request: the
+POST /submissions-credit-estimate/ is multipart and does create + files in one request: the
 frontend sends every file at once and does no checks of its own, so the server
 does them all (type, empty, 50 MB each, 500 MB the request) and one bad file
 never fails the others. GET one, GET the open list, DELETE (cancel). Confirm is
@@ -72,6 +72,27 @@ def sha(upload):
     return hashlib.sha256(upload.read()).hexdigest()
 
 
+def run_the_store():
+    """The store task, run eagerly when the request commits (a Celery task on
+    a worker in production): the reply comes first, then the store, with the
+    task's own retries (no countdown when eager)."""
+    from students.tasks import store_quote_files
+
+    return patch(
+        "students.upload_quote_service.enqueue_store",
+        side_effect=lambda quote_id, ids: store_quote_files.apply(
+            args=(str(quote_id), [str(i) for i in ids])
+        ),
+    )
+
+
+def states():
+    """Every file's state now, in position order (after the store ran)."""
+    return list(
+        UploadQuoteFile.objects.order_by("position").values_list("state", flat=True)
+    )
+
+
 def data_of(response):
     body = response.json()
     return body.get("data", body)
@@ -97,7 +118,9 @@ class Base(APITestCase):
         headers = {"HTTP_IDEMPOTENCY_KEY": key} if key else {}
         with patch(
             "students.upload_quote_service.enqueue_measures"
-        ) as self.enqueued, self.captureOnCommitCallbacks(execute=True):
+        ) as self.enqueued, run_the_store(), self.captureOnCommitCallbacks(
+            execute=True
+        ):
             return self.client.post(
                 reverse(LIST_URL), body, format="multipart", **headers
             )
@@ -120,7 +143,9 @@ class Create(Base):
         self.assertIsNone(quote["estimate"])
         self.assertIsNone(quote["session_id"])
         self.assertEqual([f["position"] for f in quote["files"]], [0, 1])
-        self.assertEqual({f["state"] for f in quote["files"]}, {"STORED"})
+        # The reply does not wait for the storage; the task stores after it.
+        self.assertEqual({f["state"] for f in quote["files"]}, {"STORING"})
+        self.assertEqual(states(), ["STORED", "STORED"])
         self.assertTrue(UploadQuote.objects.get().assignment_id == self.assignment.pk)
 
     def test_assignment_files_create_with_a_topic(self):
@@ -175,8 +200,9 @@ class Create(Base):
 
     def test_a_refused_file_among_good_ones(self):
         response = self.create([pdf("a.pdf"), text_file(), png("c.png")])
-        states = [f["state"] for f in data_of(response)["files"]]
-        self.assertEqual(states, ["STORED", "REFUSED", "STORED"])
+        replied = [f["state"] for f in data_of(response)["files"]]
+        self.assertEqual(replied, ["STORING", "REFUSED", "STORING"])
+        self.assertEqual(states(), ["STORED", "REFUSED", "STORED"])
         self.assertEqual(len(kept_files.MEMORY), 2)
 
     def test_no_files_is_a_400(self):
@@ -234,14 +260,16 @@ class Create(Base):
 
         def flaky(content, key=None):
             calls.append(key)
-            if len(calls) == 1:
+            # By content, not call order: the stores run in parallel.
+            if content.startswith(b"%PDF"):
                 raise kept_files.KeptFileUnavailable("x")
             return real(content, key=key)
 
         with patch.object(kept_files, "store", side_effect=flaky):
             response = self.create([pdf("a.pdf"), png("b.png")])
         self.assertEqual(response.status_code, 201, response.content)
-        first, second = data_of(response)["files"]
+        # The verdict arrives after the reply, on a poll.
+        first, second = data_of(self.get(data_of(response)["id"]))["files"]
         self.assertEqual(first["state"], "NOT_KEPT")
         self.assertEqual(first["reason_code"], "QUOTE_FILE_NOT_KEPT")
         self.assertEqual(second["state"], "STORED")
@@ -267,7 +295,7 @@ class Create(Base):
             )
             response = self.create([big_file, png("b.png")])
         self.assertEqual(response.status_code, 201, response.content)
-        big, small = data_of(response)["files"]
+        big, small = data_of(self.get(data_of(response)["id"]))["files"]
         self.assertEqual(big["state"], "NOT_KEPT")
         self.assertEqual(big["reason_code"], "QUOTE_FILE_NOT_KEPT")
         self.assertEqual(small["state"], "STORED")
@@ -285,16 +313,22 @@ class Create(Base):
         self.assertEqual(seen, [True])
 
     def test_a_file_that_dies_between_row_and_bytes_leaves_a_row_the_purge_clears(self):
-        with patch.object(kept_files, "store", side_effect=RuntimeError("killed")):
-            self.assertEqual(self.create([pdf()]).status_code, 500)
+        # The store task dies before it settles anything (its worker is
+        # killed): the reply was already sent, the row stays STORING.
+        with patch(
+            "students.upload_quote_service.store_staged_within",
+            side_effect=RuntimeError("killed"),
+        ):
+            self.assertEqual(self.create([pdf()]).status_code, 201)
         row = UploadQuoteFile.objects.get()
         self.assertEqual(row.state, UploadQuoteFile.State.STORING)
         quotes: Any = importlib.import_module("students.upload_quotes")
         # Never ready, so only the unready ceiling can clear it.
-        UploadQuote.objects.update(
-            created_at=timezone.now()
-            - timedelta(minutes=settings.UPLOAD_QUOTE_UNREADY_CEILING_MINUTES + 1)
+        long_ago = timezone.now() - timedelta(
+            minutes=settings.UPLOAD_QUOTE_UNREADY_CEILING_MINUTES + 1
         )
+        UploadQuote.objects.update(created_at=long_ago)
+        UploadQuoteFile.objects.update(created_at=long_ago)
         with self.captureOnCommitCallbacks(execute=True):
             result = quotes.purge_due()
         row.refresh_from_db()
@@ -462,7 +496,7 @@ class Read(Base):
         del tokens
         return quote
 
-    def test_get_shows_the_estimate_in_the_ten_keys_once_ready(self):
+    def test_get_shows_the_estimate_in_the_seven_keys_once_ready(self):
         quote = self.measured_quote((2, 4))
         body = data_of(self.get(quote.pk))
         self.assertTrue(body["ready"])
@@ -476,22 +510,18 @@ class Read(Base):
                 "spendable",
                 "projected_remaining_p50",
                 "projected_remaining_p90",
-                "source",
-                "shape_basis",
-                "sample_size",
                 "n",
             },
         )
-        self.assertEqual(body["estimate"]["shape_basis"], "upload_files")
         self.assertEqual(body["estimate"]["n"], 2)
         self.assertEqual(body["would_park"], [])
 
-    def test_each_file_carries_its_own_high_figure_pages_and_calls(self):
+    def test_each_file_carries_its_own_estimated_cost_pages_and_calls(self):
         body = data_of(self.get(self.measured_quote((2, 7)).pk))
         small, large = body["files"]
         self.assertEqual((small["pages"], small["calls"]), (2, 1))
         self.assertEqual((large["pages"], large["calls"]), (7, 3))
-        self.assertGreater(large["high"], small["high"])
+        self.assertGreater(large["estimated_cost"], small["estimated_cost"])
         self.assertEqual(
             body["estimate"]["p90"],
             -(-(self.raw(2) + self.raw(7)) // self.factor()),
@@ -667,7 +697,7 @@ class Tenancy(Base):
         for path in (
             reverse(DETAIL_URL, args=[quote_id]),
             reverse(DETAIL_URL, args=["00000000-0000-0000-0000-000000000000"]),
-            "/api/v1/upload-quotes/not-a-uuid",
+            "/api/v1/submissions-credit-estimate/not-a-uuid",
         ):
             for method in ("get", "delete"):
                 response = getattr(self.client, method)(path)
@@ -768,3 +798,71 @@ class TheSwitchIsOnByDefault(SimpleTestCase):
         from django.conf import settings as django_settings
 
         self.assertTrue(django_settings.UPLOAD_QUOTES_ENABLED)
+
+
+class ThePath(Base):
+    """Owner ruling 2026-11-27 (B, A): the routes moved straight to
+    /api/v1/submissions-credit-estimate/ for both kinds; the old
+    /api/v1/upload-quotes/ path is gone, with no alias."""
+
+    NEW = "/api/v1/submissions-credit-estimate/"
+    OLD = "/api/v1/upload-quotes/"
+
+    def test_the_url_names_resolve_to_the_new_path(self):
+        quote_id = "00000000-0000-0000-0000-000000000000"
+        self.assertEqual(reverse(LIST_URL), self.NEW)
+        self.assertEqual(reverse(DETAIL_URL, args=[quote_id]), self.NEW + quote_id)
+        self.assertEqual(
+            reverse("upload-quote-files", args=[quote_id]),
+            f"{self.NEW}{quote_id}/files",
+        )
+        self.assertEqual(
+            reverse("upload-quote-confirm", args=[quote_id]),
+            f"{self.NEW}{quote_id}/confirm",
+        )
+
+    def test_the_new_path_works_for_both_kinds(self):
+        for kind in ("answer_papers", "assignment_files"):
+            created = self.create([pdf()], kind=kind)
+            self.assertEqual(created.status_code, 201, (kind, created.content))
+            quote_id = data_of(created)["id"]
+            self.assertEqual(
+                self.client.get(f"{self.NEW}{quote_id}").status_code, 200, kind
+            )
+        listed = self.client.get(self.NEW, {"open": "true"})
+        self.assertEqual(listed.status_code, 200)
+
+    def test_the_old_path_is_404_on_every_route(self):
+        quote_id = data_of(self.create([pdf()]))["id"]
+        self.client.force_authenticate(user=self.teacher)
+        calls = (
+            ("get", self.OLD),
+            ("post", self.OLD),
+            ("get", f"{self.OLD}{quote_id}"),
+            ("delete", f"{self.OLD}{quote_id}"),
+            ("post", f"{self.OLD}{quote_id}/files"),
+            ("post", f"{self.OLD}{quote_id}/confirm"),
+        )
+        for method, path in calls:
+            response = getattr(self.client, method)(path)
+            self.assertEqual(response.status_code, 404, (method, path))
+        self.assertEqual(self.get(quote_id).status_code, 200)
+
+    def test_the_schema_has_only_the_new_path_and_tag(self):
+        from drf_spectacular.generators import SchemaGenerator
+
+        schema = SchemaGenerator().get_schema(request=None, public=True)
+        paths = [p for p in schema["paths"] if "credit-estimate" in p]
+        self.assertEqual(
+            sorted(paths),
+            [
+                "/api/v1/submissions-credit-estimate/",
+                "/api/v1/submissions-credit-estimate/{id}",
+                "/api/v1/submissions-credit-estimate/{id}/confirm",
+                "/api/v1/submissions-credit-estimate/{id}/files",
+            ],
+        )
+        self.assertFalse([p for p in schema["paths"] if "upload-quote" in p])
+        for path in paths:
+            for operation in schema["paths"][path].values():
+                self.assertEqual(operation["tags"], ["Submissions credit estimates"])

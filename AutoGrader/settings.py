@@ -14,13 +14,14 @@ love God
 
 import os
 import sys
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import dj_database_url
 from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 from environ import Env
+from kombu import Exchange, Queue
 
 env = Env()
 env.read_env(".env")
@@ -928,10 +929,30 @@ PDF_RENDERER_MAX_QUEUED_RENDERS = env.int(
 )
 
 CELERY_TASK_ACKS_LATE = True
-# Upload quote: the zero-credit measure has its own queue, consumed by the
-# existing worker service (scripts/start-worker.sh: -Q celery,quote_measure).
+# The task queues, declared so that a worker started WITHOUT -Q consumes
+# both: Railway's worker runs its own start command (docs/ops/
+# railway-services.md), not scripts/start-worker.sh, and with no declared
+# queues Celery's default consume set is "celery" alone. Each queue keeps the
+# binding Celery created for it before (exchange of its own name, direct,
+# routing key = name), so messages already waiting still arrive. A new queue
+# goes here, or no worker consumes it.
+CELERY_TASK_QUEUES = (
+    Queue("celery", Exchange("celery", type="direct"), routing_key="celery"),
+    Queue(
+        "quote_measure",
+        Exchange("quote_measure", type="direct"),
+        routing_key="quote_measure",
+    ),
+)
+# Upload quote: the zero-credit measure has its own queue, consumed by every
+# worker (declared above). Its 2-at-once limit is the Redis counter set by
+# UPLOAD_QUOTE_MEASURE_CONCURRENCY in students/upload_quote_measure.py, and
+# does not depend on the worker's pool type or concurrency.
 CELERY_TASK_ROUTES = {
     "students.tasks.measure_quote_file": {"queue": "quote_measure"},
+    # The upload quote store (bytes staged in the database to the file
+    # storage): the same light queue, so it never waits behind grading.
+    "students.tasks.store_quote_files": {"queue": "quote_measure"},
 }
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_RESULT_EXPIRES = 3600  # Delete results after 1 hour
@@ -960,6 +981,14 @@ TEACHER_INACTIVITY_THRESHOLD_DAYS = env.int(
 )
 
 USE_BETA_PLAN_ON_SIGNUP = env.bool("USE_BETA_PLAN_ON_SIGNUP", default=False)
+
+# Analytics Step 4 (owner, 2026-11-25): new trial sign-ups and the trial
+# conversion rate count only trials started on or after this date (00:00
+# UTC). "Fresh, today"; the owner moves it with the env var (YYYY-MM-DD).
+# Churn does not use it (owner, Q2 option A).
+CONVERSION_START_DATE = date.fromisoformat(
+    env.str("CONVERSION_START_DATE", default="2026-11-25")
+)
 
 # Celery Beat Schedule
 CELERY_BEAT_SCHEDULE = {
@@ -1814,6 +1843,21 @@ UPLOAD_QUOTE_UNREADY_CEILING_MINUTES = env.int(
     "UPLOAD_QUOTE_UNREADY_CEILING_MINUTES", default=60
 )
 UPLOAD_QUOTE_MAX_FILES = env.int("UPLOAD_QUOTE_MAX_FILES", default=100)
+# Django's own count of files in one request (it raises TooManyFilesSent while
+# the body is read, before any view check; users.exceptions answers that with
+# the approved "up to {limit} files" 400). Never below the quote's limit, so a
+# raised UPLOAD_QUOTE_MAX_FILES is not cut short by Django's default of 100.
+# Still a bound: the request byte cap (UPLOAD_REQUEST_MAX_MB) is refused before
+# the body is read, and every file is checked for size.
+DATA_UPLOAD_MAX_NUMBER_FILES = max(100, UPLOAD_QUOTE_MAX_FILES)
+# Uploads up to this size are held in RAM for the whole request; larger ones
+# are written to a temporary file as they arrive. Django's default is 2.5 MB,
+# so a quote of 100 files of 2.4 MB each held about 240 MB per request. At
+# 256 KB nearly every upload goes to a temporary file, and a request holds a
+# few files' bytes at a time (Fixer review of upload quote step 1,
+# 2026-11-26). The temporary files go to the system temp directory and are
+# deleted when the request ends.
+FILE_UPLOAD_MAX_MEMORY_SIZE = 262144
 #: A teacher's open quotes hold at most this many bytes and this many quotes.
 UPLOAD_QUOTE_OPEN_BYTES = env.int("UPLOAD_QUOTE_OPEN_BYTES", default=1_000 * 1024**2)
 UPLOAD_QUOTE_MAX_OPEN = env.int("UPLOAD_QUOTE_MAX_OPEN", default=3)
@@ -1831,6 +1875,39 @@ UPLOAD_QUOTE_CONFIRMED_KEEP_DAYS = env.int(
 #: Measures at once, so they never take more than this many worker slots.
 UPLOAD_QUOTE_MEASURE_CONCURRENCY = env.int(
     "UPLOAD_QUOTE_MEASURE_CONCURRENCY", default=2
+)
+#: Files the upload quote store task sends to the file storage at once
+#: (owner, 2026-11-26: 5, each tried once more if the storage did not answer).
+#: Only the storage call runs in these threads; every DB write stays on the
+#: task's thread (students.quote_store_pool).
+UPLOAD_QUOTE_STORE_CONCURRENCY = env.int("UPLOAD_QUOTE_STORE_CONCURRENCY", default=5)
+#: The store task checks Cloudinary's upload reply: its `bytes` must equal the
+#: size sent and its `etag` the md5 of the bytes, else the asset is deleted and
+#: the file is not kept. The etag check can be switched off here without a
+#: deploy if Cloudinary's etag ever stops being the plain md5.
+UPLOAD_QUOTE_VERIFY_ETAG = env.bool("UPLOAD_QUOTE_VERIFY_ETAG", default=True)
+#: Every quote's staged bytes together (held in the database until the store
+#: task stores them): new files are refused with QUOTE_STORAGE_FULL past this.
+UPLOAD_QUOTE_STAGED_BYTES_MAX = env.int(
+    "UPLOAD_QUOTE_STAGED_BYTES_MAX", default=2 * 1024**3
+)
+#: Store tasks running at once across the workers (a cache counter, as the
+#: measure's): a task that finds them all taken waits and is sent again, and
+#: that wait is not a storage fault.
+UPLOAD_QUOTE_STORE_SLOTS = env.int("UPLOAD_QUOTE_STORE_SLOTS", default=3)
+#: Each slot is a cache key that expires after this, so a store task killed
+#: without releasing it (a deploy's SIGKILL) frees its slot by itself.
+UPLOAD_QUOTE_STORE_SLOT_TTL = env.int("UPLOAD_QUOTE_STORE_SLOT_TTL", default=15 * 60)
+#: A store task stops starting new files after this and sends the rest to a
+#: new task, so it never holds its slot past the TTL above.
+UPLOAD_QUOTE_STORE_RUN_SECONDS = env.int(
+    "UPLOAD_QUOTE_STORE_RUN_SECONDS", default=10 * 60
+)
+#: One upload to Cloudinary (students.kept_files.store, quote files and kept
+#: uploads) fails after this many seconds in all: a 10 MB file needs about 80
+#: s at 1 Mbit/s. Well under the store run budget and the slot TTL above.
+KEPT_FILES_UPLOAD_TIMEOUT_SECONDS = env.int(
+    "KEPT_FILES_UPLOAD_TIMEOUT_SECONDS", default=120
 )
 
 # Email domain for users the live-QA suite creates. Defaults to a

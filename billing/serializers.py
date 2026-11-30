@@ -12,6 +12,7 @@ from rest_framework import serializers
 from AutoGrader.error_messages import describe_user_error
 from users.models import CustomUser, UserTypes
 
+from .credit_units import display_credits
 from .license_service import LicenseRequestError, LicenseSubscriptionService
 from .models import (
     CONVERSION_FACTOR,
@@ -1515,14 +1516,10 @@ class ManualGrantBucketSerializer(serializers.ModelSerializer):
     """
 
     display_total = serializers.SerializerMethodField(
-        help_text=f"total_credits ÷ {CONVERSION_FACTOR} (user-facing amount)"
+        help_text="Total AI credits granted"
     )
-    display_remaining = serializers.SerializerMethodField(
-        help_text=f"remaining_credits ÷ {CONVERSION_FACTOR} (user-facing amount)"
-    )
-    display_used = serializers.SerializerMethodField(
-        help_text=f"used_credits ÷ {CONVERSION_FACTOR} (user-facing amount)"
-    )
+    display_remaining = serializers.SerializerMethodField(help_text="AI credits left")
+    display_used = serializers.SerializerMethodField(help_text="AI credits used")
     status = serializers.SerializerMethodField()
     days_until_expiry = serializers.SerializerMethodField()
     granted_by_email = serializers.SerializerMethodField(
@@ -1536,7 +1533,7 @@ class ManualGrantBucketSerializer(serializers.ModelSerializer):
         help_text="Number of credit blocks granted (from the ledger metadata)."
     )
     block_size = serializers.SerializerMethodField(
-        help_text="Raw credits per block at the time of the grant (from the ledger metadata)."
+        help_text="AI credits per block at the time of the grant (from the ledger metadata)."
     )
     recipient_name = serializers.SerializerMethodField(
         help_text="Full name of the user who received this grant."
@@ -1553,8 +1550,6 @@ class ManualGrantBucketSerializer(serializers.ModelSerializer):
             "recipient_name",
             "recipient_email",
             "bucket_type",
-            "total_credits",
-            "used_credits",
             "display_total",
             "display_remaining",
             "display_used",
@@ -1619,9 +1614,11 @@ class ManualGrantBucketSerializer(serializers.ModelSerializer):
         return None
 
     def get_block_size(self, obj) -> int | None:
+        # The ledger keeps raw units; the reply sends AI credits (owner,
+        # 2026-11-27, Grant Credits Step 6).
         ledger = self._get_ledger_entry(obj)
-        if ledger and ledger.metadata:
-            return ledger.metadata.get("block_size")
+        if ledger and ledger.metadata and ledger.metadata.get("block_size") is not None:
+            return display_credits(ledger.metadata["block_size"])
         return None
 
     def get_recipient_name(self, obj) -> str | None:
@@ -1684,16 +1681,79 @@ class BetaSummarySerializer(serializers.Serializer):
     avg_credits_used = serializers.FloatField()
     percent_users_at_cap = serializers.FloatField()
     avg_days_to_first_action = serializers.FloatField()
-    credit_used_greater_than_80_percent = serializers.FloatField()
-    login_greater_than_8_days = serializers.FloatField()
-    grading_percent_greater_than_creation_percent = serializers.FloatField()
+    credit_used_greater_than_60_percent = serializers.FloatField(
+        help_text="Percent of beta users who have used at least 60% of their credits."
+    )
     percent_unused_credits = serializers.FloatField()
 
     # Absolute counts
-    credit_used_greater_than_80_count = serializers.IntegerField()
-    login_greater_than_8_days_count = serializers.IntegerField()
-    grading_percent_greater_than_creation_count = serializers.IntegerField()
+    credit_used_greater_than_60_count = serializers.IntegerField(
+        help_text="Beta users who have used at least 60% of their credits."
+    )
     active_last_7_days_count = serializers.IntegerField()
+
+    # Step 4 (owner, 2026-11-25): conversion page numbers. These cover ALL
+    # individual teachers, not only the beta cohort above.
+    paying_users_count = serializers.IntegerField(
+        help_text=(
+            "All individual teachers (not only the beta cohort) with an active, "
+            "Stripe-billed individual plan (Standard, Pro, Power or Custom; not "
+            "a trial, Beta, a school license or a plan given without payment)."
+        )
+    )
+    conversion_start_date = serializers.DateField(
+        help_text=(
+            "Trials started on or after this date (00:00 UTC) are the ones "
+            "counted in new_trial_signups_count and the trial conversion rate."
+        )
+    )
+    new_trial_signups_count = serializers.IntegerField(
+        help_text=(
+            "Individual teachers whose free trial started in the last 30 days "
+            "and on or after conversion_start_date."
+        )
+    )
+    trial_conversion_trials_count = serializers.IntegerField(
+        help_text=(
+            "Conversion rate denominator: individual teachers whose free trial "
+            "started on or after conversion_start_date."
+        )
+    )
+    trial_conversion_converted_count = serializers.IntegerField(
+        help_text=(
+            "Conversion rate numerator: of those teachers, the ones with an "
+            "active, Stripe-billed individual plan now."
+        )
+    )
+    trial_conversion_percent = serializers.FloatField(
+        help_text=(
+            "trial_conversion_converted_count / trial_conversion_trials_count "
+            "x 100, rounded to 2 places; 0 when there are no trials."
+        )
+    )
+    churn_30d_base_count = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "All individual teachers paying (active, Stripe-billed individual "
+            "plan) 30 days ago. Null when subscription history does not reach "
+            "back that far."
+        ),
+    )
+    churn_30d_lost_count = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "Of those, the teachers not paying now: their paid subscription "
+            "ended in the last 30 days (a switch to another paid plan is not "
+            "lost). Null as above."
+        ),
+    )
+    churn_30d_percent = serializers.FloatField(
+        allow_null=True,
+        help_text=(
+            "churn_30d_lost_count / churn_30d_base_count x 100, rounded to 2 "
+            "places; 0 when nobody was paying; null as above."
+        ),
+    )
 
 
 class DailyTimeSeriesSerializer(serializers.Serializer):
@@ -1767,6 +1827,47 @@ class IntentSignalDistributionSerializer(serializers.Serializer):
     user_ids = serializers.ListField(child=serializers.UUIDField())
 
 
+class ChurnMonthSerializer(serializers.Serializer):
+    month = serializers.CharField(help_text="Calendar month, YYYY-MM (UTC).")
+    base_count = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "Individual teachers paying (active, Stripe-billed individual "
+            "plan) at the start of the month. Null when no_data."
+        ),
+    )
+    lost_count = serializers.IntegerField(
+        allow_null=True,
+        help_text=(
+            "Of those, the teachers not paying at the end of the month (now, "
+            "for the current month): their paid subscription ended in it. A "
+            "switch to another paid plan is not lost. Null when no_data."
+        ),
+    )
+    churn_percent = serializers.FloatField(
+        allow_null=True,
+        help_text=(
+            "lost_count / base_count x 100, rounded to 2 places; 0 when nobody "
+            "was paying. Null when no_data."
+        ),
+    )
+    partial = serializers.BooleanField(
+        help_text="True for the current month: its figures run to now."
+    )
+    no_data = serializers.BooleanField(
+        help_text=(
+            "True when the month begins before subscription start and end "
+            "times were recorded exactly; its figures are null."
+        )
+    )
+
+
+class ChurnMonthlyResponseSerializer(serializers.Serializer):
+    months = ChurnMonthSerializer(
+        many=True, help_text="The last 12 calendar months, oldest first."
+    )
+
+
 class IntentSignalResponseSerializer(serializers.Serializer):
     distribution = IntentSignalDistributionSerializer(many=True)
 
@@ -1797,10 +1898,12 @@ class ConversionLeadMetricsSerializer(serializers.Serializer):
 
 
 class ConversionLeadFlagsSerializer(serializers.Serializer):
-    at_80_percent = serializers.BooleanField()
-    active_last_week = serializers.BooleanField()
-    is_power_grader = serializers.BooleanField()
-    frequent_user = serializers.BooleanField()
+    """The two signals (Step 2, owner 2026-11-25; billing.intent_signals)."""
+
+    at_60_percent = serializers.BooleanField(
+        help_text="Used at least 60% of their credit allocation."
+    )
+    active_last_week = serializers.BooleanField(help_text="Active in the last 7 days.")
 
 
 class BetaUserDetailResponseSerializer(serializers.Serializer):
@@ -2459,6 +2562,13 @@ class PurchaseLicenseOverageSerializer(serializers.Serializer):
         ),
     )
     cancel_url = serializers.URLField(required=False, allow_null=True)
+    credit_request_id = serializers.UUIDField(
+        required=False,
+        help_text=(
+            "Optional. A teacher's waiting credit request that this purchase "
+            "answers. Give all the blocks to that teacher."
+        ),
+    )
 
     def validate_allocations(self, value):
         # Keys are normalized to the canonical lowercase-hyphenated UUID

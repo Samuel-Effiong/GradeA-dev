@@ -5,7 +5,7 @@ must get a verdict (BE-B-04). While UPLOAD_QUOTES_ENABLED is off every route
 answers as an unknown URL does, before authentication. Foreign, unknown or
 malformed ids all answer the one house 404.
 
-POST /upload-quotes/ is multipart and does create + files in one request: the
+POST /submissions-credit-estimate/ is multipart and does create + files in one request: the
 frontend sends every file at once and does no checks of its own, so the server
 does every check and one bad file never fails the others. A repeat of the same
 `Idempotency-Key` returns the same quote (200) and stores nothing again.
@@ -45,10 +45,7 @@ else:
 #: The text get_object_or_404 gives, so every 404 of these routes is one body.
 NOT_FOUND = "No UploadQuote matches the given query."
 NO_FILES = "No files were uploaded. Please try again"
-#: Owner-approved wording, 2026-11-20 (docs/evidence/upload-quotes/WORDING.md).
-TOO_MANY_FILES = (
-    "You can upload up to {limit} files at a time. Remove some files, then try again."
-)
+TOO_MANY_FILES = uploads.TOO_MANY_FILES
 
 
 class UploadQuoteCreateThrottle(UserRateThrottle):
@@ -102,8 +99,12 @@ FILE_ENTRY = inline_serializer(
         "reason_code": serializers.CharField(allow_null=True),
         "pages": serializers.IntegerField(allow_null=True),
         "calls": serializers.IntegerField(allow_null=True),
-        "high": serializers.IntegerField(
-            allow_null=True, help_text="This file's own high figure, display credits."
+        "estimated_cost": serializers.IntegerField(
+            allow_null=True,
+            help_text=(
+                "This file's own cautious (p90-basis) figure, display credits: "
+                "0 when already_uploaded, null when not measured."
+            ),
         ),
         "already_uploaded": serializers.BooleanField(),
         "duplicate_of": serializers.UUIDField(allow_null=True),
@@ -121,11 +122,10 @@ ESTIMATE = inline_serializer(
         "spendable": serializers.IntegerField(),
         "projected_remaining_p50": serializers.IntegerField(),
         "projected_remaining_p90": serializers.IntegerField(),
-        "source": serializers.CharField(),
-        "shape_basis": serializers.CharField(),
-        "sample_size": serializers.IntegerField(),
         "n": serializers.IntegerField(),
     },
+    # null until the quote is ready.
+    allow_null=True,
 )
 QUOTE_REPLY = inline_serializer(
     "UploadQuote",
@@ -184,6 +184,10 @@ class CappedUpload:
     """A POST over the request cap is refused before authentication and before
     the body is read (the shared AutoGrader.uploads helper)."""
 
+    def max_files(self):
+        """Files one request may carry (the too-many-files 400's limit)."""
+        return settings.UPLOAD_QUOTE_MAX_FILES
+
     def initial(self, request, *args, **kwargs):
         if request.method == "POST":
             uploads.refuse_oversized_upload_request(request)
@@ -220,7 +224,7 @@ def own_quote(request, pk):
     return quote
 
 
-@extend_schema(tags=["Upload quotes"])
+@extend_schema(tags=["Submissions credit estimates"])
 class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
     permission_classes = [IsAuthenticated, IsTeacher]
 
@@ -233,13 +237,18 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
         return [cls()]
 
     @extend_schema(
-        summary="Create an upload quote with its files",
+        summary="Create a submissions credit estimate with its files",
         description=(
             "Multipart: `kind`, `assignment_id` (answer_papers) or `course_id` "
             "and optional `topic_id` (assignment_files), and `files` (one or "
             "many; list order is the order the files are walked). The server "
             "checks every file; a refused file is its own entry with its "
-            "reason code. Header `Idempotency-Key`: a repeat returns the same "
+            "reason code. The reply does not wait for the storage: a kept "
+            "file starts `STORING`; poll GET until `ready` (STORING -> STORED "
+            "-> MEASURING -> MEASURED). A file can end `NOT_KEPT` "
+            "(`QUOTE_FILE_NOT_KEPT`) after this reply. An entry with "
+            "`duplicate_of` repeats that file: read its state from that file "
+            "in GET. Header `Idempotency-Key`: a repeat returns the same "
             "quote (200) and stores nothing again; without one a retry makes "
             "a new quote."
         ),
@@ -307,9 +316,14 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
         refused = nothing_spendable(request.user)
         if refused is not None:
             return refused
-        service.check_room(request.user, sum(f.size or 0 for f in files))
-        quote, created = service.create_quote(
+        service.check_room(request.user, service.kept_size(files))
+        # The quote, its rows and the staged bytes commit together (a failed
+        # staging leaves no quote); the store task stores the bytes after
+        # this reply, then asks for the measure and restarts the clock (an
+        # all-refused quote is ready now: the clock restarts here).
+        quote, created, entries = service.create_with_files(
             request.user,
+            files,
             kind=data["kind"],
             assignment=assignment,
             course=course,
@@ -318,16 +332,14 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
         )
         if not created:
             return Response(service.payload(quote), status=status.HTTP_200_OK)
-        entries = service.add_files(quote, files)
         service.restart_clock(quote.pk)
-        service.after_commit_measure([e for e in entries if not isinstance(e, tuple)])
         service.note_global_alert()
         return Response(
             service.create_reply(quote, entries), status=status.HTTP_201_CREATED
         )
 
     @extend_schema(
-        summary="List my open upload quotes",
+        summary="List my open submissions credit estimates",
         parameters=[OpenApiParameter("open", bool, required=False)],
         responses=SUMMARY_REPLY,
     )
@@ -335,10 +347,12 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
         quotes = UploadQuote.objects.filter(
             teacher=request.user, state=UploadQuote.State.OPEN
         ).order_by("created_at")
+        open_only = True
         if request.query_params.get("open", "true").lower() not in ("true", "1"):
             quotes = UploadQuote.objects.filter(teacher=request.user).order_by(
                 "created_at"
             )
+            open_only = False
         reachable = reachable_courses(request.user)
         rows = [
             service.summary(q)
@@ -346,23 +360,25 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
             if reachable.filter(
                 pk=q.course_id or (q.assignment.course_id if q.assignment else None)
             ).exists()
+            # A ready quote past its expiry is expired now, not at the purge.
+            and not (open_only and service.past_expiry(q))
         ]
         return Response(rows)
 
 
-@extend_schema(tags=["Upload quotes"])
+@extend_schema(tags=["Submissions credit estimates"])
 class UploadQuoteDetail(DarkUntilEnabled, APIView):
     permission_classes = [IsAuthenticated, IsTeacher]
 
     def get_throttles(self):
         return [UploadQuoteReadThrottle()]
 
-    @extend_schema(summary="Read an upload quote", responses=QUOTE_REPLY)
+    @extend_schema(summary="Read a submissions credit estimate", responses=QUOTE_REPLY)
     def get(self, request, pk):
         return Response(service.payload(own_quote(request, pk)))
 
     @extend_schema(
-        summary="Cancel an upload quote",
+        summary="Cancel a submissions credit estimate",
         responses=inline_serializer(
             "UploadQuoteCancelled", {"state": serializers.CharField()}
         ),
@@ -372,7 +388,7 @@ class UploadQuoteDetail(DarkUntilEnabled, APIView):
         return Response({"state": quote.state})
 
 
-@extend_schema(tags=["Upload quotes"])
+@extend_schema(tags=["Submissions credit estimates"])
 class UploadQuoteFiles(CappedUpload, DarkUntilEnabled, APIView):
     permission_classes = [IsAuthenticated, IsTeacher]
 
@@ -380,12 +396,15 @@ class UploadQuoteFiles(CappedUpload, DarkUntilEnabled, APIView):
         return [UploadQuoteCreateThrottle()]
 
     @extend_schema(
-        summary="Add files to an open upload quote",
+        summary="Add files to an open submissions credit estimate",
         description=(
             "Multipart: `files`. Positions continue after the quote's last "
             "file; a file whose bytes the quote already holds is not stored "
             "again. Up to 100 files per quote and 500 MB per request. Open "
-            "quotes only: QUOTE_CLOSED, or 410 QUOTE_EXPIRED."
+            "quotes only: QUOTE_CLOSED, or 410 QUOTE_EXPIRED. As with the "
+            "create, kept files start `STORING` and the reply does not wait "
+            "for the storage; poll GET until `ready`. A file can end "
+            "`NOT_KEPT` after this reply."
         ),
         request={
             "multipart/form-data": {
@@ -421,7 +440,7 @@ class UploadQuoteFiles(CappedUpload, DarkUntilEnabled, APIView):
         )
 
 
-@extend_schema(tags=["Upload quotes"])
+@extend_schema(tags=["Submissions credit estimates"])
 class UploadQuoteConfirm(DarkUntilEnabled, APIView):
     permission_classes = [IsAuthenticated, IsTeacher]
 

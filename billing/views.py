@@ -1,7 +1,9 @@
 import logging
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError, transaction
 from django.db.models import Case, F, Q, Sum, Value, When
@@ -40,8 +42,10 @@ from dashboard.serializers import (
 from dashboard.throttling import CustomAIPromptThrottle
 from users.models import UserTypes
 
+from . import conversion_numbers
 from . import intent_signals as signal_rules
 from . import lead_filters
+from .credit_units import AVERAGE_PLACES, display_credits
 from .imports import stripe
 from .job_ref import ai_job_schema, with_ai_job_id
 from .models import (
@@ -68,6 +72,7 @@ from .serializers import (
     BetaSummarySerializer,
     BetaUserDetailResponseSerializer,
     CarryOverHistorySerializer,
+    ChurnMonthlyResponseSerializer,
     ConversionLeadListSerializer,
     ConversionLeadSerializer,
     CreditBucketSerializer,
@@ -144,6 +149,15 @@ def top_leads(now, limit=None):
     return leads[:limit] if limit is not None else leads
 
 
+def primary_use_case(profile):
+    """ "Grading" when more credits went to grading than to creating
+    assignments, else "Creation". A metric, not a signal (Step 2: it used
+    to read the is_power_grader signal, which has the same rule)."""
+    if profile.credits_used_grading > profile.credits_used_creation:
+        return "Grading"
+    return "Creation"
+
+
 def lead_rows(leads, usage=None):
     """One sales-lead row per profile, as the leads list shows it. `leads`
     must carry the signal annotations (annotate_signals). The custom AI
@@ -180,14 +194,9 @@ def lead_rows(leads, usage=None):
                     "last_active": (
                         p.last_active_at.date() if p.last_active_at else None
                     ),
-                    "primary_use_case": "Grading" if p.is_power_grader else "Creation",
+                    "primary_use_case": primary_use_case(p),
                 },
-                "flags": {
-                    "at_80_percent": p.at_80_percent,
-                    "active_last_week": p.active_last_week,
-                    "is_power_grader": p.is_power_grader,
-                    "frequent_user": p.frequent_user,
-                },
+                "flags": {name: getattr(p, name) for name in signal_rules.FLAGS},
             }
         )
     return rows
@@ -1772,7 +1781,7 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
     @extend_schema(
         tags=["Beta Analytics Charts"],
         summary="Daily credit consumption",
-        description="Get daily credit consumption for the beta program.",
+        description="Get daily credit consumption for the beta program, in AI credits.",
         responses={
             200: OpenApiResponse(response=DailyTimeSeriesSerializer),
         },
@@ -1800,7 +1809,10 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         for i in range(61):
             target_date = sixty_days_ago + timedelta(days=i)
             daily_time_series.append(
-                {"date": target_date, "credits": usage_dict.get(target_date, 0)}
+                {
+                    "date": target_date,
+                    "credits": display_credits(usage_dict.get(target_date, 0)),
+                }
             )
 
         serializer = DailyTimeSeriesSerializer(daily_time_series, many=True)
@@ -1809,7 +1821,9 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
     @extend_schema(
         tags=["Beta Analytics Charts"],
         summary="Weekly credit trends",
-        description="Get weekly credit trends for the beta program.",
+        description="Get weekly credit trends for the beta program: the last 12 "
+        "weeks up to the current week, oldest first, in AI credits. A week with "
+        "no usage shows 0.",
         responses={
             200: OpenApiResponse(response=WeeklyGrowthSerializer),
         },
@@ -1821,17 +1835,33 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         url_name="weekly-credit-trends",
     )
     def weekly_credit_trends(self, request, *args, **kwargs):
-        weekly_usage = (
-            self.get_cohort_usage_logs()
-            .annotate(week=TruncWeek("created_at"))
-            .values("week")
-            .annotate(total=Sum("amount"))
-            .order_by("-week")[:12]
+        # Always 12 calendar weeks in a row (owner, 2026-11-27): the current
+        # week (from Monday 00:00 UTC, as TruncWeek) and the 11 before it,
+        # oldest first; a week with no usage is 0. Only usage up to now:
+        # future-dated rows are left out.
+        now = timezone.now()
+        today = now.astimezone(dt_timezone.utc).date()
+        current_week = today - timedelta(days=today.weekday())
+        weeks = [current_week - timedelta(weeks=n) for n in range(11, -1, -1)]
+        first_week_start = datetime.combine(
+            weeks[0], datetime.min.time(), tzinfo=dt_timezone.utc
         )
 
+        weekly_usage = (
+            self.get_cohort_usage_logs()
+            .filter(created_at__gte=first_week_start, created_at__lte=now)
+            .annotate(week=TruncWeek("created_at", tzinfo=dt_timezone.utc))
+            .values("week")
+            .annotate(total=Sum("amount"))
+        )
+        usage_by_week = {w["week"].date(): w["total"] for w in weekly_usage}
+
         weekly_growth = [
-            {"week_start": w["week"].date(), "total_credits": w["total"]}
-            for w in weekly_usage
+            {
+                "week_start": week,
+                "total_credits": display_credits(usage_by_week.get(week, 0)),
+            }
+            for week in weeks
         ]
 
         serializer = WeeklyGrowthSerializer(weekly_growth, many=True)
@@ -1840,7 +1870,8 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
     @extend_schema(
         tags=["Beta Analytics Charts"],
         summary="Peak usage hours",
-        description="Get peak usage hours for the beta program.",
+        description="Get peak usage hours for the beta program, counting usage "
+        "up to now, in AI credits.",
         responses={
             200: OpenApiResponse(response=PeakUsageHourSerializer),
         },
@@ -1852,8 +1883,10 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         url_name="peak-usage-hours",
     )
     def peak_usage_hours(self, request, *args, **kwargs):
+        # Only usage up to now: future-dated rows do not add to an hour.
         hourly_distribution = (
             self.get_cohort_usage_logs()
+            .filter(created_at__lte=timezone.now())
             .annotate(hour=ExtractHour("created_at"))
             .values("hour")
             .annotate(total=Sum("amount"))
@@ -1861,7 +1894,7 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         )
 
         peak_usage = [
-            {"hour_24h": h["hour"], "total_credits": h["total"]}
+            {"hour_24h": h["hour"], "total_credits": display_credits(h["total"])}
             for h in hourly_distribution
         ]
 
@@ -1870,8 +1903,9 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
 
     @extend_schema(
         tags=["Beta Analytics Charts"],
-        summary="Token per submission",
-        description="Get token per submission for the beta program.",
+        summary="AI credits per submission",
+        description="Get the average AI credits per submission, per day, for the "
+        "beta program.",
     )
     @action(
         detail=False,
@@ -1880,7 +1914,7 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         url_name="daily-credit-consumption-grouping",
     )
     def daily_credit_consumption_grouping(self, request, *args, **kwargs):
-        # Time series stats showing the average tokens consumed daily per AI action for each feature
+        # Time series stats showing the average AI credits consumed daily per AI action for each feature
         # Three lines: Grading, Feedback, Assignment Creation
 
         sixty_days_ago = timezone.now().date() - timedelta(days=60)
@@ -1925,9 +1959,15 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
             consumption_series.append(
                 {
                     "date": target_date,
-                    "avg_tokens_grading": round(day_data["grading"], 2),
-                    "avg_tokens_feedback": round(day_data["feedback"], 2),
-                    "avg_tokens_creation": round(day_data["creation"], 2),
+                    "avg_tokens_grading": display_credits(
+                        day_data["grading"], AVERAGE_PLACES
+                    ),
+                    "avg_tokens_feedback": display_credits(
+                        day_data["feedback"], AVERAGE_PLACES
+                    ),
+                    "avg_tokens_creation": display_credits(
+                        day_data["creation"], AVERAGE_PLACES
+                    ),
                 }
             )
 
@@ -2009,9 +2049,9 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
     @extend_schema(
         tags=["Beta Analytics Charts"],
         summary="Conversion intent distribution",
-        description="Categorizes users by the number of conversion signals they meet (1-4). "
-        "Signals: High Consumption (>=80%), High Frequency (>=8 days), Recent Activity (<7 days), "
-        "and Grading-Heavy Usage.",
+        description="Categorizes users by the number of conversion signals they meet (0-2). "
+        "Signals: High Consumption (at least 60% of their credits used) and Recent "
+        "Activity (active in the last 7 days).",
         responses={200: IntentSignalResponseSerializer},
     )
     @action(
@@ -2029,18 +2069,16 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
 
         import typing
 
-        # Initialize structure for buckets 1, 2, 3, 4
+        # One bucket per signal count, 0 to 2 (Step 2, SM ruling 2026-11-25:
+        # 0 is shown too).
         distribution: typing.Dict[int, typing.Dict[str, typing.Any]] = {
-            1: {"user_count": 0, "user_ids": []},
-            2: {"user_count": 0, "user_ids": []},
-            3: {"user_count": 0, "user_ids": []},
-            4: {"user_count": 0, "user_ids": []},
+            count: {"user_count": 0, "user_ids": []}
+            for count in signal_rules.SIGNAL_COUNTS
         }
 
         for profile in profiles:
             signals = profile.signal_count
 
-            # Increment the corresponding bucket if signals >= 1
             if signals in distribution:
                 distribution[signals]["user_count"] += 1
                 distribution[signals]["user_ids"].append(profile.user_id)
@@ -2055,6 +2093,30 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         ]
 
         serializer = IntentSignalResponseSerializer({"distribution": data})
+        return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Beta Analytics Charts"],
+        summary="Monthly churn",
+        description="Churn for each of the last 12 calendar months (UTC), oldest "
+        "first, for all individual teachers (not only the beta cohort): of the "
+        "teachers paying (active, Stripe-billed individual plan) at the start of "
+        "the month, the share not paying at its end because their paid "
+        "subscription ended. A switch to another paid plan is not lost. The "
+        "current month is partial (to now). Months that begin before subscription "
+        "start and end times were recorded exactly have no_data true and null "
+        "figures.",
+        responses={200: ChurnMonthlyResponseSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="churn-monthly",
+        url_name="churn-monthly",
+    )
+    def churn_monthly(self, request, *args, **kwargs):
+        months = conversion_numbers.monthly_churn(signal_rules.request_now(request))
+        serializer = ChurnMonthlyResponseSerializer({"months": months})
         return Response(serializer.data)
 
     @extend_schema(
@@ -2122,39 +2184,29 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         feedback_cats = ["Formatted Grade", "Student Summary"]
         creation_cats = ["Assignment Extraction", "Assignment Generation"]
 
-        # 2. Aggregate global totals and event counts across the entire cohort
+        # 2. The cohort's totals, one row per profile, and the event counts
+        # from the cohort's usage logs in a query of their own. They used to
+        # be one aggregate over a join with the logs, which repeated each
+        # profile once per log row and inflated every sum (SM ruling,
+        # 2026-11-25); the shares were right only because the same factor
+        # scaled both sides.
         mix_stats = self.get_queryset().aggregate(
             total_spent=Sum("total_credits_used"),
             total_grading=Sum("credits_used_grading"),
             total_creation=Sum("credits_used_creation"),
             total_feedback=Sum("credits_used_feedback"),
             total_views=Sum("analytics_view_count"),
-            grading_events=Count(
-                "user__credit_wallet__credit_usage_logs",
-                filter=Q(
-                    user__credit_wallet__credit_usage_logs__feature__in=grading_cats
+        )
+        mix_stats.update(
+            self.get_cohort_usage_logs().aggregate(
+                grading_events=Count("id", filter=Q(feature__in=grading_cats)),
+                creation_events=Count("id", filter=Q(feature__in=creation_cats)),
+                feedback_events=Count("id", filter=Q(feature__in=feedback_cats)),
+                other_events=Count(
+                    "id",
+                    filter=~Q(feature__in=grading_cats + feedback_cats + creation_cats),
                 ),
-            ),
-            creation_events=Count(
-                "user__credit_wallet__credit_usage_logs",
-                filter=Q(
-                    user__credit_wallet__credit_usage_logs__feature__in=creation_cats
-                ),
-            ),
-            feedback_events=Count(
-                "user__credit_wallet__credit_usage_logs",
-                filter=Q(
-                    user__credit_wallet__credit_usage_logs__feature__in=feedback_cats
-                ),
-            ),
-            other_events=Count(
-                "user__credit_wallet__credit_usage_logs",
-                filter=~Q(
-                    user__credit_wallet__credit_usage_logs__feature__in=grading_cats
-                    + feedback_cats
-                    + creation_cats
-                ),
-            ),
+            )
         )
 
         total_spent = mix_stats["total_spent"] or 1
@@ -2170,21 +2222,21 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
             "creation_percent": round((total_creation / total_spent) * 100, 2),
             "feedback_percent": round((total_feedback / total_spent) * 100, 2),
             "other_percent": round((total_other / total_spent) * 100, 2),
-            "avg_tokens_grading": round(
-                total_grading / (mix_stats["grading_events"] or 1), 2
+            "avg_tokens_grading": display_credits(
+                total_grading / (mix_stats["grading_events"] or 1), AVERAGE_PLACES
             ),
-            "avg_tokens_creation": round(
-                total_creation / (mix_stats["creation_events"] or 1), 2
+            "avg_tokens_creation": display_credits(
+                total_creation / (mix_stats["creation_events"] or 1), AVERAGE_PLACES
             ),
-            "avg_tokens_feedback": round(
-                total_feedback / (mix_stats["feedback_events"] or 1), 2
+            "avg_tokens_feedback": display_credits(
+                total_feedback / (mix_stats["feedback_events"] or 1), AVERAGE_PLACES
             ),
-            "avg_tokens_other": round(
-                total_other / (mix_stats["other_events"] or 1), 2
+            "avg_tokens_other": display_credits(
+                total_other / (mix_stats["other_events"] or 1), AVERAGE_PLACES
             ),
-            "total_analytics_views": mix_stats["total_views"],
+            "total_analytics_views": mix_stats["total_views"] or 0,
             "views_per_user": round(
-                mix_stats["total_views"] / (self.get_queryset().count() or 1), 1
+                (mix_stats["total_views"] or 0) / (self.get_queryset().count() or 1), 1
             ),
             "primary_driver": (
                 "GRADING" if total_grading > total_creation else "CREATION"
@@ -2233,8 +2285,12 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
         tags=["Beta Analytics"],
         summary="Get beta program summary statistics",
         description="Retrieve high-level summary metrics for the entire beta cohort, including "
-        "total users, recent activity rates, average credit consumption, capacity "
-        "utilization, and onboarding speed. Cached for 15 minutes to optimize performance.",
+        "total users, recent activity rates, average credit consumption (in AI "
+        "credits), capacity "
+        "utilization, and onboarding speed. Cached for 15 minutes to optimize performance. "
+        "The conversion page numbers (paying users, new trial sign-ups, the trial "
+        "conversion rate and 30-day churn) cover all individual teachers, not only "
+        "the beta cohort.",
         responses={
             200: OpenApiResponse(
                 response=BetaSummarySerializer,
@@ -2255,9 +2311,7 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
             avg_usage=Avg("total_credits_used"),
             hit_cap=Count("id", filter=Q(has_hit_cap=True)),
             avg_days_to_action=Avg("days_to_first_action"),
-            high_consumption=Count("id", filter=signal["at_80_percent"]),
-            habit_formation=Count("id", filter=signal["frequent_user"]),
-            primary_graders=Count("id", filter=signal["is_power_grader"]),
+            high_consumption=Count("id", filter=signal["at_60_percent"]),
         )
 
         total = stats["total"] or 1
@@ -2272,25 +2326,34 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
             "active_last_7_days_percent": round(
                 (stats["active_recent"] / total) * 100, 2
             ),
-            "avg_credits_used": round(stats["avg_usage"] or 0, 0),
+            "avg_credits_used": display_credits(stats["avg_usage"]),
             "percent_users_at_cap": round((stats["hit_cap"] / total) * 100, 2),
             "avg_days_to_first_action": round(stats["avg_days_to_action"] or 0, 1),
-            "credit_used_greater_than_80_percent": round(
+            "credit_used_greater_than_60_percent": round(
                 (stats["high_consumption"] / total) * 100, 2
-            ),
-            "login_greater_than_8_days": round(
-                (stats["habit_formation"] / total) * 100, 2
-            ),
-            "grading_percent_greater_than_creation_percent": round(
-                (stats["primary_graders"] / total) * 100, 2
             ),
             "percent_unused_credits": round(unused_credits_percent, 2),
             # Absolute counts
-            "credit_used_greater_than_80_count": stats["high_consumption"],
-            "login_greater_than_8_days_count": stats["habit_formation"],
-            "grading_percent_greater_than_creation_count": stats["primary_graders"],
+            "credit_used_greater_than_60_count": stats["high_consumption"],
             "active_last_7_days_count": stats["active_recent"],
         }
+        # Step 4 (owner, 2026-11-25): all individual teachers, not the cohort.
+        now = signal_rules.request_now(request)
+        signups, trials, converted, rate = conversion_numbers.trial_numbers(now)
+        churn = conversion_numbers.rolling_churn(now)
+        data.update(
+            {
+                "paying_users_count": conversion_numbers.paying_users_count(),
+                "conversion_start_date": settings.CONVERSION_START_DATE,
+                "new_trial_signups_count": signups,
+                "trial_conversion_trials_count": trials,
+                "trial_conversion_converted_count": converted,
+                "trial_conversion_percent": rate,
+                "churn_30d_base_count": churn.base_count,
+                "churn_30d_lost_count": churn.lost_count,
+                "churn_30d_percent": churn.churn_percent,
+            }
+        )
 
         serializer = BetaSummarySerializer(data)
         return Response(serializer.data)
@@ -2299,7 +2362,7 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
         tags=["Beta Analytics"],
         summary="Get beta credit usage statistics",
         description="""
-            Statistical breakdown of 20 Million / 20k AI Credit Beta Cohort
+            Statistical breakdown of the 20,000 AI credit Beta Cohort (figures in AI credits)
 
         This endpoint provides comprehensive usage metrics for the beta program, including:
         - Percentiles (p50, p90, p99)
@@ -2363,11 +2426,11 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
         )
 
         data = {
-            "standard_allocation": standard_allocation,
+            "standard_allocation": display_credits(standard_allocation),
             "total_users_analyzed": count,
-            "average_credit_used": round(avg_used, 0),
-            "median_credit_used": median_credits,
-            "p90_credit_used": p90_credits,
+            "average_credit_used": display_credits(avg_used),
+            "median_credit_used": display_credits(median_credits),
+            "p90_credit_used": display_credits(p90_credits),
             "average_days_to_reach_cap": avg_days_to_reach_cap,
             "percent_unused_credits": round(unused_credits_pct, 2),
         }
@@ -2556,7 +2619,7 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
                             "id": "3f1c2a7e-8b4d-4e6a-9c15-7d2e0b9a4f31",
                             "name": "Ada Okafor",
                             "email": "teacher1@school.edu",
-                            "score": 87.5,
+                            "score": 100.0,
                             "metrics": {
                                 "credit_usage": 46,
                                 "usage_percentage": 92.3,
@@ -2565,10 +2628,8 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
                                 "primary_use_case": "Grading",
                             },
                             "flags": {
-                                "at_80_percent": True,
+                                "at_60_percent": True,
                                 "active_last_week": True,
-                                "is_power_grader": True,
-                                "frequent_user": True,
                             },
                             "plan_tier": "PRO",
                             "plan_category": "INDIVIDUAL",
@@ -2586,7 +2647,7 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
                             "id": "b7d94e12-5a3c-4f80-a1e6-2c8f6d3b9e07",
                             "name": "Ben Mwangi",
                             "email": "teacher2@school.edu",
-                            "score": 72.1,
+                            "score": 50.0,
                             "metrics": {
                                 "credit_usage": 32,
                                 "usage_percentage": 65.8,
@@ -2595,10 +2656,8 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
                                 "primary_use_case": "Creation",
                             },
                             "flags": {
-                                "at_80_percent": False,
+                                "at_60_percent": False,
                                 "active_last_week": True,
-                                "is_power_grader": False,
-                                "frequent_user": True,
                             },
                             "plan_tier": None,
                             "plan_category": None,
@@ -2696,8 +2755,8 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
         tags=["Beta Analytics"],
         summary="Detailed usage data for a specific high-intent lead",
         description=(
-            "Returns daily consumption trends, feature mix percentages, and "
-            "engagement metrics for a specific user ID."
+            "Returns daily consumption trends (in AI credits), feature mix "
+            "percentages, and engagement metrics for a specific user ID."
         ),
         responses={200: BetaUserDetailResponseSerializer},
     )
@@ -2736,16 +2795,9 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
                 "last_active": (
                     profile.last_active_at.date() if profile.last_active_at else None
                 ),
-                "primary_use_case": (
-                    "Grading" if profile.is_power_grader else "Creation"
-                ),
+                "primary_use_case": primary_use_case(profile),
             },
-            "flags": {
-                "at_80_percent": profile.at_80_percent,
-                "active_last_week": profile.active_last_week,
-                "is_power_grader": profile.is_power_grader,
-                "frequent_user": profile.frequent_user,
-            },
+            "flags": {name: getattr(profile, name) for name in signal_rules.FLAGS},
             # The lead row's other fields, the same user-list values (S11).
             **{name: wallet[name] for name in lead_filters.ROW_FIELDS},
         }
@@ -2767,7 +2819,10 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
         for i in range(61):
             target_date = sixty_days_ago + timedelta(days=i)
             daily_time_series.append(
-                {"date": target_date, "credits": usage_dict.get(target_date, 0)}
+                {
+                    "date": target_date,
+                    "credits": display_credits(usage_dict.get(target_date, 0)),
+                }
             )
 
         # 3. Feature Mix Percentages
@@ -2912,10 +2967,9 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
         Your goal is to analyze the following data and answer the Super Admin's query.
 
         ### BUSINESS LOGIC DEFINITIONS:
-        - HIGH INTENT: User has hit 80% of their 20M credit grant.
-        - HABIT FORMATION: User has logged in >= 8 distinct days.
+        - HIGH CONSUMPTION: User has used at least 60% of their AI credit grant.
         - STICKY: User was active in the last 7 days.
-        - POWER GRADER: User uses 'Grading' features more than 'Assignment Creation'.
+        - CONVERSION SCORE: 50 points for each of the two signals above (0-100).
 
         ### COHORT SUMMARY:
         {summary_data}

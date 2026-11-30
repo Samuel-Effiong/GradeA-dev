@@ -44,18 +44,18 @@ TEACHER_ONLY_MARKERS = (
     "second-grader-model",
     "first-grader-model",
     "SECOND GRADER RATIONALE",
-    "INTERNAL NOTE ON LEVEL",
+    "INTERNAL NOTE ON LEVEL (summary)",
     "evidence_quotes",
     "flag_for_review",
     "graded_by",
     "snapped_from",
-    "evaluation_rationale",
     "for_teacher",
     "ADVICE TO THE TEACHER",
     "follow_up_actions",
     "RAW SECOND OPINION ERROR",
     "grading_model",
     "A KEY NOBODY HAS CLASSIFIED",
+    "snapped_to_rubric_level_count",
 )
 
 FULL_FEEDBACK = {
@@ -88,6 +88,13 @@ FULL_FEEDBACK = {
     ],
     "overall_performance_analysis": {
         "score_breakdown": "Student scored 8 out of 10 points (80.00%)",
+    },
+    "score_calculation_verification": {
+        "individual_scores": [8],
+        "manual_sum": 8,
+        "verification_status": "PASS",
+        "calculation_notes": "CALCULATION NOTE FOR THE TEACHER",
+        "snapped_to_rubric_level_count": 1,
     },
     "grading_confidence": 92,
     "grading_model": "first-grader-model",
@@ -134,12 +141,24 @@ STUDENT_FEEDBACK = {
             "weaknesses": ["Missing a detail."],
             "improvement_suggestions": ["Add the missing detail."],
             "feedback_for_student": "Solid answer overall.",
+            # Owner, 2026-11-27 (student page crash, option B).
+            "evaluation_rationale": "INTERNAL NOTE ON LEVEL selection.",
         }
     ],
     "overall_performance_analysis": {
         "score_breakdown": "Student scored 8 out of 10 points (80.00%)",
     },
     "recommendations": {"for_student": ["Review the missing detail."]},
+    # Owner, 2026-11-25 (QA bug, option 3): the arithmetic and its status.
+    "score_calculation_verification": {
+        "individual_scores": [8],
+        "manual_sum": 8,
+        "verification_status": "PASS",
+        # Owner, 2026-11-27 (student page crash, option B).
+        "calculation_notes": "CALCULATION NOTE FOR THE TEACHER",
+    },
+    # Owner, 2026-11-27 (student page crash, option B).
+    "grading_confidence": 92,
 }
 
 
