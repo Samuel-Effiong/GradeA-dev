@@ -181,6 +181,11 @@ ALLOWED_KEYS = frozenset(
         "target_department_id",
         "teacher_id",
         "can_edit",
+        # D/F2: the tag a merge kept (an id).
+        "kept_tag_id",
+        # D/F2 S1: a lesson's version and the lesson it was copied from.
+        "version",
+        "source_lesson_id",
     }
 )
 
@@ -337,14 +342,16 @@ METADATA_ALLOWLIST = {
     AuditAction.ASSIGNMENT_COPY: frozenset(
         {"course_id", "session_id", "source", "item_count", "assignment_id"}
     ),
-    AuditAction.LESSON_CREATE: frozenset(),
-    AuditAction.LESSON_UPDATE: frozenset(),
-    AuditAction.LESSON_DELETE: frozenset(),
+    AuditAction.LESSON_CREATE: frozenset({"source", "version"}),
+    AuditAction.LESSON_UPDATE: frozenset({"version", "fields"}),
+    AuditAction.LESSON_DELETE: frozenset({"version"}),
+    AuditAction.LESSON_COPY: frozenset({"source_lesson_id"}),
     # Epic C1: ids, counts and the type label only. A tag's name is text a
     # teacher wrote, so neither a create nor a rename records it.
     AuditAction.TAG_CREATE: frozenset({"tag_type"}),
     AuditAction.TAG_RENAME: frozenset({"tag_type"}),
     AuditAction.TAG_DELETE: frozenset({"tag_type", "affected_count"}),
+    AuditAction.TAG_MERGE: frozenset({"tag_type", "affected_count", "kept_tag_id"}),
     AuditAction.ASSIGNMENT_TAGS_SET: frozenset({"course_id"}),
     AuditAction.ROSTER_CHANGE: frozenset(
         {

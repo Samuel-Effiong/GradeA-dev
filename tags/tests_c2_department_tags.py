@@ -136,7 +136,7 @@ class DepartmentTagServiceTests(_DeptWorld):
         services.get_or_create_tag(self.editor, TagType.UNIT, "Percent")
         with self.assertRaises(services.CodedError) as caught:
             services.rename_tag(decimals, "FRACTIONS", actor=self.editor)
-        self.assertEqual(caught.exception.code, "DEPARTMENT_TAG_NAME_TAKEN")
+        self.assertEqual(caught.exception.reason_code, "DEPARTMENT_TAG_NAME_TAKEN")
         # A teacher's own tag of that name is no clash.
         services.rename_tag(decimals, "Percent", actor=self.editor)
         decimals.refresh_from_db()
@@ -146,7 +146,7 @@ class DepartmentTagServiceTests(_DeptWorld):
         tag = self.dtag("Fractions", actor=self.admin)
         services.rename_tag(tag, "Ratios", actor=self.editor)
         services.delete_tag(tag, expected_count=0, actor=self.editor)
-        rows = AuditEvent.objects.filter(target_id=str(tag.pk)).order_by("timestamp")
+        rows = AuditEvent.objects.filter(target_id=str(tag.pk)).order_by("occurred_at")
         self.assertEqual(
             [(e.action, str(e.actor_id)) for e in rows],
             [

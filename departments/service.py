@@ -170,12 +170,14 @@ def delete_department(actor, department, content=None, target_id=None, request=N
             choice = "reassign"
         if content == "delete" and not item_count:
             choice = "delete"
-        if item_count:
-            for kind in registry.kinds():
-                if content == "reassign":
-                    kind.move(department, target)
-                else:
-                    kind.delete(department)
+        # Every kind runs, counted or not: a kind that is never counted (a
+        # department's tags, D/F2 C2) must still follow the choice, and a
+        # counted kind with nothing to move or delete does nothing.
+        for kind in registry.kinds():
+            if choice == "reassign":
+                kind.move(department, target)
+            else:
+                kind.delete(department)
         member_ids = [
             str(pk)
             for pk in DepartmentMembership.objects.filter(department=department)
@@ -210,6 +212,26 @@ def delete_department(actor, department, content=None, target_id=None, request=N
 
 
 # --- members ---------------------------------------------------------------
+
+
+def delete_school_content(school_id):
+    """Remove every department's content in a school, through every
+    registered kind, and return how many items went. For the one code path
+    that hard-deletes a school (the live-QA license scenario's cleanup):
+    department content is PROTECTed, so the school delete is refused while
+    any is left (SM ruling on C2, point 1). No audit event: the school and
+    everything in it is going."""
+    removed = 0
+    with transaction.atomic():
+        departments = (
+            Department.objects.select_for_update()
+            .filter(school_id=school_id)
+            .order_by("pk")
+        )
+        for department in departments:
+            for kind in registry.kinds():
+                removed += kind.delete(department) or 0
+    return removed
 
 
 def _parse_uuid(value):

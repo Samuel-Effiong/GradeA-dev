@@ -19,6 +19,16 @@ WITH_BODY = {
         "patch",
         "/api/v1/school-admin/departments/{department_id}/members/{membership_id}",
     ),
+    # D/F2 C2: department tags, under both prefixes.
+    *(
+        (method, f"/api/v1/{prefix}/{{department_id}}/tags{tail}")
+        for prefix in ("departments", "school-admin/departments")
+        for method, tail in (
+            ("post", ""),
+            ("patch", "/{tag_id}"),
+            ("post", "/{tag_id}/merge"),
+        )
+    ),
 }
 SUCCESS = {"get": "200", "post": None, "patch": "200", "delete": None}
 
@@ -63,8 +73,9 @@ class DepartmentSwaggerTests(APITestCase):
                 if method in {"get", "post", "put", "patch", "delete"}:
                     yield method, path, op
 
-    def test_there_are_ten_department_operations(self):
-        self.assertEqual(len(list(self.operations())), 10)
+    def test_there_are_twenty_two_department_operations(self):
+        # F1's ten, and D/F2 C2's six department tag operations per prefix.
+        self.assertEqual(len(list(self.operations())), 22)
 
     def test_generating_the_schema_reports_nothing_for_department_views(self):
         self.assertEqual(self.problems, [])

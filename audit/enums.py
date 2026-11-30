@@ -64,9 +64,13 @@ class AuditAction(models.TextChoices):
     LESSON_CREATE = "LESSON_CREATE", "Lesson created"
     LESSON_UPDATE = "LESSON_UPDATE", "Lesson updated"
     LESSON_DELETE = "LESSON_DELETE", "Lesson deleted"
+    # D/F2 (BE-D-06): label W16, owner-approved 2026-11-28.
+    LESSON_COPY = "LESSON_COPY", "Lesson copied"
     TAG_CREATE = "TAG_CREATE", "Tag created"
     TAG_RENAME = "TAG_RENAME", "Tag renamed"
     TAG_DELETE = "TAG_DELETE", "Tag deleted"
+    # D/F2: two tags merged into one (BE-C-05). Label T4, a draft (tags/wording.py).
+    TAG_MERGE = "TAG_MERGE", "Tag merged"
     # Epic C1: an assignment's tags replaced as one set (plan 11 §3.3).
     ASSIGNMENT_TAGS_SET = "ASSIGNMENT_TAGS_SET", "Assignment tags changed"
     ROSTER_CHANGE = "ROSTER_CHANGE", "Roster changed"
@@ -346,6 +350,26 @@ class ReasonCode(models.TextChoices):
         "DEPARTMENT_BATCH_TOO_LARGE",
         "Too many teachers in one add",
     )
+    # D/F2: a member with editing off (F1 W10), department tags and merge.
+    DEPARTMENT_EDIT_RESTRICTED = (
+        "DEPARTMENT_EDIT_RESTRICTED",
+        "Department editing turned off",
+    )
+    DEPARTMENT_TAG_NAME_TAKEN = (
+        "DEPARTMENT_TAG_NAME_TAKEN",
+        "Department tag name taken",
+    )
+    TAG_MERGE_SAME = "TAG_MERGE_SAME", "Tag merge: same tag"
+    TAG_MERGE_TYPE_MISMATCH = "TAG_MERGE_TYPE_MISMATCH", "Tag merge: types differ"
+    # D/F2 S1: the lesson core (Q9 A, Q18).
+    LESSON_EDIT_CONFLICT = "LESSON_EDIT_CONFLICT", "Lesson saved from an old version"
+    LESSON_VERSION_REQUIRED = (
+        "LESSON_VERSION_REQUIRED",
+        "Lesson save without a version",
+    )
+    LESSON_LIMIT_REACHED = "LESSON_LIMIT_REACHED", "Lesson limit reached"
+    LESSON_TOO_LARGE = "LESSON_TOO_LARGE", "Lesson too long"
+    LESSON_TOO_MANY_TAGS = "LESSON_TOO_MANY_TAGS", "Too many tags on a lesson"
     # Upload quote (plan rev 3 section 3): what an upload will cost, asked
     # before anything is processed. Wording approved by the owner, 2026-11-20
     # (docs/evidence/upload-quotes/WORDING.md).

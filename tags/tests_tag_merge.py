@@ -53,7 +53,7 @@ class _MergeWorld(TestCase):
         )
 
     def assertCode(self, caught, code):
-        self.assertEqual(caught.exception.code, code)
+        self.assertEqual(caught.exception.reason_code, code)
 
 
 class MergeServiceTests(_MergeWorld):

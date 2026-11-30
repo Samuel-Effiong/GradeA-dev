@@ -33,7 +33,8 @@ class TagConstraintTest(TestCase):
 
     def test_the_c1_types_and_owner(self):
         self.assertEqual(set(TagType.values), {"SUBJECT", "UNIT"})
-        self.assertEqual(set(OwnerType.values), {"TEACHER"})
+        # D/F2 C2 added DEPARTMENT (tests_c2_department_tags).
+        self.assertEqual(set(OwnerType.values), {"TEACHER", "DEPARTMENT"})
         self.assertEqual(set(LinkSource.values), {"USER", "TOPIC_BACKFILL"})
         tag = self.tag()
         self.assertEqual(tag.owner_type, OwnerType.TEACHER)
@@ -52,7 +53,7 @@ class TagConstraintTest(TestCase):
     def test_a_lesson_tag_is_refused_by_the_database(self):
         self.assertRefused(lambda: self.tag(tag_type="LESSON"))
 
-    def test_an_unknown_owner_type_is_refused_by_the_database(self):
+    def test_a_department_owner_without_a_department_is_refused(self):
         self.assertRefused(lambda: self.tag(owner_type="DEPARTMENT"))
 
     def test_a_teacher_tag_needs_a_teacher(self):

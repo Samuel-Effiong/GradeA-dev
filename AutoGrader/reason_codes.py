@@ -48,6 +48,7 @@ from billing.errors import (
 )
 from departments import wording as dept_wording
 from lessons import wording as lesson_wording
+from tags import wording as tag_wording
 
 #: The keys a coded body adds next to "error". The renderer hides them from
 #: the display message (users/renderers.py).
@@ -762,6 +763,76 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         ErrorClass.VALIDATION,
         status.HTTP_400_BAD_REQUEST,
         dept_wording.BATCH_TOO_LARGE,
+        "",
+        retryable=False,
+    ),
+    # D/F2. W10 was approved with F1 (departments/wording.py); T1-T3 are
+    # drafts awaiting the owner (tags/wording.py).
+    ReasonCode.DEPARTMENT_EDIT_RESTRICTED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        dept_wording.EDITING_OFF,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.DEPARTMENT_TAG_NAME_TAKEN: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.DEPARTMENT_NAME_TAKEN,
+        "",
+        retryable=False,
+        params=frozenset({"tag_type", "name"}),
+    ),
+    ReasonCode.TAG_MERGE_SAME: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.MERGE_SAME,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.TAG_MERGE_TYPE_MISMATCH: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.MERGE_TYPE_MISMATCH,
+        "",
+        retryable=False,
+    ),
+    # D/F2 S1, the lesson core. W6, W7 and W15 owner-approved 2026-11-28;
+    # L1 (too large) and L2 (too many tags) are drafts (lessons/wording.py).
+    ReasonCode.LESSON_EDIT_CONFLICT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_412_PRECONDITION_FAILED,
+        lesson_wording.EDIT_CONFLICT,
+        "",
+        retryable=False,
+        params=frozenset({"name", "time", "version"}),
+    ),
+    ReasonCode.LESSON_VERSION_REQUIRED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_428_PRECONDITION_REQUIRED,
+        lesson_wording.VERSION_REQUIRED,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LESSON_LIMIT_REACHED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        lesson_wording.LIMIT_REACHED,
+        "",
+        retryable=False,
+        params=frozenset({"limit"}),
+    ),
+    ReasonCode.LESSON_TOO_LARGE: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        lesson_wording.TOO_LARGE,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LESSON_TOO_MANY_TAGS: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        lesson_wording.TOO_MANY_TAGS,
         "",
         retryable=False,
     ),

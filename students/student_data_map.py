@@ -227,6 +227,12 @@ STUDENT_DATA_MAP = {
     ("tags.Tag", "created_by_id"): _staff(
         "Teacher who made the tag (empty for backfilled tags)"
     ),
+    # D/F2: lessons belong to a teacher or a department, never a student.
+    ("lessons.Lesson", "teacher"): _staff("Lesson owner"),
+    ("lessons.Lesson", "created_by_id"): _staff("Teacher who made the lesson"),
+    ("lessons.Lesson", "last_edited_by_id"): _staff(
+        "Teacher who last edited the lesson"
+    ),
 }
 
 
