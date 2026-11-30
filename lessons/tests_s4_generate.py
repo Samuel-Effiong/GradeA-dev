@@ -271,7 +271,7 @@ class EstimateTests(_World):
         from ai_processor.call_estimates import CALL_HEADROOM
         from ai_processor.services import ai_processor
 
-        self.assertEqual(CALL_HEADROOM["generate_lesson"], 6_000)
+        self.assertEqual(CALL_HEADROOM["generate_lesson"], 4_500)
         messages = generation().build_messages(self.teacher, form())
         self.assertEqual(
             generation().estimate(self.teacher, form()),

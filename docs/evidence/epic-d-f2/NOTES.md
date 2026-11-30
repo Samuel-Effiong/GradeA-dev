@@ -69,8 +69,14 @@
 - **execute_graded_task takes an optional `max_tokens`** (S4, plan §11 c,
   SM ruling). Default None: every existing call is unchanged (a guard test
   checks no other caller passes it); the lesson call passes 4,000, and
-  `CALL_HEADROOM["generate_lesson"]` is 6,000 until the real-model run
-  measures it.
+  `CALL_HEADROOM["generate_lesson"]` was 6,000 until the real-model run.
+- **Real-model run** (S4, SM go 2026-11-30; local separate DB, one call):
+  x-ai/grok-4.3, prompt LESSON_GENERATION_PROMPT_1:a7ea3264, finish stop,
+  1,347 in + 1,162 out (467 reasoning) = 2,509 total_tokens, 0.0045 USD,
+  estimate 6,902; structure check passed (title, the ten W24 headings in
+  order, grade 5, overview grade line). Headroom set to 4,500 (the 4,000
+  cap plus the 445 input gap seen); the upload quote's headroom digest moves,
+  its CALL_HEADROOM_SINCE does not (it filters by task type).
 
 ## Possible follow-ups
 
