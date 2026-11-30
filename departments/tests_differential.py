@@ -165,6 +165,8 @@ PINNED_READ_ROUTES = (
             "lesson-download-pdf",
             "lesson-list",
             "lesson-search",
+            "lesson-version-detail",
+            "lesson-version-list",
             "license-overage-offline-request-detail",
             "license-overage-offline-request-list",
             "license-subscription-active",
@@ -326,6 +328,8 @@ class D0Differential(TestCase):
         # D/F2: personal lessons, and a lesson of D2 (B joins D1 only).
         a.update(lesson=self.lessons["a"], department_lesson=self.lessons["d2"])
         colleague["lesson"] = self.lessons["t1"]
+        # S9: version 1 of every lesson (it holds the canary too).
+        a["version"] = colleague["version"] = 1
         return [a, colleague]
 
     def assertNoCanary(self, snapshot, what):
@@ -417,6 +421,13 @@ class D0Differential(TestCase):
                 pk = self.id_pools()[0][kind]
                 response = client.get(reverse(name, kwargs={"pk": pk}))
                 self.assertEqual(response.status_code, 200, content(response))
+        for kind in ("lesson", "department_lesson"):  # S9
+            with self.subTest(route="lesson-version-detail", kind=kind):
+                pk = self.id_pools()[0][kind]
+                url = reverse("lesson-version-detail", kwargs={"pk": pk, "number": 1})
+                response = client.get(url)
+                self.assertEqual(response.status_code, 200, content(response))
+                self.assertIn(LESSON_CANARY, content(response))
         own = self.snapshot(
             self.a.teacher, [u for u in self.urls() if str(self.a.course.id) in u[1]]
         )

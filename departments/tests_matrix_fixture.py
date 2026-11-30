@@ -360,6 +360,9 @@ DEPARTMENT_READ_ROUTES = frozenset(
         "department-lesson-list",
         "admin-department-lesson-list",
         "admin-department-lesson-detail",
+        # D/F2 S9: the admin's version history of a department lesson.
+        "admin-department-lesson-version-list",
+        "admin-department-lesson-version-detail",
         # D/F2 S7: the shared library (membership decides what it shows).
         "department-library-list",
         "department-library-detail",
@@ -444,6 +447,8 @@ KWARG_KINDS = {
     "department_id": (),
     "membership_id": (),
     "entry_id": (),
+    # D/F2 S9: a lesson version number.
+    "number": ("version",),
 }
 
 

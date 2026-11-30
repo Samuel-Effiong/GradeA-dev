@@ -203,6 +203,28 @@ class LessonRowsTests(_DeptWorld):
         )
         self.assertEqual(s6.models.Lesson.objects.count(), before)
 
+    def test_a_former_member_cannot_read_the_version_history(self):  # row 31
+        lesson = self.make()
+        api = s6.client(self.reader)
+        urls = (
+            reverse("lesson-version-list", kwargs={"pk": lesson.pk}),
+            reverse("lesson-version-detail", kwargs={"pk": lesson.pk, "number": 1}),
+        )
+        for url in urls:
+            self.assertEqual(api.get(url).status_code, 200, url)
+        self.dept.memberships.filter(teacher=self.reader).delete()
+        missing = uuid.uuid4()
+        for url, missing_url in zip(
+            urls,
+            (
+                reverse("lesson-version-list", kwargs={"pk": missing}),
+                reverse("lesson-version-detail", kwargs={"pk": missing, "number": 1}),
+            ),
+            strict=True,
+        ):
+            with self.subTest(url=url):
+                same_body(self, api.get(url), api.get(missing_url))
+
 
 # --- library ---------------------------------------------------------------------
 
