@@ -218,10 +218,11 @@ class PerActionAllowListTest(SimpleTestCase):
         self.assertEqual(clean, {"credits": 5, "ledger_type": "DEBIT"})
         self.assertEqual(problems, [])
 
-    def test_an_action_with_no_call_site_yet_accepts_no_metadata(self):
-        self.assertEqual(METADATA_ALLOWLIST[AuditAction.LIBRARY_ADD], frozenset())
+    def test_an_action_with_an_empty_allow_list_accepts_no_metadata(self):
+        # Was LIBRARY_ADD before D/F2 S7 gave it a call site and keys.
+        self.assertEqual(METADATA_ALLOWLIST[AuditAction.DEPARTMENT_CREATE], frozenset())
         clean, problems = sanitise_metadata_for_action(
-            AuditAction.LIBRARY_ADD, {"course_id": "x"}
+            AuditAction.DEPARTMENT_CREATE, {"course_id": "x"}
         )
         self.assertEqual(clean, {})
         self.assertEqual(problems, [("course_id", "not allowed for this action")])

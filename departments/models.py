@@ -33,6 +33,10 @@ class Department(models.Model):
     #: The uniqueness key: the display name in lower case.
     name_key = models.CharField(max_length=MAX_NAME_LENGTH)
     description = models.CharField(max_length=500, blank=True, default="")
+    #: D/F2 S7 (BE-F-08, D-09, owner Q12 A): may the school admin add to this
+    #: department's shared library? Data, off by default; turning it on is a
+    #: data change, never a code change (`library.access.can_author_library`).
+    library_admin_may_author = models.BooleanField(default=False)
     #: Captured, not a foreign key: removing an admin must not null or
     #: cascade it.
     created_by_id = models.UUIDField(null=True, blank=True)

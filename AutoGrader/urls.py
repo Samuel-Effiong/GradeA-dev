@@ -52,6 +52,8 @@ core_urlpatterns = [
     path("", include("departments.urls")),
     # D/F2: lessons, dark until LESSONS_ENABLED (lessons/views.py).
     path("", include("lessons.urls")),
+    # D/F2 S7: the shared library, dark until DEPARTMENTS_ENABLED.
+    path("", include("library.urls")),
     path("auth/login", TokenObtainPairView.as_view(), name="login"),
     path("auth/refresh", TokenRefreshView.as_view(), name="refresh"),
     path("health", health, name="health"),

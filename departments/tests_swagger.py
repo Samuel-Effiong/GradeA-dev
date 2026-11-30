@@ -29,6 +29,17 @@ WITH_BODY = {
             ("post", "/{tag_id}/merge"),
         )
     ),
+    # D/F2 S7: the shared library (the admin's PATCH takes no body).
+    ("post", "/api/v1/departments/{department_id}/library"),
+    ("post", "/api/v1/departments/{department_id}/library/copy-in"),
+    ("patch", "/api/v1/departments/{department_id}/library/{entry_id}"),
+    ("post", "/api/v1/school-admin/departments/{department_id}/library"),
+}
+
+#: Operations that always refuse, so document no success response. D/F2 S7:
+#: school admins do not edit library assignments (Q12 A, LB4).
+ALWAYS_REFUSED = {
+    ("patch", "/api/v1/school-admin/departments/{department_id}/library/{entry_id}"),
 }
 SUCCESS = {"get": "200", "post": None, "patch": "200", "delete": None}
 
@@ -73,11 +84,12 @@ class DepartmentSwaggerTests(APITestCase):
                 if method in {"get", "post", "put", "patch", "delete"}:
                     yield method, path, op
 
-    def test_there_are_twenty_nine_department_operations(self):
-        # F1's ten, D/F2 C2's six department tag operations per prefix, and
-        # S6's seven department lesson operations (list and upload on each
-        # prefix; the admin's read, save and delete).
-        self.assertEqual(len(list(self.operations())), 29)
+    def test_there_are_forty_department_operations(self):
+        # F1's ten, D/F2 C2's six department tag operations per prefix, S6's
+        # seven department lesson operations (list and upload on each prefix;
+        # the admin's read, save and delete), and S7's eleven library
+        # operations (copy-out lives under /library).
+        self.assertEqual(len(list(self.operations())), 40)
 
     def test_generating_the_schema_reports_nothing_for_department_views(self):
         self.assertEqual(self.problems, [])
@@ -92,7 +104,10 @@ class DepartmentSwaggerTests(APITestCase):
                 missing.append(f"{where}: no description")
             responses = op.get("responses", {})
             ok = [c for c in responses if c.startswith("2")]
-            if not ok:
+            if (method, path) in ALWAYS_REFUSED:
+                if ok:
+                    missing.append(f"{where}: documents a success it never gives")
+            elif not ok:
                 missing.append(f"{where}: no success response")
             elif method != "delete" or ok != ["204"]:
                 content = responses[ok[0]].get("content", {})

@@ -99,6 +99,13 @@ CONCEALED_ROUTES = frozenset(
         "department-lesson-upload",
         "admin-department-lesson-upload",
         "admin-department-lesson-detail",
+        # D/F2 S7: the shared library is dark until DEPARTMENTS_ENABLED.
+        "department-library-list",
+        "department-library-copy-in",
+        "department-library-detail",
+        "library-copy-out",
+        "admin-department-library-list",
+        "admin-department-library-detail",
         # NFR-CMP-04: while STUDENT_DATA_TOOLS_ENABLED is off (test runner)
         # the erasure route answers everyone as an unknown URL does.
         "student-data-erase",

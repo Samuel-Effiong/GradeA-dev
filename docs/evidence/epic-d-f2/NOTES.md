@@ -16,6 +16,39 @@
   not a teacher creating. Creating, uploading or copying into that
   department is refused (W15) until it is back under the limit.
 
+## Decisions
+
+- **Lesson export audit event: DATA_EXPORT, not a new LESSON_EXPORT** (S5,
+  `lessons/export_views.py`, SM ruling 2026-11-30). Each PDF or Word
+  download records the existing DATA_EXPORT event ("Data export") with
+  target_type "Lesson" and counts only (`file_count`, `file_size_bytes`),
+  exactly as assignment PDF downloads do. The plan (STEP0_PLAN §12 item 8
+  and the S7 line) names an export event; DATA_EXPORT is that event, so no
+  new enum value, label or metadata allow-list entry was added.
+- **The upload route sits before the lesson router** (`lessons/urls.py`):
+  the router's `lessons/{pk}` accepts any segment and would otherwise catch
+  `lessons/upload`. Pinned by
+  `lessons.tests_upload_export_views.UploadTests.test_upload_is_not_caught_by_the_lesson_detail_route`.
+- **The library is its own app** (`library/`, S7). Entries are copies:
+  copy-in snapshots the teacher's own assignment (only one they can reach,
+  `assignments.copy.reachable_source`), copy-out makes a new assignment in
+  the teacher's course. Both take up to `BULK_LIMIT` (50) ids and answer
+  per item. The copied fields are `assignments.copy.CONTENT_FIELDS`, shared
+  with the E2 copy, so the two cannot drift.
+- **Copy-out is for teachers only** (S7): a school admin has no course to
+  copy into.
+- **Add and save take no tag ids** (S7): an entry's tags are set through the
+  department tag routes (`tag_services.register_link`), as for lessons.
+- **The admin's save is always refused** (S7, Q12 A, LB4): the schema
+  documents only 403 and 404 for it, and `departments.tests_swagger` lists
+  it in `ALWAYS_REFUSED` rather than inventing a success response.
+- **A title clash on save reuses DRF's unique-set message** (S7): no new
+  wording was needed.
+- **The library is dark until `DEPARTMENTS_ENABLED`** (S7): all six routes
+  answer 404 while it is off, and are listed in the route-coverage guard.
+- **LB1's time comes from `lessons.service.edit_time_display`** (S6/S7),
+  so the lesson and library conflict messages read the same.
+
 ## Possible follow-ups
 
 - **School admin download of a department lesson (PDF, Word)** (S6, SM

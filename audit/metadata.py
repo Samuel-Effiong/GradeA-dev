@@ -186,6 +186,8 @@ ALLOWED_KEYS = frozenset(
         # D/F2 S1: a lesson's version and the lesson it was copied from.
         "version",
         "source_lesson_id",
+        # D/F2 S7: which way a library copy went (a fixed word: IN or OUT).
+        "direction",
     }
 )
 
@@ -403,9 +405,11 @@ METADATA_ALLOWLIST = {
     ),
     AuditAction.DEPARTMENT_MEMBER_ADD: frozenset({"teacher_id", "source"}),
     AuditAction.DEPARTMENT_MEMBER_REMOVE: frozenset({"teacher_id", "source"}),
-    AuditAction.LIBRARY_ADD: frozenset(),
-    AuditAction.LIBRARY_EDIT: frozenset(),
-    AuditAction.LIBRARY_COPY: frozenset(),
+    # D/F2 S7: ids, the version and changed field names; never a title or text.
+    AuditAction.LIBRARY_ADD: frozenset({"assignment_id", "version"}),
+    AuditAction.LIBRARY_EDIT: frozenset({"version", "fields"}),
+    AuditAction.LIBRARY_COPY: frozenset({"direction", "assignment_id", "course_id"}),
+    AuditAction.LIBRARY_DELETE: frozenset({"version"}),
     # H-194: plus the summary keys, for the summary an anonymous admin-route
     # flood leaves when the global cap suppresses its refusals.
     AuditAction.ADMIN_ACTION: frozenset(

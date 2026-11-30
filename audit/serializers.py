@@ -13,6 +13,7 @@ _TARGET_LABEL = {
     "Assignment": "Assignment",
     # D/F2: W16, owner-approved 2026-11-28.
     "Lesson": "Lesson",
+    "LibraryEntry": "Library assignment",
     "AuditEvent": "Audit event",
     "Course": "Course",
     "School": "School",

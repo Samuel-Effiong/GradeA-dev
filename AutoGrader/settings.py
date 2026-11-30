@@ -402,6 +402,7 @@ INSTALLED_APPS = [
     "tags",
     "departments",
     "lessons",
+    "library",
     "django_celery_results",
     "django_celery_beat",
     # Third-party packages

@@ -49,6 +49,29 @@ W10_BULK_LIMIT = "You can copy up to 50 assignments at a time."
 SOURCE_UNAVAILABLE = "ASSIGNMENT_NOT_AVAILABLE"
 DESTINATION_REFUSED = ReasonCode.COURSE_NOT_REACHABLE.value
 
+#: The fields that are an assignment's content (plan D/F2 §8.4): the one list
+#: E2 copy and the department library (library.service) both copy, so the two
+#: cannot drift. Course notions (category, relative weight), status, dates
+#: and everything from grading stay out; the title is chosen by each caller.
+CONTENT_FIELDS = (
+    "instructions",
+    "raw_input",
+    "raw_input_hash",
+    "total_points",
+    "question_count",
+    "assignment_type",
+    "questions",
+    "self_assessment",
+    "custom_ai_prompt",
+    "ai_generated",
+)
+
+
+def content_values(source):
+    """`source`'s content fields, deep-copied (questions hold the rubric)."""
+    return {name: _copy.deepcopy(getattr(source, name)) for name in CONTENT_FIELDS}
+
+
 TITLE_MAX = Assignment._meta.get_field("title").max_length or 255
 MAX_TITLE_TRIES = 50
 
@@ -137,16 +160,7 @@ def copy_assignment(source, destination, *, actor, request=None):
                     new = Assignment.objects.create(
                         course=destination,
                         title=_free_title(destination, source),
-                        instructions=source.instructions,
-                        raw_input=source.raw_input,
-                        raw_input_hash=source.raw_input_hash,
-                        total_points=source.total_points,
-                        question_count=source.question_count,
-                        assignment_type=source.assignment_type,
-                        questions=_copy.deepcopy(source.questions),
-                        self_assessment=source.self_assessment,
-                        custom_ai_prompt=source.custom_ai_prompt,
-                        ai_generated=source.ai_generated,
+                        **content_values(source),
                         category=_matching_category(source, destination),
                         relative_weight=source.relative_weight,
                         status=AssignmentStatus.DRAFT,
