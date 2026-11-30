@@ -9,6 +9,12 @@
   lists in one lesson may therefore number as 1, 2, 3 then 4, 5 instead of
   restarting at 1. All text and structure are kept. The PDF export is not
   affected: it uses HTML `<ol>`, which restarts each list.
+- **A department delete's "move" can take the target past the lesson limit**
+  (S6, SM ruling 2026-11-30). Moving a deleted department's lessons to
+  another department of the school does not check `LESSONS_PER_OWNER_LIMIT`
+  (default 2,000), the same as the tags kind: it is an admin reorganizing,
+  not a teacher creating. Creating, uploading or copying into that
+  department is refused (W15) until it is back under the limit.
 
 ## Decisions
 

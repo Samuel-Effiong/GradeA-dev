@@ -19,6 +19,7 @@ from django.conf import settings
 from drf_spectacular.utils import extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -27,7 +28,14 @@ from AutoGrader.reason_codes import CodedError
 from classrooms.permissions import IsTeacher
 
 from . import access, docs, service
-from .serializers import LessonListSerializer, LessonSerializer, LessonUpdateSerializer
+from .search import search_lessons
+from .serializers import (
+    LessonListSerializer,
+    LessonSearchQuerySerializer,
+    LessonSearchRowSerializer,
+    LessonSerializer,
+    LessonUpdateSerializer,
+)
 
 if TYPE_CHECKING:
     _ViewBase = APIView
@@ -124,3 +132,24 @@ class LessonViewSet(
         )
         copy = service.copy_lesson(source, request.user, owner=owner)
         return _with_etag(copy, status.HTTP_201_CREATED)
+
+
+class LessonSearchView(DarkUntilEnabled, GenericAPIView):
+    """GET /lessons/search (S3): the caller's own and department lessons,
+    filtered; see lessons.search."""
+
+    permission_classes = (IsTeacher,)
+    serializer_class = LessonSearchRowSerializer
+
+    @docs.SEARCH
+    def get(self, request):
+        params = LessonSearchQuerySerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        found = search_lessons(request.user, **params.validated_data)
+        page = self.paginate_queryset(found)
+        rows = page if page is not None else found
+        context = {"q": params.validated_data.get("q")}
+        data = LessonSearchRowSerializer(rows, many=True, context=context).data
+        if page is not None:
+            return self.get_paginated_response(data)
+        return Response(data)

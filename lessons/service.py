@@ -21,6 +21,7 @@ import datetime
 import uuid
 
 from django.conf import settings
+from django.contrib.postgres.search import SearchVector
 from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
@@ -71,6 +72,18 @@ register_zero_credit_operations(
     "lesson.delete",
     "lesson.department_move",
 )
+
+
+#: S3 (Q8 B): the title weighs more than the text; `simple` (no stemming, no
+#: language guess: lessons are in any language).
+SEARCH_VECTOR = SearchVector("title", weight="A", config="simple") + SearchVector(
+    "content_text", weight="B", config="simple"
+)
+
+
+def refresh_search_vectors(queryset):
+    """Recompute the stored search vector of the given lessons (one UPDATE)."""
+    return queryset.update(search_vector=SEARCH_VECTOR)
 
 
 # --- checks ---------------------------------------------------------------------
@@ -232,6 +245,7 @@ def _create(actor, owner, *, title, content, source, status, grade_level, tag_id
     _check_room(actor, owner, fields)
     _owner_tags(ids, _tag_scope(fields))
     lesson.save()
+    refresh_search_vectors(Lesson.objects.filter(pk=lesson.pk))
     _set_links(lesson, ids)
     return lesson
 
@@ -359,6 +373,8 @@ def update_lesson(
             row.last_edited_by_name = _name(actor)
             row.last_edited_at = timezone.now()
             row.save()
+            if "title" in changed or "content" in changed:
+                refresh_search_vectors(Lesson.objects.filter(pk=row.pk))
         _audit(
             AuditAction.LESSON_UPDATE,
             row,

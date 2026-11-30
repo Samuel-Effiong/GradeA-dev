@@ -10,7 +10,13 @@ from drf_spectacular.utils import (
 )
 from rest_framework import serializers
 
-from .serializers import LessonListSerializer, LessonSerializer, LessonUpdateSerializer
+from .serializers import (
+    LessonListSerializer,
+    LessonSearchQuerySerializer,
+    LessonSearchRowSerializer,
+    LessonSerializer,
+    LessonUpdateSerializer,
+)
 
 TAG = "Lessons"
 
@@ -115,3 +121,22 @@ LESSON_VIEWS = {
         },
     ),
 }
+
+
+SEARCH = extend_schema(
+    tags=[TAG],
+    summary="Search lessons",
+    description="Your own lessons and your departments' (published ones, and "
+    "your own drafts), filtered. q finds words in the title or the lesson "
+    "text (titles rank first) and parts of a title. Each row says where the "
+    "lesson lives (department_id, department_name; null for your own) and "
+    "carries a plain-text excerpt. A department you are not a member of is "
+    "404.",
+    parameters=[LessonSearchQuerySerializer],
+    responses={
+        200: LessonSearchRowSerializer(many=True),
+        400: OpenApiResponse(ERROR_BODY, description="A filter is not valid."),
+        403: FORBIDDEN,
+        404: NOT_FOUND,
+    },
+)

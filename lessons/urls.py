@@ -13,6 +13,7 @@ urlpatterns = [
         upload_views.LessonUploadView.as_view(),
         name="lesson-upload",
     ),
+    path("lessons/search", views.LessonSearchView.as_view(), name="lesson-search"),
     *router.urls,
     path(
         "lessons/<str:pk>/download-pdf",

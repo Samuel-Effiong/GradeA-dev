@@ -164,6 +164,7 @@ PINNED_READ_ROUTES = (
             "lesson-download-docx",
             "lesson-download-pdf",
             "lesson-list",
+            "lesson-search",
             "license-overage-offline-request-detail",
             "license-overage-offline-request-list",
             "license-subscription-active",

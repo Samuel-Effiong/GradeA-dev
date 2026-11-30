@@ -31,6 +31,52 @@ class LessonListSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class LessonSearchRowSerializer(serializers.ModelSerializer):
+    """A search result: the list row, where it lives, and a plain-text
+    excerpt around the first match (never the content, S3)."""
+
+    department_id = serializers.UUIDField(read_only=True, allow_null=True)
+    department_name = serializers.SerializerMethodField()
+    excerpt = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Lesson
+        fields = _ROW + ("department_id", "department_name", "excerpt")
+        read_only_fields = fields
+
+    def get_department_name(self, lesson) -> str | None:
+        return lesson.department.name if lesson.department_id else None
+
+    def get_excerpt(self, lesson) -> str:
+        from .retrieval import excerpt
+
+        return excerpt(getattr(lesson, "text_head", ""), self.context.get("q"))
+
+
+class LessonSearchQuerySerializer(serializers.Serializer):
+    q = serializers.CharField(
+        required=False, allow_blank=True, max_length=200, help_text="Words to find."
+    )
+    tag_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=10,
+        help_text="Tags every result must have (up to 10).",
+    )
+    status = serializers.ChoiceField(choices=LessonStatus.choices, required=False)
+    edited_from = serializers.DateField(required=False)
+    edited_to = serializers.DateField(required=False)
+    scope = serializers.ChoiceField(
+        choices=("all", "mine"),
+        required=False,
+        default="all",
+        help_text="all: your lessons and your departments'; mine: yours only.",
+    )
+    department_id = serializers.CharField(
+        required=False, help_text="One department you are a member of."
+    )
+
+
 class LessonSerializer(serializers.ModelSerializer):
     """One lesson, with its content and tags."""
 
