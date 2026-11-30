@@ -10,7 +10,9 @@ Q1 A (copy). Q2 A, revised after research (research/UPLOAD_HANDLING.md, US_LESSO
 
 Wording: W3-W24 approved (2026-11-28). W1 and W2: option C, both notices dropped (2026-11-30; they were reminders only, nothing checks for names). All wording settled; build waits only for the owner's explicit go.
 
-Estimate with these answers: about 32 working days (28.5 + 1.5 Word export + 2 formatted upload). Build waits for wording approval and the owner's explicit go.
+Tag merge added (owner, 2026-11-30): BE-C-05 merge, cut to a fast-follow by D-09, now built in D/F2 next to the department tags. Merge two tags of the same type in the same scope (a teacher's own, or a department's): every assignment and lesson on the old tag moves to the kept one (an item carrying both keeps one link), the old tag is removed, the count of affected items is shown first and checked on confirm (as delete does), and a TAG_MERGE audit event is written. Any new refusal text comes to the owner for approval before it ships. About +1.5 days.
+
+Estimate with these answers: about 33.5 working days (28.5 + 1.5 Word export + 2 formatted upload + 1.5 tag merge). Build waits for wording approval and the owner's explicit go.
 
 ## Questions
 

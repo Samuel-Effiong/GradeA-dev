@@ -44,7 +44,8 @@ Rule used when documents disagree: the Backend Requirements PDF binds (01a D-03)
 | FR-D-10, FR-F-13 search and filter | D and F2 | §7 |
 | BE-C-06 tags carry over on copy and on adding to the library | D and F2 | Uses `resolve_in_scope` |
 | BE-E-09 assignment generation grounded in a lesson | **E4, not here.** D only provides the retrieval interface it will call | |
-| BE-C-03 LESSON tags, BE-C-07 analytics by lesson, BE-C-05 merge | **C3 / C2 later** | |
+| BE-C-03 LESSON tags, BE-C-07 analytics by lesson | **C3 / C2 later** |
+| BE-C-05 merge | **In D/F2** (owner, 2026-11-30; see OWNER_SHEET "Tag merge added") | |
 
 ## 2. Reuse and what is new
 
@@ -91,7 +92,7 @@ Append-only rows: lesson, version number, title, content, editor id and captured
 
 1. `Tag.owner_type` gains DEPARTMENT; `Tag.department` FK, **PROTECT** (not CASCADE as 03a §2.3 says; F1 gap C-5: CASCADE would silently untag content when a department is deleted). The two CHECK constraints widen additively (`tags/models.py` docstring already describes this).
 2. A department-owned lesson or library entry uses department-scoped tags (A3: Licensed teachers in a department share tags). Copying out of the department into a teacher's own space re-resolves each tag by `(type, normalized name)` with `resolve_in_scope`, creating a private one if absent (BE-C-06). Copying in does the reverse.
-3. Not in D/F2: the LESSON tag type and `Tag.lesson` FK (C3), tag merge (BE-C-05), analytics by lesson (BE-C-07). D leaves the lesson delete path with one explicit hook ("is this lesson referenced by a tag?") that C3 fills.
+3. Not in D/F2: the LESSON tag type and `Tag.lesson` FK (C3), analytics by lesson (BE-C-07). D leaves the lesson delete path with one explicit hook ("is this lesson referenced by a tag?") that C3 fills.
 4. `TAGS_ENABLED` already gates tags; lessons honour it the same way (no tag field when off).
 
 ## 6. Concurrency and last-edited attribution (NFR-REL-08, BE-D-08, BE-F-06)
