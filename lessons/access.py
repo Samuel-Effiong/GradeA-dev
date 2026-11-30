@@ -96,6 +96,15 @@ def editable_lesson(user, lesson_id):
     return readable_lesson(user, lesson_id)
 
 
+def can_read_department(user, department):
+    """Is `user` a live member of `department` or its school's admin, right
+    now? (The retrieval interface re-checks a scope with this.)"""
+    return (
+        _departments_on()
+        and visible_departments(user).filter(pk=department.pk).exists()
+    )
+
+
 def member_department(user, department_id):
     """A department `user` is a live member of, else the house 404."""
     found = (

@@ -21,6 +21,7 @@ import importlib
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.postgres.search import SearchQuery
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -55,6 +56,11 @@ def doc(*paragraphs):
             for text in paragraphs
         ],
     }
+
+
+def words(text):
+    """A query in the stored vector's config (`simple`, no stemming)."""
+    return SearchQuery(text, config="simple")
 
 
 class _SearchWorld(TestCase):
@@ -105,18 +111,22 @@ class SearchVectorTests(_SearchWorld):
     def test_create_save_and_copy_keep_the_search_vector(self):
         lesson = self.lesson("Fractions", "Halves and quarters.")
         self.assertIsNotNone(models.Lesson.objects.get(pk=lesson.pk).search_vector)
-        found = models.Lesson.objects.filter(search_vector="quarters")
+        found = models.Lesson.objects.filter(search_vector=words("quarters"))
         self.assertEqual([r.pk for r in found], [lesson.pk])
         service.update_lesson(
             lesson, self.teacher, expected_version=2, content=doc("Thirds")
         )
         self.assertFalse(
-            models.Lesson.objects.filter(search_vector="quarters").exists()
+            models.Lesson.objects.filter(search_vector=words("quarters")).exists()
         )
-        self.assertTrue(models.Lesson.objects.filter(search_vector="thirds").exists())
+        self.assertTrue(
+            models.Lesson.objects.filter(search_vector=words("thirds")).exists()
+        )
         copy = service.copy_lesson(lesson, self.teacher)
         self.assertTrue(
-            models.Lesson.objects.filter(pk=copy.pk, search_vector="thirds").exists()
+            models.Lesson.objects.filter(
+                pk=copy.pk, search_vector=words("thirds")
+            ).exists()
         )
 
 
