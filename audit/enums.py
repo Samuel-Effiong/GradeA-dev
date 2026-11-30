@@ -69,7 +69,7 @@ class AuditAction(models.TextChoices):
     TAG_CREATE = "TAG_CREATE", "Tag created"
     TAG_RENAME = "TAG_RENAME", "Tag renamed"
     TAG_DELETE = "TAG_DELETE", "Tag deleted"
-    # D/F2: two tags merged into one (BE-C-05). Label T4, a draft (tags/wording.py).
+    # D/F2: two tags merged into one (BE-C-05). Label T4 (owner-approved 2026-11-30).
     TAG_MERGE = "TAG_MERGE", "Tag merged"
     # Epic C1: an assignment's tags replaced as one set (plan 11 §3.3).
     ASSIGNMENT_TAGS_SET = "ASSIGNMENT_TAGS_SET", "Assignment tags changed"
@@ -372,6 +372,10 @@ class ReasonCode(models.TextChoices):
     LESSON_LIMIT_REACHED = "LESSON_LIMIT_REACHED", "Lesson limit reached"
     LESSON_TOO_LARGE = "LESSON_TOO_LARGE", "Lesson too long"
     LESSON_TOO_MANY_TAGS = "LESSON_TOO_MANY_TAGS", "Too many tags on a lesson"
+    LESSON_DELETE_NOT_ALLOWED = (
+        "LESSON_DELETE_NOT_ALLOWED",
+        "Department lesson delete by someone who did not add it",
+    )
     # D/F2 S7: the shared library (Q11 B, Q12 A, Q18).
     LIBRARY_EDIT_CONFLICT = (
         "LIBRARY_EDIT_CONFLICT",

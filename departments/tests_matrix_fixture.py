@@ -342,7 +342,7 @@ SWEEP_EXCLUDED = {
 }
 
 #: The F1 readable routes (INTERFACE.md, ad1fb1d09) and D/F2's department
-#: tag routes.
+#: tag and lesson routes.
 DEPARTMENT_READ_ROUTES = frozenset(
     {
         "departments-admin-list",
@@ -355,6 +355,11 @@ DEPARTMENT_READ_ROUTES = frozenset(
         "department-tag-impact",
         "admin-department-tag-list",
         "admin-department-tag-impact",
+        # D/F2 S6: department lessons (members' list; the admin's list and
+        # detail). Members read single lessons on lesson-detail (D0).
+        "department-lesson-list",
+        "admin-department-lesson-list",
+        "admin-department-lesson-detail",
         # D/F2 S7: the shared library (membership decides what it shows).
         "department-library-list",
         "department-library-detail",

@@ -693,7 +693,7 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
     ReasonCode.TAG_CHANGED_SINCE_CHECK: ReasonSpec(
         ErrorClass.VALIDATION,
         status.HTTP_409_CONFLICT,
-        "This tag's assignments changed since you checked. Review the new "
+        "The items with this tag changed since you checked. Review the new "
         "count and try again.",
         "",
         retryable=True,
@@ -767,8 +767,8 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "",
         retryable=False,
     ),
-    # D/F2. W10 was approved with F1 (departments/wording.py); T1-T3 are
-    # drafts awaiting the owner (tags/wording.py).
+    # D/F2. W10 was approved with F1 (departments/wording.py); T1-T3
+    # owner-approved 2026-11-30 (tags/wording.py).
     ReasonCode.DEPARTMENT_EDIT_RESTRICTED: ReasonSpec(
         ErrorClass.USER,
         status.HTTP_403_FORBIDDEN,
@@ -799,7 +799,7 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         retryable=False,
     ),
     # D/F2 S1, the lesson core. W6, W7 and W15 owner-approved 2026-11-28;
-    # L1 (too large) and L2 (too many tags) are drafts (lessons/wording.py).
+    # L1 (too large) and L2 (too many tags) approved 2026-11-30 (lessons/wording.py).
     ReasonCode.LESSON_EDIT_CONFLICT: ReasonSpec(
         ErrorClass.USER,
         status.HTTP_412_PRECONDITION_FAILED,
@@ -834,6 +834,14 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         ErrorClass.VALIDATION,
         status.HTTP_400_BAD_REQUEST,
         lesson_wording.TOO_MANY_TAGS,
+        "",
+        retryable=False,
+    ),
+    # S6, Q11 B: L3, owner-approved 2026-11-30.
+    ReasonCode.LESSON_DELETE_NOT_ALLOWED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        lesson_wording.DELETE_NOT_ALLOWED,
         "",
         retryable=False,
     ),

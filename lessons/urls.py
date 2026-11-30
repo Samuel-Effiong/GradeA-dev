@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from . import export_views, upload_views, views
+from . import department_views, export_views, upload_views, views
 
 router = SimpleRouter(trailing_slash=False)
 router.register(r"lessons", views.LessonViewSet, basename="lesson")
@@ -23,5 +23,31 @@ urlpatterns = [
         "lessons/<str:pk>/download-docx",
         export_views.LessonDocxView.as_view(),
         name="lesson-download-docx",
+    ),
+    # S6: department lessons on F1's two prefixes.
+    path(
+        "departments/<str:department_id>/lessons",
+        department_views.DepartmentLessonListView.as_view(),
+        name="department-lesson-list",
+    ),
+    path(
+        "departments/<str:department_id>/lessons/upload",
+        department_views.DepartmentLessonUploadView.as_view(),
+        name="department-lesson-upload",
+    ),
+    path(
+        "school-admin/departments/<str:department_id>/lessons",
+        department_views.AdminDepartmentLessonListView.as_view(),
+        name="admin-department-lesson-list",
+    ),
+    path(
+        "school-admin/departments/<str:department_id>/lessons/upload",
+        department_views.AdminDepartmentLessonUploadView.as_view(),
+        name="admin-department-lesson-upload",
+    ),
+    path(
+        "school-admin/departments/<str:department_id>/lessons/<str:pk>",
+        department_views.AdminDepartmentLessonDetailView.as_view(),
+        name="admin-department-lesson-detail",
     ),
 ]

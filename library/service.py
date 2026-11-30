@@ -15,7 +15,6 @@ row 10): a restricted member's write is 403 DEPARTMENT_EDIT_RESTRICTED (W10).
 """
 
 import hashlib
-from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -28,6 +27,7 @@ from audit.emitter import emit
 from audit.enums import AuditAction
 from AutoGrader.reason_codes import CodedError
 from billing.zero_credit import register_zero_credit_operations, zero_credit_scope
+from lessons.service import edit_time_display
 from tags import services as tag_services
 from tags.models import AssignmentTag
 
@@ -282,13 +282,6 @@ def _failed(source_id, reason_code, message):
 
 
 # --- edit -------------------------------------------------------------------------
-
-
-def edit_time_display(when):
-    """LB1's {time}: UTC, "3:05 PM UTC on Nov 30, 2026" (owner answer B, the
-    same display as the lessons' W6). A private copy until the shared helper
-    lands from S6 (lessons.service.edit_time_display); then imported."""
-    return when.astimezone(dt_timezone.utc).strftime("%-I:%M %p UTC on %b %-d, %Y")
 
 
 def _conflict(row):

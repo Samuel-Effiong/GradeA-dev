@@ -10,6 +10,7 @@ a conditional write on `version` (If-Match); a stale save is refused with
 W6, a save without If-Match with W7. Q18 limits. P0 rows 1, 2, 8, 16.
 """
 
+import datetime
 import importlib
 import threading
 import uuid
@@ -190,6 +191,26 @@ class UpdateTests(_LessonWorld):
         self.assertIn("time", error.params)
         lesson.refresh_from_db()
         self.assertEqual((lesson.title, lesson.version), ("A", 2))
+
+    def test_w6_shows_the_time_in_utc(self):  # owner answer B, 2026-11-30
+        lagos = datetime.timezone(datetime.timedelta(hours=1))
+        when = datetime.datetime(2026, 11, 30, 16, 5, tzinfo=lagos)
+        self.assertEqual(service.edit_time_display(when), "3:05 PM UTC on Nov 30, 2026")
+        lesson = self.make()
+        service.update_lesson(lesson, self.teacher, expected_version=1, title="A")
+        models.Lesson.objects.filter(pk=lesson.pk).update(last_edited_at=when)
+        with self.assertRaises(service.CodedError) as caught:
+            service.update_lesson(lesson, self.teacher, expected_version=1, title="B")
+        error = caught.exception
+        # ISO 8601 in params (the same instant; the database answers in UTC).
+        self.assertEqual(datetime.datetime.fromisoformat(error.params["time"]), when)
+        name = lesson.last_edited_by_name
+        self.assertEqual(
+            str(error),
+            f"{name} saved a newer version of this lesson at 3:05 PM UTC on "
+            "Nov 30, 2026. Reload to see their changes, or save yours as a new "
+            "lesson.",
+        )
 
     def test_tags_are_replaced_as_a_set(self):
         a, b = self.tag("A"), self.tag("B", TagType.SUBJECT)

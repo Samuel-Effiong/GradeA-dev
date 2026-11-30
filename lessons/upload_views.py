@@ -74,6 +74,11 @@ class LessonUploadView(DarkUntilEnabled, APIView):
     permission_classes = (IsTeacher,)
     parser_classes = (MultiPartParser, FormParser)
 
+    def lesson_owner(self, request, **kwargs):
+        """The new lesson's owner: None is the teacher themself. The
+        department upload routes (S6, lessons.department_views) override it."""
+        return None
+
     def initial(self, request, *args, **kwargs):
         if request.method == "POST":
             uploads.refuse_oversized_upload_request(request)
@@ -107,7 +112,8 @@ class LessonUploadView(DarkUntilEnabled, APIView):
             ),
         },
     )
-    def post(self, request):
+    def post(self, request, **kwargs):
+        owner = self.lesson_owner(request, **kwargs)
         body = LessonUploadSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         upload = body.validated_data["file"]
@@ -118,6 +124,7 @@ class LessonUploadView(DarkUntilEnabled, APIView):
                 title=_title_for(body.validated_data.get("title"), upload.name),
                 content=extracted.content,
                 source=LessonSource.UPLOAD,
+                owner=owner,
                 grade_level=body.validated_data.get("grade_level"),
             )
         reply = dict(LessonSerializer(lesson).data)
