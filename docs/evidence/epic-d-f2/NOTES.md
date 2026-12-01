@@ -78,6 +78,13 @@
   cap plus the 445 input gap seen); the upload quote's headroom digest moves,
   its CALL_HEADROOM_SINCE does not (it filters by task type).
 
+- **No DEPARTMENT_LIBRARY_ENABLED flag** (S7). Plan §3 named two flags,
+  `LESSONS_ENABLED` and `DEPARTMENT_LIBRARY_ENABLED`. Only the first was
+  built: the shared library is gated by `DEPARTMENTS_ENABLED` (it is part of
+  a department and dark with it), and department lessons need both
+  `LESSONS_ENABLED` and `DEPARTMENTS_ENABLED` (a test checks they are dark
+  with lessons off and departments on, lessons/tests_df2_gaps.py).
+
 ## Possible follow-ups
 
 - **School admin download of a department lesson (PDF, Word)** (S6, SM
