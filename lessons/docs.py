@@ -16,6 +16,8 @@ from .serializers import (
     LessonSearchRowSerializer,
     LessonSerializer,
     LessonUpdateSerializer,
+    LessonVersionListSerializer,
+    LessonVersionSerializer,
 )
 
 TAG = "Lessons"
@@ -140,3 +142,67 @@ SEARCH = extend_schema(
         404: NOT_FOUND,
     },
 )
+
+
+# --- S9: version history ------------------------------------------------------
+
+_VERSION_KEPT = (
+    " A version is kept when the lesson is made and when a save changes its "
+    "title, content or status. A draft save by the same person within 10 "
+    "minutes replaces their last draft version; published versions are never "
+    "replaced. Every published version and the last 50 drafts are kept."
+)
+_VERSION_404 = (
+    " Anyone who cannot read the lesson, or an unknown version number: 404, "
+    "the same body as a missing lesson."
+)
+
+
+def version_list_doc(summary):
+    return extend_schema(
+        tags=[TAG],
+        summary=summary,
+        description="The lesson's kept versions, newest first. Rows have no "
+        "content." + _VERSION_KEPT + _VERSION_404,
+        responses={
+            200: LessonVersionListSerializer(many=True),
+            403: FORBIDDEN,
+            404: NOT_FOUND,
+        },
+    )
+
+
+def version_detail_doc(summary):
+    return extend_schema(
+        tags=[TAG],
+        summary=summary,
+        description="One kept version of the lesson, with its title, content "
+        "and status at the time." + _VERSION_404,
+        responses={200: LessonVersionSerializer, 403: FORBIDDEN, 404: NOT_FOUND},
+    )
+
+
+def version_restore_doc(summary):
+    return extend_schema(
+        tags=[TAG],
+        summary=summary,
+        description="Copies the version's title and content into the lesson "
+        "as a new version, through the normal save: If-Match must name the "
+        "lesson's current version (an older one is 412 LESSON_EDIT_CONFLICT, "
+        "none is 428 LESSON_VERSION_REQUIRED). The status stays as it is and "
+        "no earlier version changes. No body." + _VERSION_404,
+        request=None,
+        parameters=[IF_MATCH],
+        responses={
+            200: LessonSerializer,
+            403: RESTRICTED,
+            404: NOT_FOUND,
+            412: OpenApiResponse(ERROR_BODY, description="LESSON_EDIT_CONFLICT"),
+            428: OpenApiResponse(ERROR_BODY, description="LESSON_VERSION_REQUIRED"),
+        },
+    )
+
+
+VERSION_LIST = version_list_doc("List a lesson's versions")
+VERSION_DETAIL = version_detail_doc("Read a lesson version")
+VERSION_RESTORE = version_restore_doc("Restore a lesson version")

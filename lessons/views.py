@@ -16,6 +16,7 @@ version is 412 with W6, one without If-Match is 428 with W7 (Q9 A).
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.http import Http404
 from drf_spectacular.utils import extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -28,6 +29,7 @@ from AutoGrader.reason_codes import CodedError
 from classrooms.permissions import IsTeacher
 
 from . import access, docs, service
+from .models import LessonVersion
 from .search import search_lessons
 from .serializers import (
     LessonListSerializer,
@@ -35,6 +37,8 @@ from .serializers import (
     LessonSearchRowSerializer,
     LessonSerializer,
     LessonUpdateSerializer,
+    LessonVersionListSerializer,
+    LessonVersionSerializer,
 )
 
 if TYPE_CHECKING:
@@ -153,3 +157,86 @@ class LessonSearchView(DarkUntilEnabled, GenericAPIView):
         if page is not None:
             return self.get_paginated_response(data)
         return Response(data)
+
+
+# --- S9: version history ------------------------------------------------------
+
+
+def _version_number(number):
+    """A path's version number, or the house 404 (the same body as a
+    missing lesson, never a URL error)."""
+    try:
+        value = int(number)
+    except (TypeError, ValueError):
+        raise Http404(access.NOT_FOUND) from None
+    if value < 1:
+        raise Http404(access.NOT_FOUND)
+    return value
+
+
+class _VersionBase(DarkUntilEnabled, GenericAPIView):
+    """Reading follows the lesson's read rule, restoring its write rule
+    (checked inside the save). Subclasses say how the lesson is found."""
+
+    permission_classes = (IsTeacher,)
+
+    def lesson(self, request, **kwargs):
+        return access.readable_lesson(request.user, kwargs["pk"])
+
+
+class _VersionListBase(_VersionBase):
+    serializer_class = LessonVersionListSerializer
+
+    def get(self, request, **kwargs):
+        lesson = self.lesson(request, **kwargs)
+        queryset = LessonVersion.objects.filter(lesson=lesson).order_by("-number")
+        page = self.paginate_queryset(queryset)
+        rows = page if page is not None else queryset
+        data = LessonVersionListSerializer(rows, many=True).data
+        if page is not None:
+            return self.get_paginated_response(data)
+        return Response(data)
+
+
+class _VersionDetailBase(_VersionBase):
+    serializer_class = LessonVersionSerializer
+
+    def get(self, request, **kwargs):
+        lesson = self.lesson(request, **kwargs)
+        found = LessonVersion.objects.filter(
+            lesson=lesson, number=_version_number(kwargs["number"])
+        ).first()
+        if found is None:
+            raise Http404(access.NOT_FOUND)
+        return Response(LessonVersionSerializer(found).data)
+
+
+class _VersionRestoreBase(_VersionBase):
+    serializer_class = LessonSerializer
+
+    def post(self, request, **kwargs):
+        number = _version_number(kwargs["number"])
+        lesson = self.lesson(request, **kwargs)
+        expected = _expected_version(request)
+        saved = service.restore_lesson(
+            lesson, request.user, number, expected_version=expected
+        )
+        return _with_etag(saved)
+
+
+class LessonVersionListView(_VersionListBase):
+    @docs.VERSION_LIST
+    def get(self, request, **kwargs):
+        return super().get(request, **kwargs)
+
+
+class LessonVersionDetailView(_VersionDetailBase):
+    @docs.VERSION_DETAIL
+    def get(self, request, **kwargs):
+        return super().get(request, **kwargs)
+
+
+class LessonVersionRestoreView(_VersionRestoreBase):
+    @docs.VERSION_RESTORE
+    def post(self, request, **kwargs):
+        return super().post(request, **kwargs)

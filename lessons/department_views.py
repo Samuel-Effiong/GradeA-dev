@@ -23,7 +23,14 @@ from departments.views import DepartmentAdminPermission
 from . import access, docs, service
 from .serializers import LessonListSerializer, LessonSerializer
 from .upload_views import UPLOAD_REPLY, LessonUploadSerializer, LessonUploadView
-from .views import DarkUntilEnabled, _with_etag, save_from_request
+from .views import (
+    DarkUntilEnabled,
+    _VersionDetailBase,
+    _VersionListBase,
+    _VersionRestoreBase,
+    _with_etag,
+    save_from_request,
+)
 
 
 class DepartmentLessonsDark(DarkUntilEnabled):
@@ -209,3 +216,48 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
     def delete(self, request, department_id, pk):
         service.delete_lesson(self.lesson(request, department_id, pk), request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# --- S9: the admin's version history of a department lesson ---------------------
+
+
+class _AdminVersionMixin:
+    """The admin finds the lesson as on the admin detail route."""
+
+    def lesson(self, request, **kwargs):
+        return AdminDepartmentLessonDetailView().lesson(
+            request, kwargs["department_id"], kwargs["pk"]
+        )
+
+
+class AdminDepartmentLessonVersionListView(
+    _AdminVersionMixin, DepartmentLessonsDark, _VersionListBase
+):
+    # The admin\'s permission in place of the base view\'s IsTeacher.
+    permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
+
+    @docs.version_list_doc("List a department lesson's versions (school admin)")
+    def get(self, request, **kwargs):
+        return super().get(request, **kwargs)
+
+
+class AdminDepartmentLessonVersionDetailView(
+    _AdminVersionMixin, DepartmentLessonsDark, _VersionDetailBase
+):
+    # The admin\'s permission in place of the base view\'s IsTeacher.
+    permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
+
+    @docs.version_detail_doc("Read a department lesson version (school admin)")
+    def get(self, request, **kwargs):
+        return super().get(request, **kwargs)
+
+
+class AdminDepartmentLessonVersionRestoreView(
+    _AdminVersionMixin, DepartmentLessonsDark, _VersionRestoreBase
+):
+    # The admin\'s permission in place of the base view\'s IsTeacher.
+    permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
+
+    @docs.version_restore_doc("Restore a department lesson version (school admin)")
+    def post(self, request, **kwargs):
+        return super().post(request, **kwargs)

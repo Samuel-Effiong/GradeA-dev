@@ -42,6 +42,7 @@ from .models import (
     LessonSource,
     LessonStatus,
     LessonTag,
+    LessonVersion,
 )
 from .text import document_text
 
@@ -54,6 +55,7 @@ __all__ = [
     "copy_lesson",
     "create_lesson",
     "delete_lesson",
+    "restore_lesson",
     "update_lesson",
 ]
 
@@ -64,6 +66,11 @@ MAX_TITLE_LENGTH = 255
 #: The same bound as an assignment's tags (tags.services).
 MAX_TAGS_PER_LESSON = 50
 COPY_SUFFIX = " (copy)"
+#: S9 (plan §4.3, owner Q5 A): a draft save by the same editor within this
+#: long of the start of their last draft version replaces it ...
+VERSION_REPLACE_WINDOW = datetime.timedelta(minutes=10)
+#: ... and every published version plus this many drafts are kept.
+KEPT_DRAFT_VERSIONS = 50
 
 register_zero_credit_operations(
     "lesson.create",
@@ -218,6 +225,47 @@ def _audit(action, lesson, actor, metadata):
     )
 
 
+# --- versions (S9) ---------------------------------------------------------------
+
+
+def _keep_version(row, actor, now, *, replaceable=True):
+    """Keep the saved `row` as version `row.version`. Called with the lesson
+    row locked (or just created), so numbers cannot race. Append-only except
+    the 10-minute draft replace (LessonVersion's docstring)."""
+    last = LessonVersion.objects.filter(lesson_id=row.pk).order_by("-number").first()
+    if (
+        replaceable
+        and last is not None
+        and last.replaceable
+        and last.status == LessonStatus.DRAFT
+        and row.status == LessonStatus.DRAFT
+        and last.editor_id == actor.pk
+        and now - last.created_at < VERSION_REPLACE_WINDOW
+    ):
+        last.number = row.version
+        last.title, last.content = row.title, row.content
+        last.editor_name = _name(actor)
+        last.saved_at = now
+        last.save()
+        return
+    LessonVersion.objects.create(
+        lesson=row,
+        number=row.version,
+        status=row.status,
+        title=row.title,
+        content=row.content,
+        editor=actor,
+        editor_name=_name(actor),
+        created_at=now,
+        saved_at=now,
+        replaceable=replaceable,
+    )
+    drafts = LessonVersion.objects.filter(lesson_id=row.pk, status=LessonStatus.DRAFT)
+    kept = list(drafts.order_by("-number").values_list("pk", flat=True))
+    if len(kept) > KEPT_DRAFT_VERSIONS:
+        drafts.filter(pk__in=kept[KEPT_DRAFT_VERSIONS:]).delete()
+
+
 # --- create ---------------------------------------------------------------------
 
 
@@ -247,6 +295,7 @@ def _create(actor, owner, *, title, content, source, status, grade_level, tag_id
     lesson.save()
     refresh_search_vectors(Lesson.objects.filter(pk=lesson.pk))
     _set_links(lesson, ids)
+    _keep_version(lesson, actor, now, replaceable=False)
     return lesson
 
 
@@ -326,17 +375,29 @@ def update_lesson(
     status=_UNSET,
     grade_level=_UNSET,
     tag_ids=None,
+    restored_from=None,
 ):
     """Save the given fields if the lesson is still at `expected_version`,
     else refuse with W6 (who saved last, and when). Every save adds one to
     the version and records who saved it, in the same statement. Returns
-    the saved lesson (a fresh row; `lesson` itself is not changed)."""
+    the saved lesson (a fresh row; `lesson` itself is not changed).
+
+    A save that changes the title, content or status keeps a version (S9).
+    `restored_from` (restore_lesson) takes the title and content of that
+    kept version, read under the lock, and always keeps a new version."""
     with transaction.atomic():
         with zero_credit_scope("lesson.edit"):
             row = Lesson.objects.select_for_update().get(pk=lesson.pk)
             access.check_write(actor, row)
             if row.version != expected_version:
                 raise _conflict(row)
+            if restored_from is not None:
+                source = LessonVersion.objects.filter(
+                    lesson_id=row.pk, number=restored_from
+                ).first()
+                if source is None:
+                    raise Http404(access.NOT_FOUND)
+                title, content = source.title, source.content
             changed = []
             if title is not _UNSET:
                 title = _check_title(title)
@@ -375,13 +436,26 @@ def update_lesson(
             row.save()
             if "title" in changed or "content" in changed:
                 refresh_search_vectors(Lesson.objects.filter(pk=row.pk))
-        _audit(
-            AuditAction.LESSON_UPDATE,
-            row,
-            actor,
-            {"version": row.version, "fields": sorted(changed)},
-        )
+            if restored_from is not None or {"title", "content", "status"} & set(
+                changed
+            ):
+                _keep_version(
+                    row, actor, row.last_edited_at, replaceable=restored_from is None
+                )
+        metadata = {"version": row.version, "fields": sorted(changed)}
+        if restored_from is not None:
+            metadata["restored_from"] = restored_from
+        _audit(AuditAction.LESSON_UPDATE, row, actor, metadata)
     return row
+
+
+def restore_lesson(lesson, actor, number, *, expected_version):
+    """Restore version `number` (S9): its title and content become a new
+    version through the normal save (If-Match, attribution, W6); history is
+    never rewritten and the status stays. Unknown number: the house 404."""
+    return update_lesson(
+        lesson, actor, expected_version=expected_version, restored_from=number
+    )
 
 
 # --- copy, delete -----------------------------------------------------------------

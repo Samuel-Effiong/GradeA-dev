@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from tags.serializers import TagSerializer
 
-from .models import GradeLevel, Lesson, LessonStatus
+from .models import GradeLevel, Lesson, LessonStatus, LessonVersion
 
 _ROW = (
     "id",
@@ -102,3 +102,26 @@ class LessonUpdateSerializer(serializers.Serializer):
         choices=GradeLevel.choices, required=False, allow_null=True
     )
     tag_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+
+
+# --- S9: version history ------------------------------------------------------
+
+_VERSION_ROW = ("number", "status", "title", "editor_name", "saved_at")
+
+
+class LessonVersionListSerializer(serializers.ModelSerializer):
+    """A row of a lesson's version history: no content, no editor id."""
+
+    class Meta:
+        model = LessonVersion
+        fields = _VERSION_ROW
+        read_only_fields = fields
+
+
+class LessonVersionSerializer(serializers.ModelSerializer):
+    """One kept version, with its content."""
+
+    class Meta:
+        model = LessonVersion
+        fields = _VERSION_ROW + ("content",)
+        read_only_fields = fields

@@ -233,6 +233,16 @@ STUDENT_DATA_MAP = {
     ("lessons.Lesson", "last_edited_by_id"): _staff(
         "Teacher who last edited the lesson"
     ),
+    ("lessons.LessonVersion", "editor"): _staff(
+        "Teacher who saved a kept lesson version"
+    ),
+    # D/F2 S7: the shared library belongs to a department.
+    ("library.LibraryEntry", "added_by_id"): _staff(
+        "Teacher or school admin who added the library assignment"
+    ),
+    ("library.LibraryEntry", "last_edited_by_id"): _staff(
+        "Teacher or school admin who last edited the library assignment"
+    ),
 }
 
 

@@ -14,6 +14,22 @@ urlpatterns = [
         name="lesson-upload",
     ),
     path("lessons/search", views.LessonSearchView.as_view(), name="lesson-search"),
+    # S9: version history.
+    path(
+        "lessons/<str:pk>/versions",
+        views.LessonVersionListView.as_view(),
+        name="lesson-version-list",
+    ),
+    path(
+        "lessons/<str:pk>/versions/<str:number>",
+        views.LessonVersionDetailView.as_view(),
+        name="lesson-version-detail",
+    ),
+    path(
+        "lessons/<str:pk>/versions/<str:number>/restore",
+        views.LessonVersionRestoreView.as_view(),
+        name="lesson-version-restore",
+    ),
     *router.urls,
     path(
         "lessons/<str:pk>/download-pdf",
@@ -50,5 +66,22 @@ urlpatterns = [
         "school-admin/departments/<str:department_id>/lessons/<str:pk>",
         department_views.AdminDepartmentLessonDetailView.as_view(),
         name="admin-department-lesson-detail",
+    ),
+    path(
+        "school-admin/departments/<str:department_id>/lessons/<str:pk>/versions",
+        department_views.AdminDepartmentLessonVersionListView.as_view(),
+        name="admin-department-lesson-version-list",
+    ),
+    path(
+        "school-admin/departments/<str:department_id>/lessons/<str:pk>/versions/"
+        "<str:number>",
+        department_views.AdminDepartmentLessonVersionDetailView.as_view(),
+        name="admin-department-lesson-version-detail",
+    ),
+    path(
+        "school-admin/departments/<str:department_id>/lessons/<str:pk>/versions/"
+        "<str:number>/restore",
+        department_views.AdminDepartmentLessonVersionRestoreView.as_view(),
+        name="admin-department-lesson-version-restore",
     ),
 ]

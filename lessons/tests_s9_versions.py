@@ -33,7 +33,9 @@ from lessons.tests_s6_department import (
     assert_not_found,
     client,
     doc,
+    rows_of,
 )
+from tags._c1_test_fixtures import data
 
 models = importlib.import_module("lessons.models")
 service = importlib.import_module("lessons.service")
@@ -224,7 +226,9 @@ class RestoreTests(_DeptWorld):
         self.assertEqual((restored.title, restored.content), ("Fractions", doc()))
         self.assertEqual(restored.version, 3)
         self.assertEqual([v.number for v in versions_of(restored)], [1, 2, 3])
-        event = AuditEvent.objects.filter(action="LESSON_UPDATE").latest("id")
+        event = AuditEvent.objects.get(
+            action="LESSON_UPDATE", target_id=str(lesson.pk), metadata__version=3
+        )
         self.assertEqual(
             AuditEvent.objects.filter(action="LESSON_UPDATE").count(), before + 1
         )
@@ -250,8 +254,7 @@ class ApiTests(_DeptWorld):
         lesson = self.make()
         response = client(self.reader).get(member_url(lesson))
         self.assertEqual(response.status_code, 200, response.content[:300])
-        body = response.json()
-        rows = body["results"] if isinstance(body, dict) else body
+        rows = rows_of(response)
         self.assertEqual([r["number"] for r in rows], [2, 1])
         for row in rows:
             self.assertNotIn("content", row)
@@ -262,8 +265,8 @@ class ApiTests(_DeptWorld):
         lesson = self.make()
         response = client(self.editor).get(member_url(lesson, 1))
         self.assertEqual(response.status_code, 200, response.content[:300])
-        self.assertEqual(response.json()["content"], doc())
-        self.assertEqual(response.json()["status"], "DRAFT")
+        self.assertEqual(data(response)["content"], doc())
+        self.assertEqual(data(response)["status"], "DRAFT")
 
     def test_restore_by_api_needs_if_match(self):
         lesson = self.make()
@@ -274,7 +277,7 @@ class ApiTests(_DeptWorld):
         response = api.post(url, HTTP_IF_MATCH='"2"')
         self.assertEqual(response.status_code, 200, response.content[:300])
         self.assertEqual(response["ETag"], '"3"')
-        self.assertEqual(response.json()["version"], 3)
+        self.assertEqual(data(response)["version"], 3)
 
     def test_a_read_only_member_may_read_but_not_restore(self):
         lesson = self.make()
@@ -287,14 +290,27 @@ class ApiTests(_DeptWorld):
         lesson = self.make()
         for label, user in self.strangers().items():
             api = client(user)
-            for url in (member_url(lesson), member_url(lesson, 1)):
-                with self.subTest(user=label, url=url):
-                    assert_not_found(self, api.get(url))
-            with self.subTest(user=label, restore=True):
-                assert_not_found(
-                    self,
-                    api.post(member_url(lesson, 1, restore=True), HTTP_IF_MATCH='"2"'),
-                )
+            # The same answer as the lesson's own read: the house 404 for a
+            # teacher, the not-a-teacher 403 for the other school's admin.
+            expected = api.get(reverse("lesson-detail", kwargs={"pk": lesson.pk}))
+            self.assertIn(expected.status_code, (403, 404))
+            calls = (
+                ("list", lambda api=api: api.get(member_url(lesson))),
+                ("detail", lambda api=api: api.get(member_url(lesson, 1))),
+                (
+                    "restore",
+                    lambda api=api: api.post(
+                        member_url(lesson, 1, restore=True), HTTP_IF_MATCH='"2"'
+                    ),
+                ),
+            )
+            for what, call in calls:
+                with self.subTest(user=label, route=what):
+                    response = call()
+                    self.assertEqual(
+                        (response.status_code, response.content),
+                        (expected.status_code, expected.content),
+                    )
         api = client(self.editor)
         for number in (99, "x"):
             with self.subTest(number=number):
@@ -322,7 +338,7 @@ class ApiTests(_DeptWorld):
             admin_url(self.dept, lesson, 1, restore=True), HTTP_IF_MATCH='"2"'
         )
         self.assertEqual(response.status_code, 200, response.content[:300])
-        self.assertEqual(response.json()["status"], PUBLISHED)
+        self.assertEqual(data(response)["status"], PUBLISHED)
         far = client(self.far_admin)
         assert_not_found(self, far.get(admin_url(self.dept, lesson)))
 

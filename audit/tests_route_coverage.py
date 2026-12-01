@@ -99,6 +99,9 @@ CONCEALED_ROUTES = frozenset(
         "department-lesson-upload",
         "admin-department-lesson-upload",
         "admin-department-lesson-detail",
+        # D/F2 S9: version restore (dark like the lesson routes).
+        "lesson-version-restore",
+        "admin-department-lesson-version-restore",
         # D/F2 S7: the shared library is dark until DEPARTMENTS_ENABLED.
         "department-library-list",
         "department-library-copy-in",

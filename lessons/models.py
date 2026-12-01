@@ -23,6 +23,7 @@ from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVectorField
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 
 class LessonOwnerType(models.TextChoices):
@@ -190,3 +191,59 @@ class LessonTag(models.Model):
 
     def __str__(self):
         return f"LessonTag {self.pk}"
+
+
+class LessonVersion(models.Model):
+    """A kept version of a lesson (S9; BE-D-07, owner Q5 A; plan §4.3).
+
+    Append-only except the 10-minute draft replace: a draft save by the same
+    editor within 10 minutes of the start of their last draft version (not
+    the lesson's first version, not a restore) updates that row in place
+    instead of adding one. A published row is never replaced. Kept: every
+    published version and the last 50 drafts (lessons.service prunes in the
+    same transaction). `number` is the lesson's version after the save,
+    taken under the lesson row lock. The editor is a foreign key set to null
+    when the account goes; the captured name stays, as
+    Lesson.last_edited_by_name does (Q15 A).
+
+    Versions are never searched, copied, put into the library or the copy
+    out, and never named in a reason code.
+    """
+
+    lesson = models.ForeignKey(
+        Lesson, on_delete=models.CASCADE, related_name="versions"
+    )
+    number = models.PositiveIntegerField()
+    #: The lesson's status when this version was kept.
+    status = models.CharField(max_length=16, choices=LessonStatus.choices)
+    title = models.CharField(max_length=255)
+    content = models.JSONField(default=dict)
+    editor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    editor_name = models.CharField(max_length=300, blank=True, default="")
+    #: When this row was first written (the 10-minute rule counts from here).
+    created_at = models.DateTimeField(default=timezone.now)
+    #: When this row last took a save (equal to created_at unless replaced).
+    saved_at = models.DateTimeField(default=timezone.now)
+    #: Restores and first versions are never replaced.
+    replaceable = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["lesson", "-number"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["lesson", "number"], name="lessons_lessonversion_number_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=LessonStatus.values),
+                name="lessons_lessonversion_status_ck",
+            ),
+        ]
+
+    def __str__(self):
+        return f"LessonVersion {self.lesson_id} #{self.number}"

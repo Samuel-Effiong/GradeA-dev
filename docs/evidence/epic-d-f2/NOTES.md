@@ -48,6 +48,19 @@
   answer 404 while it is off, and are listed in the route-coverage guard.
 - **LB1's time comes from `lessons.service.edit_time_display`** (S6/S7),
   so the lesson and library conflict messages read the same.
+- **Version history is append-only except the 10-minute draft replace**
+  (S9, plan §4.3, Q5 A, SM conditions 2026-11-30). A version is kept on
+  create and on a save that changes the title, content or status. A draft
+  save by the same editor within 10 minutes of the start of their last
+  draft version updates that row in place; a published version, the
+  lesson's first version and a restore are never replaced. Every published
+  version and the last 50 drafts are kept (pruned in the same transaction).
+  The number is the lesson's version, taken under the lesson row lock. The
+  editor is a foreign key set to null when the account goes; the name stays,
+  as `last_edited_by_name` does. There is no teacher data export, so none
+  includes versions. Restore goes through the normal save (If-Match, stays
+  published) and records LESSON_UPDATE with `restored_from`; no new label.
+  Versions are never searched, copied, put into the library or the copy-out.
 
 ## Possible follow-ups
 

@@ -186,6 +186,8 @@ ALLOWED_KEYS = frozenset(
         # D/F2 S1: a lesson's version and the lesson it was copied from.
         "version",
         "source_lesson_id",
+        # D/F2 S9: the version number a restore took (a number).
+        "restored_from",
         # D/F2 S7: which way a library copy went (a fixed word: IN or OUT).
         "direction",
     }
@@ -345,7 +347,7 @@ METADATA_ALLOWLIST = {
         {"course_id", "session_id", "source", "item_count", "assignment_id"}
     ),
     AuditAction.LESSON_CREATE: frozenset({"source", "version"}),
-    AuditAction.LESSON_UPDATE: frozenset({"version", "fields"}),
+    AuditAction.LESSON_UPDATE: frozenset({"version", "fields", "restored_from"}),
     AuditAction.LESSON_DELETE: frozenset({"version"}),
     AuditAction.LESSON_COPY: frozenset({"source_lesson_id"}),
     # Epic C1: ids, counts and the type label only. A tag's name is text a

@@ -88,8 +88,9 @@ class DepartmentSwaggerTests(APITestCase):
         # F1's ten, D/F2 C2's six department tag operations per prefix, S6's
         # seven department lesson operations (list and upload on each prefix;
         # the admin's read, save and delete), and S7's eleven library
-        # operations (copy-out lives under /library).
-        self.assertEqual(len(list(self.operations())), 40)
+        # operations (copy-out lives under /library), and S9's three admin
+        # version operations (list, read, restore).
+        self.assertEqual(len(list(self.operations())), 43)
 
     def test_generating_the_schema_reports_nothing_for_department_views(self):
         self.assertEqual(self.problems, [])
