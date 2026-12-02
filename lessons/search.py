@@ -18,18 +18,23 @@ from . import access
 TEXT_HEAD_CHARS = 20_000
 
 
-def text_filter(lessons, query):
+def text_filter(lessons, query, vector=None):
     """(lessons matching `query`, True) with a `rank`, or (lessons, False)
-    when there is no query."""
+    when there is no query. Rows without a stored `search_vector` (library
+    entries) pass the `vector` expression to search."""
     query = (query or "").strip()
     if not query:
         return lessons, False
     terms = SearchQuery(query, search_type="websearch", config="simple")
-    matched = lessons.filter(Q(search_vector=terms) | Q(title__icontains=query))
+    field = "search_vector"
+    if vector is not None:
+        field = "built_vector"
+        lessons = lessons.annotate(built_vector=vector)
+    matched = lessons.filter(Q(**{field: terms}) | Q(title__icontains=query))
     return (
         matched.annotate(
             rank=Coalesce(
-                SearchRank(F("search_vector"), terms),
+                SearchRank(F(field), terms),
                 Value(0.0),
                 output_field=FloatField(),
             )

@@ -48,6 +48,12 @@
   answer 404 while it is off, and are listed in the route-coverage guard.
 - **LB1's time comes from `lessons.service.edit_time_display`** (S6/S7),
   so the lesson and library conflict messages read the same.
+- **Library search is the lesson search on the entry's own fields**
+  (FR-F-13, plan §7.2): `q`, `tag_ids` (the department's own tags only),
+  `edited_from` and `edited_to` on the two library lists. The vector is built
+  per query, not stored: a department's library is limited (Q18), so no
+  migration. It covers the title, instructions, source text and question
+  texts (the first 50,000 characters of each).
 - **Version history is append-only except the 10-minute draft replace**
   (S9, plan §4.3, Q5 A, SM conditions 2026-11-30). A version is kept on
   create and on a save that changes the title, content or status. A draft

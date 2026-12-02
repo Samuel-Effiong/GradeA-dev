@@ -30,12 +30,14 @@ from classrooms.permissions import IsSchoolAdmin, IsTeacher
 from lessons.docs import ERROR_BODY, IF_MATCH
 
 from . import access, service
+from .search import search_entries
 from .serializers import (
     CopyInSerializer,
     CopyOutSerializer,
     LibraryEntryListSerializer,
     LibraryEntrySerializer,
     LibraryEntryWriteSerializer,
+    LibrarySearchQuerySerializer,
 )
 
 if TYPE_CHECKING:
@@ -119,8 +121,10 @@ class _ListAndAdd(DarkUntilDepartments, GenericAPIView):
 
     def get(self, request, department_id):
         department = self.department(request, department_id)
-        rows = access.LibraryEntry.objects.filter(department_id=department.pk)
-        page = self.paginate_queryset(rows.order_by("-last_edited_at", "id"))
+        params = LibrarySearchQuerySerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        rows = search_entries(department, **params.validated_data)
+        page = self.paginate_queryset(rows)
         if page is not None:
             return self.get_paginated_response(
                 LibraryEntryListSerializer(page, many=True).data
@@ -161,9 +165,14 @@ _LIST_DOC: dict[str, Any] = {
     "tags": [TAG],
     "summary": "List the department's library",
     "description": "The department's shared assignments, most recently edited "
-    "first. Rows have no content.",
+    "first. Rows have no content. Filters: q finds words in the title or the "
+    "assignment's text (titles rank first) and parts of a title; tag_ids are "
+    "the department's Subject and Unit tags; edited_from and edited_to bound "
+    "the last edit.",
+    "parameters": [LibrarySearchQuerySerializer],
     "responses": {
         200: LibraryEntryListSerializer(many=True),
+        400: OpenApiResponse(ERROR_BODY, description="A filter is not valid."),
         403: FORBIDDEN,
         404: NOT_FOUND,
     },

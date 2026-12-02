@@ -56,6 +56,22 @@ class LibraryEntrySerializer(_WithTags):
         read_only_fields = fields
 
 
+class LibrarySearchQuerySerializer(serializers.Serializer):
+    """The list's filters (FR-F-13), as the lesson search's."""
+
+    q = serializers.CharField(
+        required=False, allow_blank=True, max_length=200, help_text="Words to find."
+    )
+    tag_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        max_length=10,
+        help_text="Tags every result must have (up to 10).",
+    )
+    edited_from = serializers.DateField(required=False)
+    edited_to = serializers.DateField(required=False)
+
+
 class LibraryEntryWriteSerializer(serializers.Serializer):
     """POST (add new) and PATCH (save). Department, version, the adder and
     the hash are not here, so a body naming them changes nothing (row 27)."""

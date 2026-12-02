@@ -148,9 +148,12 @@ SEARCH = extend_schema(
 
 _VERSION_KEPT = (
     " A version is kept when the lesson is made and when a save changes its "
-    "title, content or status. A draft save by the same person within 10 "
-    "minutes replaces their last draft version; published versions are never "
-    "replaced. Every published version and the last 50 drafts are kept."
+    "title, content or status. History is append-only except the 10-minute "
+    "draft replace: a draft save by the same person replaces their last draft "
+    "version if that version was first saved less than 10 minutes ago. "
+    "Published versions, version 1 and restored versions are never replaced. "
+    "Every published version and the last 50 drafts are kept. Version 1 is a "
+    "draft, so it can be pruned once 50 newer drafts exist."
 )
 _VERSION_404 = (
     " Anyone who cannot read the lesson, or an unknown version number: 404, "

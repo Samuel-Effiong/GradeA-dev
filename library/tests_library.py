@@ -617,6 +617,13 @@ class SearchTests(_Library):
         self.assertEqual(
             self.ids({"q": "volcanoes"}, self.admin, self.admin_list_url()), expected
         )
+        # Question texts are searched; the stored keys and rubrics are not.
+        asked = self.add("Sums")
+        models.LibraryEntry.objects.filter(pk=asked.pk).update(
+            questions=[{"question_text": "Name a glacier", "points": 5}]
+        )
+        self.assertEqual(self.ids({"q": "glacier"}), [str(asked.pk)])
+        self.assertEqual(self.ids({"q": "question_text"}), [])
         for q in ('"unclosed', "a & | !", "-", "or or"):
             with self.subTest(q=q):
                 self.assertEqual(
