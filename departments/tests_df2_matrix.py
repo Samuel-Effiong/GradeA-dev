@@ -243,6 +243,9 @@ SWEPT = (
 OWN_LISTS = {"lesson-list", "lesson-search"}
 #: Left out of row 7, each with its reason.
 ROW7_EXCLUDED = {"lesson-upload": "makes the teacher's own lesson, no department"}
+#: S4's teacher routes check the form first: row 7 sends a valid one that
+#: names the department's lesson (both) or the department (the start).
+GENERATE_FORM = {"topic": "Fractions", "grade_level": "5"}
 VERBS = ("get", "post", "put", "patch", "delete")
 
 
@@ -299,6 +302,9 @@ class RouteSweepTests(_DeptWorld):
         for expected in (
             "lesson-detail",
             "lesson-version-restore",
+            "lesson-generate-estimate",
+            "lesson-generate",
+            "admin-department-lesson-generate",
             "department-lesson-list",
             "admin-department-lesson-version-detail",
             "department-library-copy-in",
@@ -329,6 +335,24 @@ class RouteSweepTests(_DeptWorld):
                         payload = s6.data(response)
                         self.assertEqual(payload["succeeded_count"], 0)
                         self.assertFalse(payload["results"][0]["ok"])
+                        continue
+                    if name in ("lesson-generate", "lesson-generate-estimate"):
+                        targets = [{"reference_lesson_id": str(self.lesson.pk)}]
+                        if name == "lesson-generate":
+                            targets.append({"department_id": str(self.dept.pk)})
+                        for target in targets:
+                            ghost = {key: str(uuid.uuid4()) for key in target}
+                            real, missing = (
+                                self.call(
+                                    self.individual,
+                                    name,
+                                    kwarg_names,
+                                    verb,
+                                    {**GENERATE_FORM, **ids},
+                                )
+                                for ids in (target, ghost)
+                            )
+                            same_body(self, real, missing)
                         continue
                     response = self.call(self.individual, name, kwarg_names, verb)
                     if name in OWN_LISTS:
@@ -382,6 +406,22 @@ class RouteSweepTests(_DeptWorld):
         ):
             with self.subTest(route=name, verb=verb):
                 same_body(self, *both(name, verb, pk=self.lesson.pk, **kwargs))
+        # S4's admin start has no lesson id: the department is the target.
+        with self.subTest(route="admin-department-lesson-generate"):
+            same_body(
+                self,
+                *(
+                    api.post(
+                        reverse(
+                            "admin-department-lesson-generate",
+                            kwargs={"department_id": pk},
+                        ),
+                        GENERATE_FORM,
+                        format="json",
+                    )
+                    for pk in (self.dept.pk, ghost)
+                ),
+            )
         # PDF and DOCX have no admin route: the teacher routes refuse an
         # admin by role, the same answer for this lesson as for no lesson.
         for name in ("lesson-download-pdf", "lesson-download-docx"):

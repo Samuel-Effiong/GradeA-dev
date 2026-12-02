@@ -78,6 +78,12 @@ def member_may_edit(user, department, *, lock=False):
     return dept_access.can_member_edit(user, department, "library", lock=lock)
 
 
+def is_live_member(user, department):
+    """Still a live member (for a write that lost the edit check)."""
+    live = dept_access.live_memberships(user)
+    return live.filter(department_id=department.pk).exists()
+
+
 def can_author_library(user, department):
     """May the school admin add to this department's library? Data on the
     department, off by default; never a code change to turn on."""
