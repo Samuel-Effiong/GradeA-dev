@@ -1364,6 +1364,9 @@ class RemovedTeacherSharedStudentTests(SharedStudentBase):
         side_effect=_passthrough_extraction,
     )
     def test_create_assignment_in_the_school_course(self, mock_extract):
+        # Funded: create is credit-gated (owner Q4 = A), so billing must not
+        # stand in for the course guard.
+        fund_wallet(self.teacher)
         response = self.client_t.post(
             f"{API}/assignments", self.create_payload("PLANTED"), format="json"
         )
@@ -1380,6 +1383,7 @@ class RemovedTeacherSharedStudentTests(SharedStudentBase):
         mock_extract.assert_not_called()
 
     def test_create_async_assignment_in_the_school_course(self):
+        fund_wallet(self.teacher)  # create-async is credit-gated too (Q4 = A)
         with patch(
             "assignments.views.launch_processing_task", return_value=FAKE_TASK
         ) as mock_launch:

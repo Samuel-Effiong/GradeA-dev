@@ -33,6 +33,14 @@ class AssignmentCrudAuditTest(RigorFixtureMixin, APITestCase):
         self.course = self.make_course()
         self.teacher = self.course.teacher
         self.client.force_authenticate(user=self.teacher)
+        # Typed create checks credits first (owner 2026-12-02, Q4 A).
+        CreditBucket.objects.create(
+            wallet=self.teacher.credit_wallet,
+            bucket_type=CreditBucketType.MONTHLY,
+            total_credits=100,
+            used_credits=0,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
 
     @patch(
         "assignments.views.AssignmentProcessingService.update_assignment_from_extraction"

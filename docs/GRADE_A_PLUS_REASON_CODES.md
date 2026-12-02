@@ -385,6 +385,17 @@ HTTP 400 · USER · Not retryable
 | Params | none |
 | Returned by | Whole request: `POST submissions/{id}/publish`. Per item: the `skipped` list of `POST assignments/{id}/publish-all-grades`. |
 
+#### `ASSIGNMENT_NOT_PROCESSED`
+
+HTTP 400 · USER · Not retryable
+
+| Field | Detail |
+|----|----|
+| Message | This assignment hasn't been processed yet, so it can't be published. |
+| What to do | Save it again to retry. |
+| Params | none |
+| Returned by | Whole request: `PATCH assignments/{id}` and `PATCH assignments/{id}/update-async` asking for `PUBLISHED` on an assignment with no questions and no `raw_input` to process. |
+
 #### `OVERAGE_CAP_EXCEEDED`
 
 HTTP 400 · USER · Not retryable
@@ -920,6 +931,7 @@ Filters: `reason_code` (exact), `outcome`, `action`, `actor_id`, `actor_role`, `
 | `AI_FEATURE_NOT_AVAILABLE` | Grading, credits and plan | 403 | No |
 | `NOT_RETRYABLE` | Grading, credits and plan | 409 | No |
 | `SUBMISSION_NOT_GRADED` | Grading, credits and plan | 400 | No |
+| `ASSIGNMENT_NOT_PROCESSED` | Grading, credits and plan | 400 | No |
 | `OVERAGE_CAP_EXCEEDED` | Grading, credits and plan | 400 | No |
 | `ACCOUNT_LOCKED` | Sign-in locks | 401 | Yes |
 | `ACCOUNT_LOCKED_BY_ADMIN` | Sign-in locks | 401 | No |

@@ -464,6 +464,12 @@ APPROVED_ADDITIONS = {
         "This submission hasn't been graded yet, so it can't be published.",
         "Grade it first, then publish.",
     ),
+    # Owner 2026-12-02 (Q3 = A2): an assignment with no questions.
+    "ASSIGNMENT_NOT_PROCESSED": (
+        400,
+        "This assignment hasn't been processed yet, so it can't be published.",
+        "Save it again to retry.",
+    ),
 }
 
 

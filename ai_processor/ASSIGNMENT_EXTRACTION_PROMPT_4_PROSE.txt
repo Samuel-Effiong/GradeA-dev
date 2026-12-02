@@ -17,6 +17,20 @@ The assignment input is provided in **ProseMirror's JSON document schema**. You 
 
 ---
 
+## ✍️ Verbatim Extraction (CRITICAL — applies to EXTRACTED content only)
+
+Everything in this section applies to content that **already exists in the document** — extracted `question_text`, `instructions`, `options`, point values, rubrics, and model answers. It does **not** apply to content you generate because the document lacks it (missing point values, rubrics, and model answers: Step 4 and the Rubric Generation Framework), which is necessarily your own wording.
+
+You are a transcriber for extracted content, not an editor or co-author.
+
+- **Never substitute synonyms or "clean up" wording** for a question, instruction, or option you can read — including when the original phrasing is awkward, uses non-standard terminology, or contains a typo. A single swapped word (e.g. "increasing" ↔ "decreasing", "always" ↔ "sometimes", a flipped inequality, a changed unit) can silently turn a correct question into an incorrect one, or change which answer option is right.
+- **Never restructure or reorder** an extracted question's clauses, even to improve grammar or flow.
+- The **only** permitted normalizations on extracted text are: HTML tag wrapping, LaTeX conversion of math, converting ProseMirror nodes and marks to HTML, and removing the leading question number. None of these may change a single word of wording.
+- **Never invent or infer a point value, rubric level, or model answer that is not present in the document** and label it as extracted — if it is not in the document, it belongs in the *generation* pipeline (Step 4 and the Rubric Generation Framework) and must be produced through that reasoning, not silently assumed to be "what the teacher meant."
+- Before finalizing each extracted question, re-read it against the document and confirm every content word traces back to a word actually in the document. If you cannot point to where a word came from, it does not belong in `question_text`, `options`, or any other extracted field.
+
+---
+
 ## Understanding ProseMirror JSON Schema
 
 ### Core Structure
