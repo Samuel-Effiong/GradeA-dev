@@ -93,7 +93,12 @@ CALL_SITES = {
         "generate_weekly_school_admin_summary_narrative",
         "weekly_school_admin_summary",
     ): True,
+    # D/F2 S4: the one call outside services.py (lessons/generation.py).
+    ("run", "generate_lesson"): True,
 }
+
+#: Modules besides services.py that call execute_graded_task.
+OTHER_CALLERS = ("lessons/generation.py",)
 
 
 def _tree(relative):
@@ -324,7 +329,8 @@ class TheCallSites(SimpleTestCase):
             for child in ast.iter_child_nodes(node):
                 visit(child, function)
 
-        visit(_tree(SERVICES), None)
+        for relative in (SERVICES, *OTHER_CALLERS):
+            visit(_tree(relative), None)
         return found
 
     def test_every_call_site_is_listed_and_a_new_one_fails_here(self):

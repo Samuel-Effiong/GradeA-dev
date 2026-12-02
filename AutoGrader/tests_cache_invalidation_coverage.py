@@ -69,6 +69,10 @@ OBJ = "44444444-4444-4444-4444-444444444444"
 #: embeds, in order. The scope names are the `AutoGrader.cache_generation`
 #: constant names, as they appear in the code.
 FAMILIES = {
+    # departments/cache.py - my departments (Epic F1). The key also carries one
+    # SCOPE_DEPARTMENT per department the viewer is in (a starred list the scan
+    # cannot see); every department and membership write bumps both scopes.
+    "departments:list:user=<>": ("SCOPE_USER",),
     # classrooms/views.py - my_courses (family 11)
     "courses:user_id__<>": ("SCOPE_USER", "SCOPE_GLOBAL"),
     # Superadmin dashboards, families 15-22.
@@ -171,7 +175,6 @@ MIXIN_PREFIXES = {
     "courses",
     "sessions",
     "studentcourses",
-    "coursecategorys",
     "topics",
     "studentsubmissions",
     "customusers",
@@ -200,6 +203,11 @@ NON_RESPONSE_CACHE_WRITES = {
         1,
         "rendered PDFs: keyed by updated_at, own exact-prefix invalidation "
         "(plan §2; design family 34)",
+    ),
+    "lessons/export_views.py": (
+        1,
+        "rendered lesson PDFs: keyed by lesson id and version, so a save "
+        "writes under a new key (D/F2 S5)",
     ),
     "ai_processor/grading_cache.py": (
         1,

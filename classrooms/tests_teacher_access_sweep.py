@@ -109,6 +109,14 @@ ALLOWED = {
         "User.objects.filter(enrollments__course__teacher=self.measured_teacher)",
     ): "scale-harness expected-roster count, reported next to the measurement; "
     "not an access decision, not reachable from a route",
+    # D/F2: a teacher-owned lesson's owner check, inside the write's lock. A
+    # lesson is not a course; lessons.access is the lesson rule's one home
+    # (lessons.tests_access_sweep).
+    (
+        "lessons/access.py",
+        "if lesson.teacher_id != user.pk:",
+    ): "owner check of a teacher's own lesson (D/F2 lessons.access); not a "
+    "course, not course access",
 }
 
 

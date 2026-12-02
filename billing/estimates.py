@@ -82,7 +82,9 @@ DRIFT_CELL_MIN = 30
 # grading estimate's seven keys. The records of calls made under the old flat
 # 20,000 allowance would put p50 about 2.4x too low, so only calls after
 # CALL_HEADROOM changed count (2026-11-19, b10f3b743). A test pins the digest
-# of CALL_HEADROOM: change one without the other and it fails.
+# of CALL_HEADROOM: change one without the other and it fails. A key of a
+# task type the upload quote does not read (generate_lesson, D/F2 S4) moves
+# the digest only: the window filters by task type, so the date stays.
 CALL_HEADROOM_SINCE = datetime(2026, 11, 19, 12, 33, tzinfo=dt_timezone.utc)
 CALL_HEADROOM_DIGEST = hashlib.sha256(
     json.dumps(CALL_HEADROOM, sort_keys=True).encode()

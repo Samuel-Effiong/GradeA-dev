@@ -43,3 +43,11 @@ class DeleteQuerySerializer(serializers.Serializer):
 
 class AssignmentTagsSerializer(serializers.Serializer):
     tag_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=True)
+
+
+class MergeSerializer(serializers.Serializer):
+    """POST .../merge: the tag to keep, and the count the teacher was shown
+    (GET .../impact), checked on confirm as delete does."""
+
+    into_tag_id = serializers.UUIDField()
+    expected_count = serializers.IntegerField(min_value=0)

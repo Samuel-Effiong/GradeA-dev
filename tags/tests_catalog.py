@@ -32,7 +32,7 @@ APPROVED = {
         {"tag_type", "name"},
     ),
     "TAG_CHANGED_SINCE_CHECK": (
-        "This tag's assignments changed since you checked. Review the new "
+        "The items with this tag changed since you checked. Review the new "
         "count and try again.",
         status.HTTP_409_CONFLICT,
         True,

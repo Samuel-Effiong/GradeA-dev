@@ -64,9 +64,13 @@ class AuditAction(models.TextChoices):
     LESSON_CREATE = "LESSON_CREATE", "Lesson created"
     LESSON_UPDATE = "LESSON_UPDATE", "Lesson updated"
     LESSON_DELETE = "LESSON_DELETE", "Lesson deleted"
+    # D/F2 (BE-D-06): label W16, owner-approved 2026-11-28.
+    LESSON_COPY = "LESSON_COPY", "Lesson copied"
     TAG_CREATE = "TAG_CREATE", "Tag created"
     TAG_RENAME = "TAG_RENAME", "Tag renamed"
     TAG_DELETE = "TAG_DELETE", "Tag deleted"
+    # D/F2: two tags merged into one (BE-C-05). Label T4 (owner-approved 2026-11-30).
+    TAG_MERGE = "TAG_MERGE", "Tag merged"
     # Epic C1: an assignment's tags replaced as one set (plan 11 §3.3).
     ASSIGNMENT_TAGS_SET = "ASSIGNMENT_TAGS_SET", "Assignment tags changed"
     ROSTER_CHANGE = "ROSTER_CHANGE", "Roster changed"
@@ -93,6 +97,8 @@ class AuditAction(models.TextChoices):
     LIBRARY_ADD = "LIBRARY_ADD", "Library item added"
     LIBRARY_EDIT = "LIBRARY_EDIT", "Library item edited"
     LIBRARY_COPY = "LIBRARY_COPY", "Library item copied"
+    # D/F2 S7 (Q11 B): label W16, owner-approved 2026-11-28.
+    LIBRARY_DELETE = "LIBRARY_DELETE", "Library assignment removed"
     ADMIN_ACTION = "ADMIN_ACTION", "Admin action"
     DATA_EXPORT = "DATA_EXPORT", "Data export"
     # NFR-CMP-04: a student's data erased, in full or from a teacher's
@@ -123,6 +129,12 @@ class AuditAction(models.TextChoices):
     # admin, target the user). Unlock also clears the 5-try login lock.
     ACCOUNT_LOCK = "ACCOUNT_LOCK", "Sign-in locked"
     ACCOUNT_UNLOCK = "ACCOUNT_UNLOCK", "Sign-in unlocked"
+    # Epic E2: grade categories and excused work. Labels approved by the
+    # owner (OWNER_SHEET A1-A4, SM 2026-11-18).
+    GRADE_CATEGORIES_CHANGE = "GRADE_CATEGORIES_CHANGE", "Grade categories changed"
+    CATEGORY_TEMPLATE_CHANGE = "CATEGORY_TEMPLATE_CHANGE", "Category template changed"
+    WORK_EXCUSED = "WORK_EXCUSED", "Work excused"
+    EXCUSE_REMOVED = "EXCUSE_REMOVED", "Excuse removed"
     # Owner 2026-11-18: a teacher dismissed a failed batch item ("don't
     # retry"); reason_code is the item's code.
     BATCH_ITEM_DISMISSED = "BATCH_ITEM_DISMISSED", "Batch item dismissed"
@@ -215,6 +227,8 @@ class ReasonCode(models.TextChoices):
     REGISTRATION_PAUSED = "REGISTRATION_PAUSED", "Student registration paused"
     # C: a photo or scan uploaded as a PDF.
     FILE_NOT_A_PDF = "FILE_NOT_A_PDF", "File is not a PDF"
+    # D/F2 S2: an uploaded lesson file with no readable text (a scan).
+    LESSON_FILE_NO_TEXT = "LESSON_FILE_NO_TEXT", "Lesson file has no text"
     # D1: roster import, whole request.
     ROSTER_NO_INPUT = "ROSTER_NO_INPUT", "Roster: no input"
     ROSTER_EMPTY = "ROSTER_EMPTY", "Roster: no student rows"
@@ -318,6 +332,72 @@ class ReasonCode(models.TextChoices):
     TAG_NAME_MISSING = "TAG_NAME_MISSING", "Tag name missing"
     TAG_NAME_TOO_LONG = "TAG_NAME_TOO_LONG", "Tag name too long"
     TOO_MANY_TAGS = "TOO_MANY_TAGS", "Too many tags"
+    # Epic F1: departments.
+    DEPARTMENT_NAME_TAKEN = "DEPARTMENT_NAME_TAKEN", "Department name taken"
+    DEPARTMENT_NAME_INVALID = "DEPARTMENT_NAME_INVALID", "Department name invalid"
+    DEPARTMENT_ALREADY_MEMBER = "DEPARTMENT_ALREADY_MEMBER", "Already in department"
+    DEPARTMENT_CONTENT_CHOICE_REQUIRED = (
+        "DEPARTMENT_CONTENT_CHOICE_REQUIRED",
+        "Department delete needs a choice",
+    )
+    DEPARTMENT_REASSIGN_TARGET_INVALID = (
+        "DEPARTMENT_REASSIGN_TARGET_INVALID",
+        "Department move target invalid",
+    )
+    DEPARTMENT_TOO_MANY_TEACHERS = (
+        "DEPARTMENT_TOO_MANY_TEACHERS",
+        "Too many teachers in department",
+    )
+    DEPARTMENT_BATCH_TOO_LARGE = (
+        "DEPARTMENT_BATCH_TOO_LARGE",
+        "Too many teachers in one add",
+    )
+    # D/F2: a member with editing off (F1 W10), department tags and merge.
+    DEPARTMENT_EDIT_RESTRICTED = (
+        "DEPARTMENT_EDIT_RESTRICTED",
+        "Department editing turned off",
+    )
+    DEPARTMENT_TAG_NAME_TAKEN = (
+        "DEPARTMENT_TAG_NAME_TAKEN",
+        "Department tag name taken",
+    )
+    TAG_MERGE_SAME = "TAG_MERGE_SAME", "Tag merge: same tag"
+    TAG_MERGE_TYPE_MISMATCH = "TAG_MERGE_TYPE_MISMATCH", "Tag merge: types differ"
+    # D/F2 S1: the lesson core (Q9 A, Q18).
+    LESSON_EDIT_CONFLICT = "LESSON_EDIT_CONFLICT", "Lesson saved from an old version"
+    LESSON_VERSION_REQUIRED = (
+        "LESSON_VERSION_REQUIRED",
+        "Lesson save without a version",
+    )
+    LESSON_LIMIT_REACHED = "LESSON_LIMIT_REACHED", "Lesson limit reached"
+    LESSON_TOO_LARGE = "LESSON_TOO_LARGE", "Lesson too long"
+    LESSON_TOO_MANY_TAGS = "LESSON_TOO_MANY_TAGS", "Too many tags on a lesson"
+    LESSON_DELETE_NOT_ALLOWED = (
+        "LESSON_DELETE_NOT_ALLOWED",
+        "Department lesson delete by someone who did not add it",
+    )
+    # D/F2 S7: the shared library (Q11 B, Q12 A, Q18).
+    LIBRARY_EDIT_CONFLICT = (
+        "LIBRARY_EDIT_CONFLICT",
+        "Library assignment saved from an old version",
+    )
+    LIBRARY_VERSION_REQUIRED = (
+        "LIBRARY_VERSION_REQUIRED",
+        "Library assignment save without a version",
+    )
+    LIBRARY_DELETE_NOT_ALLOWED = (
+        "LIBRARY_DELETE_NOT_ALLOWED",
+        "Library assignment removal not allowed",
+    )
+    LIBRARY_ADMIN_MAY_NOT_ADD = (
+        "LIBRARY_ADMIN_MAY_NOT_ADD",
+        "School admin may not add to the library",
+    )
+    LIBRARY_ADMIN_MAY_NOT_EDIT = (
+        "LIBRARY_ADMIN_MAY_NOT_EDIT",
+        "School admin may not edit the library",
+    )
+    LIBRARY_LIMIT_REACHED = "LIBRARY_LIMIT_REACHED", "Library limit reached"
     # Upload quote (plan rev 3 section 3): what an upload will cost, asked
     # before anything is processed. Wording approved by the owner, 2026-11-20
     # (docs/evidence/upload-quotes/WORDING.md).

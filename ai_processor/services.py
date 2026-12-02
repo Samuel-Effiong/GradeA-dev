@@ -1220,6 +1220,7 @@ class AIProcessor:
         override_model=None,
         prompt_version=None,
         task_type=None,
+        max_tokens=None,
     ):
         """The one place a provider call leaves the app (S5, FR-A-03 /
         NFR-OBS-04). Every call carries the server trace id as X-Request-ID
@@ -1268,6 +1269,10 @@ class AIProcessor:
         }
         if tool_schemas:
             request["tools"] = tool_schemas
+        if max_tokens:
+            # D/F2 S4 (plan §11 c): an output cap, so the estimate is an upper
+            # bound. Only the lesson call passes one (a guard test checks).
+            request["max_tokens"] = max_tokens
 
         started = time.monotonic()
         outcome = "ok"
@@ -5533,6 +5538,7 @@ Now, respond to the following teacher's instruction using the rules above
         override_model=None,
         *,
         prompt_version,
+        max_tokens=None,
     ):
         """The only way into the provider call: access control, billing and
         the call itself. `prompt_version` is required (S5, NFR-OBS-04): every
@@ -5676,6 +5682,7 @@ Now, respond to the following teacher's instruction using the rules above
                 override_model=override_model,
                 prompt_version=prompt_version,
                 task_type=task_type,
+                **({"max_tokens": max_tokens} if max_tokens else {}),
             )
             return response
 
@@ -5733,6 +5740,7 @@ Now, respond to the following teacher's instruction using the rules above
                 override_model=override_model,
                 prompt_version=prompt_version,
                 task_type=task_type,
+                **({"max_tokens": max_tokens} if max_tokens else {}),
             )
             note_if_reply_cut_off(response, task_type)
         except BaseException:

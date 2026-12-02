@@ -90,6 +90,13 @@ def get_task_context(processing_task: BackgroundProcessingTask) -> Dict[str, Any
         context["resource_id"] = meta.get("student_id")
         context["action"] = "summarised"
 
+    elif task_type == BackgroundTaskType.LESSON_GENERATION:
+        # D/F2 S4: the lesson exists only once the task succeeded.
+        meta = processing_task.meta or {}
+        context["resource_type"] = "lesson"
+        context["resource_id"] = meta.get("lesson_id")
+        context["action"] = "generated"
+
     # Fallback: if still None, try to infer from the presence of objects
     if context["resource_type"] is None:
         if assignment:

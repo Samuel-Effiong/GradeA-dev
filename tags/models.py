@@ -1,10 +1,15 @@
 """Epic C1 tags (plan 11 §3.1): a teacher's own Subject and Unit tags, and
-the links that file assignments under them.
+the links that file assignments under them. D/F2 C2 (FR-C-02, A3) adds
+department tags: owned by one department, shared by its live members, put on
+department content only (D/F2 plan §5).
 
 Delete direction (the H-297 lesson): deleting a tag removes its links,
 never an assignment; deleting an assignment removes its links; deleting a
-teacher removes their tags. C2 (department tags) and C3 (lesson tags) widen
-the two CHECK constraints additively.
+teacher removes their tags. A department is never deleted under its tags:
+`department` is PROTECT, and the department delete moves or removes them
+first (tags.services.move_department_tags / delete_department_tags), so no
+content is untagged silently (D/F2 plan §5.1). C3 (lesson tags) widens the
+type CHECK additively.
 """
 
 import uuid
@@ -21,6 +26,7 @@ class TagType(models.TextChoices):
 
 class OwnerType(models.TextChoices):
     TEACHER = "TEACHER", "Teacher"
+    DEPARTMENT = "DEPARTMENT", "Department"
 
 
 class LinkSource(models.TextChoices):
@@ -39,11 +45,20 @@ class Tag(models.Model):
     owner_type = models.CharField(
         max_length=16, choices=OwnerType.choices, default=OwnerType.TEACHER
     )
-    #: Null only for owner types still to come (C2).
+    #: Set exactly when owner_type is TEACHER.
     teacher = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         null=True,
+        related_name="tags",
+    )
+    #: Set exactly when owner_type is DEPARTMENT. PROTECT: see the module
+    #: docstring.
+    department = models.ForeignKey(
+        "departments.Department",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="tags",
     )
     #: Who made it, captured as a value, not a link. Null when the topic
@@ -58,9 +73,18 @@ class Tag(models.Model):
                 condition=Q(owner_type="TEACHER"),
                 name="tags_tag_teacher_type_name_uniq",
             ),
+            models.UniqueConstraint(
+                fields=["department", "tag_type", "normalized_name"],
+                condition=Q(owner_type="DEPARTMENT"),
+                name="tags_tag_department_type_name_uniq",
+            ),
+            # Exactly one owner, matching owner_type.
             models.CheckConstraint(
-                condition=Q(owner_type="TEACHER", teacher__isnull=False),
-                name="tags_tag_teacher_owner_ck",
+                condition=Q(
+                    owner_type="TEACHER", teacher__isnull=False, department=None
+                )
+                | (Q(owner_type="DEPARTMENT", teacher=None) & ~Q(department=None)),
+                name="tags_tag_owner_ck",
             ),
             models.CheckConstraint(
                 condition=Q(tag_type__in=["SUBJECT", "UNIT"]),

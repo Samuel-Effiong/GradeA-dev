@@ -162,6 +162,15 @@ ALLOWED_KEYS = frozenset(
         # answered (approve, decline or withdraw).
         "blocks",
         "decision",
+        # Epic E2: a recomputed stored final grade, a course's category ids
+        # and weights (never names), and a category template's id, owner
+        # type and what happened to it.
+        "final_grade",
+        "category_ids",
+        "weight_percents",
+        "template_id",
+        "owner_type",
+        "change",
         # On a credit request's "granted" event `blocks` is what the teacher
         # was given; this keeps what they asked for (beta, 2026-11-30).
         "requested_blocks",
@@ -175,6 +184,23 @@ ALLOWED_KEYS = frozenset(
         "had_admin_lock",
         "had_login_lock",
         "cleared_failed_attempts",
+        # Epic F1: departments. Ids, counts and a switch only, never names.
+        "member_count",
+        "member_ids",
+        "member_ids_truncated",
+        "delete_choice",
+        "target_department_id",
+        "teacher_id",
+        "can_edit",
+        # D/F2: the tag a merge kept (an id).
+        "kept_tag_id",
+        # D/F2 S1: a lesson's version and the lesson it was copied from.
+        "version",
+        "source_lesson_id",
+        # D/F2 S9: the version number a restore took (a number).
+        "restored_from",
+        # D/F2 S7: which way a library copy went (a fixed word: IN or OUT).
+        "direction",
     }
 )
 
@@ -182,7 +208,7 @@ MAX_KEYS = 20
 MAX_STRING = 128
 MAX_LIST_ITEMS = 50
 MAX_ITEM_STRING = 64
-MAX_BYTES = 2048
+MAX_BYTES = 4096
 MAX_MAP_LABEL = 32
 
 # Keys whose value is a flat object of short labels -> numbers (no text, no
@@ -360,17 +386,20 @@ METADATA_ALLOWLIST = {
     AuditAction.ASSIGNMENT_CREATE: frozenset({"course_id", "session_id"}),
     AuditAction.ASSIGNMENT_UPDATE: frozenset({"course_id", "changed_fields"}),
     AuditAction.ASSIGNMENT_DELETE: frozenset({"course_id"}),
+    # Epic E2: assignment_id is the SOURCE (the target is the copy).
     AuditAction.ASSIGNMENT_COPY: frozenset(
-        {"course_id", "session_id", "source", "item_count"}
+        {"course_id", "session_id", "source", "item_count", "assignment_id"}
     ),
-    AuditAction.LESSON_CREATE: frozenset(),
-    AuditAction.LESSON_UPDATE: frozenset(),
-    AuditAction.LESSON_DELETE: frozenset(),
+    AuditAction.LESSON_CREATE: frozenset({"source", "version"}),
+    AuditAction.LESSON_UPDATE: frozenset({"version", "fields", "restored_from"}),
+    AuditAction.LESSON_DELETE: frozenset({"version"}),
+    AuditAction.LESSON_COPY: frozenset({"source_lesson_id"}),
     # Epic C1: ids, counts and the type label only. A tag's name is text a
     # teacher wrote, so neither a create nor a rename records it.
     AuditAction.TAG_CREATE: frozenset({"tag_type"}),
     AuditAction.TAG_RENAME: frozenset({"tag_type"}),
     AuditAction.TAG_DELETE: frozenset({"tag_type", "affected_count"}),
+    AuditAction.TAG_MERGE: frozenset({"tag_type", "affected_count", "kept_tag_id"}),
     AuditAction.ASSIGNMENT_TAGS_SET: frozenset({"course_id"}),
     AuditAction.ROSTER_CHANGE: frozenset(
         {
@@ -416,13 +445,26 @@ METADATA_ALLOWLIST = {
         {"blocks", "requested_blocks", "license_id", "decision", "reason_label"}
     ),
     AuditAction.DEPARTMENT_CREATE: frozenset(),
-    AuditAction.DEPARTMENT_UPDATE: frozenset(),
-    AuditAction.DEPARTMENT_DELETE: frozenset(),
-    AuditAction.DEPARTMENT_MEMBER_ADD: frozenset(),
-    AuditAction.DEPARTMENT_MEMBER_REMOVE: frozenset(),
-    AuditAction.LIBRARY_ADD: frozenset(),
-    AuditAction.LIBRARY_EDIT: frozenset(),
-    AuditAction.LIBRARY_COPY: frozenset(),
+    AuditAction.DEPARTMENT_UPDATE: frozenset({"changed_fields"}),
+    # Epic F1: one event for the whole delete (FR-A-01); member_ids is capped
+    # at 50 by the caller and member_ids_truncated says so.
+    AuditAction.DEPARTMENT_DELETE: frozenset(
+        {
+            "member_count",
+            "member_ids",
+            "member_ids_truncated",
+            "item_count",
+            "delete_choice",
+            "target_department_id",
+        }
+    ),
+    AuditAction.DEPARTMENT_MEMBER_ADD: frozenset({"teacher_id", "source"}),
+    AuditAction.DEPARTMENT_MEMBER_REMOVE: frozenset({"teacher_id", "source"}),
+    # D/F2 S7: ids, the version and changed field names; never a title or text.
+    AuditAction.LIBRARY_ADD: frozenset({"assignment_id", "version"}),
+    AuditAction.LIBRARY_EDIT: frozenset({"version", "fields"}),
+    AuditAction.LIBRARY_COPY: frozenset({"direction", "assignment_id", "course_id"}),
+    AuditAction.LIBRARY_DELETE: frozenset({"version"}),
     # H-194: plus the summary keys, for the summary an anonymous admin-route
     # flood leaves when the global cap suppresses its refusals.
     AuditAction.ADMIN_ACTION: frozenset(
@@ -473,8 +515,16 @@ METADATA_ALLOWLIST = {
         {"deleted_general", "deleted_student_record", "deleted_financial", "scrubbed"}
     ),
     AuditAction.GRADE_CHANGE: frozenset(
-        {"assignment_id", "student_id", "changed_fields", "source"}
+        {"assignment_id", "student_id", "changed_fields", "source", "course_id"}
     ),
+    # Epic E2 (A1-A4): ids and counts only; category and template names
+    # never reach the trail.
+    AuditAction.GRADE_CATEGORIES_CHANGE: frozenset({"course_id", "item_count"}),
+    AuditAction.CATEGORY_TEMPLATE_CHANGE: frozenset(
+        {"template_id", "owner_type", "item_count", "change"}
+    ),
+    AuditAction.WORK_EXCUSED: frozenset({"assignment_id", "student_id", "course_id"}),
+    AuditAction.EXCUSE_REMOVED: frozenset({"assignment_id", "student_id", "course_id"}),
     # license_id: the licence an escalated or manually closed Stripe-change
     # intent belongs to (the event's target is the intent).
     AuditAction.SUBSCRIPTION_CHANGE: frozenset(
@@ -515,9 +565,13 @@ BEFORE_AFTER_ALLOWLIST = {
             "hold_sweep_margin_minutes",
         }
     ),
+    # Epic E2: a recomputed final grade (classrooms.grade_categories
+    # .recalculate_course) records its stored value before and after.
     # Plus a teacher's per-question edit (owner 2026-12-02, Q4 = B): the
     # changed questions only, number -> score (`history.add_change`).
-    AuditAction.GRADE_CHANGE: _GRADE_FIELDS | {"question_scores"},
+    AuditAction.GRADE_CHANGE: _GRADE_FIELDS | {"final_grade", "question_scores"},
+    # Epic E2 (A1): a course's category ids and weights, in order.
+    AuditAction.GRADE_CATEGORIES_CHANGE: frozenset({"category_ids", "weight_percents"}),
     # AI grading's own before/after (SM note 2): the same grade fields, on
     # the one GRADING_COMPLETED event, with no GRADE_CHANGE beside it. Not
     # question_scores: a grading run writes every question at once, and its
@@ -530,7 +584,15 @@ BEFORE_AFTER_ALLOWLIST = {
     # Not token_epoch (SM note 1): logout, password change and reset have
     # their own events, and it would add a second event to each of them.
     AuditAction.PERMISSION_CHANGE: frozenset(
-        {"user_type", "is_active", "is_staff", "is_superuser", "school_id"}
+        {
+            "user_type",
+            "is_active",
+            "is_staff",
+            "is_superuser",
+            "school_id",
+            # Epic F1: a department member's edit switch.
+            "can_edit",
+        }
     ),
     AuditAction.SUBSCRIPTION_CHANGE: frozenset(
         {

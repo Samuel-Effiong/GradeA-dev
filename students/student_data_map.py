@@ -186,6 +186,11 @@ STUDENT_DATA_MAP = {
     ("billing.SchoolCreditAllocation", "user"): _staff("Teacher on a license"),
     ("billing.UserSubscription", "user"): _staff("Teacher subscription"),
     ("classrooms.Course", "teacher"): _staff("Course owner"),
+    ("departments.Department", "created_by_id"): _staff("School admin who created it"),
+    ("departments.DepartmentMembership", "teacher"): _staff("Teacher in a department"),
+    ("departments.DepartmentMembership", "added_by_id"): _staff(
+        "School admin who placed the teacher"
+    ),
     ("classrooms.Session", "teacher"): _staff("Session owner"),
     ("classrooms.Session", "created_by"): _staff("Session creator"),
     ("dashboard.TeacherInactivityAlertState", "teacher"): _staff(
@@ -200,10 +205,43 @@ STUDENT_DATA_MAP = {
     ("students.ErasedStudentRecord", "erased_by_id"): _staff(
         "The admin or teacher who erased a student"
     ),
+    # Epic E2: a teacher's excuse of one student from one assignment.
+    # Deleted with the student (a teacher's erasure: in their courses). Not
+    # exported: an export file name is owner-approved wording, and the
+    # excuse's effect is already in the exported final grade (NOTES §E2).
+    ("students.ExcusedWork", "student"): Entry(
+        Role.DELETE,
+        "Assignments a teacher excused the student from",
+        # Owner 2026-11-19: exported as excused-work.json.
+        export=True,
+        course_scoped=True,
+    ),
+    ("students.ExcusedWork", "excused_by"): _staff("Teacher who excused the work"),
+    # Epic E2: category templates belong to a teacher or a school.
+    ("classrooms.CategoryTemplate", "teacher"): _staff("Category template owner"),
+    ("classrooms.CategoryTemplate", "created_by_id"): _staff(
+        "Teacher or school admin who made the category template"
+    ),
     # SM R1: tags are teacher-only (Epic C1).
     ("tags.Tag", "teacher"): _staff("Tag owner"),
     ("tags.Tag", "created_by_id"): _staff(
         "Teacher who made the tag (empty for backfilled tags)"
+    ),
+    # D/F2: lessons belong to a teacher or a department, never a student.
+    ("lessons.Lesson", "teacher"): _staff("Lesson owner"),
+    ("lessons.Lesson", "created_by_id"): _staff("Teacher who made the lesson"),
+    ("lessons.Lesson", "last_edited_by_id"): _staff(
+        "Teacher who last edited the lesson"
+    ),
+    ("lessons.LessonVersion", "editor"): _staff(
+        "Teacher who saved a kept lesson version"
+    ),
+    # D/F2 S7: the shared library belongs to a department.
+    ("library.LibraryEntry", "added_by_id"): _staff(
+        "Teacher or school admin who added the library assignment"
+    ),
+    ("library.LibraryEntry", "last_edited_by_id"): _staff(
+        "Teacher or school admin who last edited the library assignment"
     ),
 }
 

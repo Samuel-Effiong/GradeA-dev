@@ -93,6 +93,7 @@ from users.mixins import UserCacheMixin
 from users.models import UserTypes
 from users.permissions import HasCreditBalance
 
+from . import category_fields
 from .file_uploads import sha256_of_uploaded_file, upload_assignment_file
 from .models import (  # Rubric
     Assignment,
@@ -487,6 +488,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             status=assignment_status,
             due_date=due_date,
             auto_grade_on_due_date=auto_grade_on_due_date,
+            **category_fields.picked(serializer.validated_data),
         )
 
         emit(
@@ -567,6 +569,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             status=assignment_status,
             due_date=due_date,
             auto_grade_on_due_date=auto_grade_on_due_date,
+            **category_fields.picked(serializer.validated_data),
         )
 
         emit(
@@ -665,8 +668,14 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         serializer.is_valid(raise_exception=True)
         raw_input = serializer.validated_data.get("raw_input")
         topic = serializer.validated_data.get("topic")
+        # Epic E2: saved on both branches (the extraction save below does not
+        # carry them).
+        picked = category_fields.picked(serializer.validated_data)
 
         if raw_input:
+            if picked:
+                category_fields.apply(instance, picked)
+                instance.save(update_fields=[*picked, "updated_at"])
             if not HasCreditBalance().has_permission(request, self):
                 raise PermissionDenied(
                     "Insufficient credits to re-process this assignment edit."
@@ -704,6 +713,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             instance.auto_grade_on_due_date = serializer.validated_data.get(
                 "auto_grade_on_due_date", instance.auto_grade_on_due_date
             )
+            category_fields.apply(instance, picked)
 
             instance.save()
 
@@ -776,6 +786,9 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         instance.due_date = serializer.validated_data.get("due_date", instance.due_date)
         instance.auto_grade_on_due_date = serializer.validated_data.get(
             "auto_grade_on_due_date", instance.auto_grade_on_due_date
+        )
+        category_fields.apply(
+            instance, category_fields.picked(serializer.validated_data)
         )
         instance.save()
 
@@ -968,6 +981,11 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         else:
             topic = None
 
+        # Epic E2 (Q3): the category, checked before any file is charged.
+        category = category_fields.resolve_upload_category(
+            course, request.data.get("category")
+        )
+
         # Access files using request.FILES
         files = request.FILES.getlist("assignments")
 
@@ -1021,6 +1039,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                         prompt_text,
                         course=course,
                         topic=topic,
+                        **({"category": category} if category else {}),
                         sha256=sha256_of_uploaded_file(uploaded_file),
                     )
 
@@ -1147,6 +1166,11 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         else:
             topic = None
 
+        # Epic E2 (Q3): the category, checked before any file is charged.
+        category = category_fields.resolve_upload_category(
+            course, request.data.get("category")
+        )
+
         # Access files using request.FILES
         files = request.FILES.getlist("assignments")
 
@@ -1250,7 +1274,10 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 )
                 door_file.attach(
                     processing_task,
-                    relaunch={"topic_id": str(topic.id) if topic else None},
+                    relaunch={
+                        "topic_id": str(topic.id) if topic else None,
+                        **({"category_id": str(category.id)} if category else {}),
+                    },
                 )
             file_payload = door_file.payload()
             if not door.hold(processing_task, estimates.get(item_index - 1)):
@@ -1279,6 +1306,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 file_payload=file_payload,
                 prompt_text=prompt_text,
                 file_name=uploaded_file.name,
+                **({"category_id": str(category.id)} if category else {}),
             )
             tasks_data.append(
                 batch_entry(
@@ -1771,6 +1799,8 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             # H-158: a draft stored before that row may hold a repeat.
             self._number_draft_questions_in_order(assignment_data, "draft save")
             assignment_data["course"] = str(course.id)
+            # Epic E2: kept out of the JSON snapshot; set on the saved row.
+            picked = category_fields.pop(save_serializer.validated_data)
 
             for field, value in save_serializer.validated_data.items():
                 if field == "topic":
@@ -1792,6 +1822,9 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             assignment_serializer = AssignmentSerializer(data=assignment_data)
             assignment_serializer.is_valid(raise_exception=True)
             assignment = assignment_serializer.save()
+            if picked:
+                category_fields.apply(assignment, picked)
+                assignment.save(update_fields=[*picked, "updated_at"])
 
             draft_message.assignment = assignment
             draft_message.assignment_snapshot = assignment_data
@@ -1938,6 +1971,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         summary="Publish all graded submissions for an assignment",
         description="Release grades and feedback for all submissions that have been graded. "
         "Ungraded submissions are ignored.",
+        request=None,
         responses={200: PublishAllGradesResponseSerializer},
     )
     @action(

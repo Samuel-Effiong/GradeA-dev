@@ -487,8 +487,9 @@ The module is honest about its own uncertainty: *"'Weekly Course Summary' is map
 
 ```python
 frozenset({"Weekly Course Summary", "Schooladmin Custom AI Prompt",
-           "Weekly School Admin Summary"})
+           "Weekly School Admin Summary", "Lesson Generation"})
 ```
+"Lesson Generation" (D/F2 S4, owner Q13 A3): an admin creates department lessons with AI on their own allocation.
 ([access_control.py:126-133](../../billing/access_control.py#L126-L133))
 
 **A trap worth knowing:** *"Every AI-processor call site whose caller passes a `SCHOOL_ADMIN` user … must have its `feature=` string listed here, **or it is unconditionally blocked for every school admin regardless of plan/credits** — this bit the schooladmin custom-AI-prompt dashboard feature before 'Schooladmin Custom AI Prompt' was added below."*

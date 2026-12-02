@@ -46,6 +46,10 @@ from billing.errors import (
     INSUFFICIENT_CREDITS_INDIVIDUAL_MESSAGE,
     INSUFFICIENT_CREDITS_MESSAGE,
 )
+from departments import wording as dept_wording
+from lessons import wording as lesson_wording
+from library import wording as library_wording
+from tags import wording as tag_wording
 
 #: The keys a coded body adds next to "error". The renderer hides them from
 #: the display message (users/renderers.py).
@@ -176,6 +180,8 @@ NO_REMEDIATION = ""
 #: remediation. The student route keeps the spec's remediation. The upload
 #: quote routes reuse both names, so keep them stable.
 REQUEST_VARIANT = "request"
+#: D/F2 S2: FILE_TYPE_UNSUPPORTED on a lesson upload (W3).
+LESSON_VARIANT = "lesson"
 REQUEST_TOO_LARGE_REMEDIATION = "Upload fewer files at a time, then try again."
 
 
@@ -215,6 +221,10 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         retryable=False,
         params=_FILE | {"detected_type", "accepted_types"},
         defaults={"accepted_types": ACCEPTED_FILE_TYPES},
+        # D/F2 S2: a lesson upload takes PDF and Word, not images. W3
+        # (owner-approved 2026-11-28) says it whole, so the raiser passes
+        # remediation=NO_REMEDIATION with this variant.
+        alternative_messages={LESSON_VARIANT: lesson_wording.FILE_TYPE_UNSUPPORTED},
     ),
     ReasonCode.FILE_TOO_LARGE: ReasonSpec(
         ErrorClass.USER,
@@ -469,6 +479,16 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         retryable=False,
         params=_FILE,
     ),
+    # D/F2 S2: a lesson file with no readable text, a scan or a photo (W5,
+    # owner-approved 2026-11-28). Lesson upload never reads with AI
+    # (BE-D-03), so there is nothing else to try; the message says what to do.
+    ReasonCode.LESSON_FILE_NO_TEXT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_422_UNPROCESSABLE_ENTITY,
+        lesson_wording.FILE_NO_TEXT,
+        "",
+        retryable=False,
+    ),
     # D1. Roster import: the whole request (the import doesn't start).
     ReasonCode.ROSTER_NO_INPUT: ReasonSpec(
         ErrorClass.USER,
@@ -673,7 +693,7 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
     ReasonCode.TAG_CHANGED_SINCE_CHECK: ReasonSpec(
         ErrorClass.VALIDATION,
         status.HTTP_409_CONFLICT,
-        "This tag's assignments changed since you checked. Review the new "
+        "The items with this tag changed since you checked. Review the new "
         "count and try again.",
         "",
         retryable=True,
@@ -698,6 +718,178 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "An assignment can have up to 50 tags.",
         "",
         retryable=False,
+    ),
+    # Epic F1 departments (owner-approved wording W1-W6, W13, 2026-11-19; the
+    # texts live in departments/wording.py). Remediation stays empty: each
+    # message already says what to do.
+    ReasonCode.DEPARTMENT_NAME_TAKEN: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        dept_wording.NAME_TAKEN,
+        "",
+        retryable=False,
+        params=frozenset({"name"}),
+    ),
+    ReasonCode.DEPARTMENT_NAME_INVALID: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        dept_wording.NAME_INVALID,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.DEPARTMENT_ALREADY_MEMBER: _item_spec(dept_wording.ALREADY_MEMBER, ""),
+    ReasonCode.DEPARTMENT_CONTENT_CHOICE_REQUIRED: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_409_CONFLICT,
+        dept_wording.CONTENT_CHOICE_REQUIRED,
+        "",
+        retryable=False,
+        params=frozenset({"item_count"}),
+    ),
+    ReasonCode.DEPARTMENT_REASSIGN_TARGET_INVALID: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        dept_wording.REASSIGN_TARGET_INVALID,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.DEPARTMENT_TOO_MANY_TEACHERS: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_409_CONFLICT,
+        dept_wording.TOO_MANY_TEACHERS,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.DEPARTMENT_BATCH_TOO_LARGE: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        dept_wording.BATCH_TOO_LARGE,
+        "",
+        retryable=False,
+    ),
+    # D/F2. W10 was approved with F1 (departments/wording.py); T1-T3
+    # owner-approved 2026-11-30 (tags/wording.py).
+    ReasonCode.DEPARTMENT_EDIT_RESTRICTED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        dept_wording.EDITING_OFF,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.DEPARTMENT_TAG_NAME_TAKEN: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.DEPARTMENT_NAME_TAKEN,
+        "",
+        retryable=False,
+        params=frozenset({"tag_type", "name"}),
+    ),
+    ReasonCode.TAG_MERGE_SAME: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.MERGE_SAME,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.TAG_MERGE_TYPE_MISMATCH: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.MERGE_TYPE_MISMATCH,
+        "",
+        retryable=False,
+    ),
+    # D/F2 S1, the lesson core. W6, W7 and W15 owner-approved 2026-11-28;
+    # L1 (too large) and L2 (too many tags) approved 2026-11-30 (lessons/wording.py).
+    ReasonCode.LESSON_EDIT_CONFLICT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_412_PRECONDITION_FAILED,
+        lesson_wording.EDIT_CONFLICT,
+        "",
+        retryable=False,
+        params=frozenset({"name", "time", "version"}),
+    ),
+    ReasonCode.LESSON_VERSION_REQUIRED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_428_PRECONDITION_REQUIRED,
+        lesson_wording.VERSION_REQUIRED,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LESSON_LIMIT_REACHED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        lesson_wording.LIMIT_REACHED,
+        "",
+        retryable=False,
+        params=frozenset({"limit"}),
+    ),
+    ReasonCode.LESSON_TOO_LARGE: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        lesson_wording.TOO_LARGE,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LESSON_TOO_MANY_TAGS: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        lesson_wording.TOO_MANY_TAGS,
+        "",
+        retryable=False,
+    ),
+    # S6, Q11 B: L3, owner-approved 2026-11-30.
+    ReasonCode.LESSON_DELETE_NOT_ALLOWED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        lesson_wording.DELETE_NOT_ALLOWED,
+        "",
+        retryable=False,
+    ),
+    # D/F2 S7, the shared library. W8 and W15 owner-approved 2026-11-28,
+    # LB1-LB4 on 2026-11-30 (library/wording.py).
+    ReasonCode.LIBRARY_EDIT_CONFLICT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_412_PRECONDITION_FAILED,
+        library_wording.EDIT_CONFLICT,
+        "",
+        retryable=False,
+        params=frozenset({"name", "time", "version"}),
+    ),
+    ReasonCode.LIBRARY_VERSION_REQUIRED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_428_PRECONDITION_REQUIRED,
+        library_wording.VERSION_REQUIRED,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LIBRARY_DELETE_NOT_ALLOWED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        library_wording.DELETE_NOT_ALLOWED,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LIBRARY_ADMIN_MAY_NOT_ADD: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        library_wording.ADMIN_MAY_NOT_ADD,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LIBRARY_ADMIN_MAY_NOT_EDIT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_403_FORBIDDEN,
+        library_wording.ADMIN_MAY_NOT_EDIT,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.LIBRARY_LIMIT_REACHED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        library_wording.LIMIT_REACHED,
+        "",
+        retryable=False,
+        params=frozenset({"limit"}),
     ),
     # Upload quote (plan rev 3 section 3). Wording APPROVED by the owner,
     # 2026-11-20 (docs/evidence/upload-quotes/WORDING.md). None names a file.

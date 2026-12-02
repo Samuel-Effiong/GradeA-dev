@@ -2434,6 +2434,7 @@ FEATURE_TO_ANALYTICS_FIELD = {
     "Grading Assignment": "credits_used_grading",
     "Assignment Extraction": "credits_used_creation",
     "Assignment Generation": "credits_used_creation",
+    "Lesson Generation": "credits_used_creation",
     "Formatted Grade": "credits_used_feedback",
     "Student Summary": "credits_used_feedback",
 }

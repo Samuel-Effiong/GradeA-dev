@@ -190,6 +190,7 @@ class CallKind(models.TextChoices):
 
     ASSIGNMENT_EXTRACTION = "assignment_extraction", "Assignment extraction"
     ASSIGNMENT_GENERATION = "assignment_generation", "Assignment generation"
+    LESSON_GENERATION = "lesson_generation", "Lesson generation"
     FORMATTING = "formatting", "Feedback wording"
     STUDENT_SUMMARY = "student_summary", "Student summary"
     WEEKLY_COURSE_SUMMARY = "weekly_course_summary", "Weekly course summary"
@@ -204,6 +205,7 @@ class CallTaskType(models.TextChoices):
     EXTRACT_ANSWER = "extract_answer", "extract_answer"
     GRADE_ASSIGNMENT = "grade_assignment", "grade_assignment"
     GENERATE_ASSIGNMENT = "generate_assignment", "generate_assignment"
+    GENERATE_LESSON = "generate_lesson", "generate_lesson"
     FORMATTED_GRADE = "formatted_grade", "formatted_grade"
     STUDENT_SUMMARY = "student_summary", "student_summary"
     WEEKLY_COURSE_SUMMARY = "weekly_course_summary", "weekly_course_summary"
@@ -219,6 +221,7 @@ class CallFeature(models.TextChoices):
     ANSWER_EXTRACTION = "Answer Extraction", "Answer Extraction"
     GRADING_ASSIGNMENT = "Grading Assignment", "Grading Assignment"
     ASSIGNMENT_GENERATION = "Assignment Generation", "Assignment Generation"
+    LESSON_GENERATION = "Lesson Generation", "Lesson Generation"
     FORMATTED_GRADE = "Formatted Grade", "Formatted Grade"
     STUDENT_SUMMARY = "Student Summary", "Student Summary"
     WEEKLY_COURSE_SUMMARY = "Weekly Course Summary", "Weekly Course Summary"

@@ -74,11 +74,59 @@ CONCEALED_ROUTES = frozenset(
         # Epic C1: while TAGS_ENABLED is off (as under the test runner) the tag routes
         # answer everyone as an unknown URL does (tags/views.py; SM ruling 1).
         "tag-list",
+        # Epic F1: while DEPARTMENTS_ENABLED is off (as under the test runner)
+        # the department routes answer everyone as an unknown URL does.
+        "departments-admin-list",
+        "departments-admin-detail",
+        "departments-admin-members",
+        "departments-admin-member-detail",
         "tag-detail",
         "assignment-tags",
+        # D/F2 C2: tag merge and department tags, dark the same way (department
+        # tags need TAGS_ENABLED and DEPARTMENTS_ENABLED both on).
+        "tag-merge",
+        "department-tag-list",
+        "department-tag-detail",
+        "department-tag-merge",
+        "admin-department-tag-list",
+        "admin-department-tag-detail",
+        "admin-department-tag-merge",
+        # D/F2 S1: lessons are dark under the test runner (LESSONS_ENABLED).
+        "lesson-detail",
+        "lesson-copy",
+        "lesson-upload",
+        # D/F2 S6: department lessons (LESSONS_ENABLED and DEPARTMENTS_ENABLED).
+        "department-lesson-upload",
+        "admin-department-lesson-upload",
+        "admin-department-lesson-detail",
+        # D/F2 S9: version restore (dark like the lesson routes).
+        "lesson-version-restore",
+        "admin-department-lesson-version-restore",
+        # D/F2 S4: create a lesson with AI, dark the same way.
+        "lesson-generate-estimate",
+        "lesson-generate",
+        "admin-department-lesson-generate",
+        # D/F2 S7: the shared library is dark until DEPARTMENTS_ENABLED.
+        "department-library-list",
+        "department-library-copy-in",
+        "department-library-detail",
+        "library-copy-out",
+        "admin-department-library-list",
+        "admin-department-library-detail",
         # NFR-CMP-04: while STUDENT_DATA_TOOLS_ENABLED is off (test runner)
         # the erasure route answers everyone as an unknown URL does.
         "student-data-erase",
+        # Epic E2: while GRADE_CATEGORIES_ENABLED / ASSIGNMENT_COPY_ENABLED
+        # are off (the default) these answer everyone as an unknown URL does
+        # (classrooms/views_grade_categories.py, assignments/views_copy.py).
+        "course-categories",
+        "course-categories-preview",
+        "course-grading-policy",
+        "assignment-excused",
+        "category-template-list",
+        "category-template-detail",
+        "assignment-copy",
+        "assignment-bulk-copy",
         # Upload quote: while UPLOAD_QUOTES_ENABLED is off (not the default; the
         # test runner's) the quote routes answer everyone as an unknown URL does.
         "upload-quotes-collection",

@@ -400,6 +400,9 @@ INSTALLED_APPS = [
     "billing",
     "audit",
     "tags",
+    "departments",
+    "lessons",
+    "library",
     "django_celery_results",
     "django_celery_beat",
     # Third-party packages
@@ -1037,6 +1040,13 @@ CELERY_BEAT_SCHEDULE = {
         "task": "students.tasks.purge_kept_uploads",
         "schedule": crontab(minute=15),
     },
+    # Epic E2 automatic go-live (owner 2026-11-19): runs the missing-work
+    # recompute once, the first time GRADE_CATEGORIES_ENABLED is on; every
+    # later tick is one read (classrooms/missing_work_go_live.py).
+    "e2-missing-work-go-live-hourly": {
+        "task": "classrooms.tasks.run_missing_work_go_live",
+        "schedule": crontab(minute=25),
+    },
     # Upload quote: expire open quotes, delete their files, drop old rows.
     "purge-upload-quotes": {
         "task": "students.tasks.purge_upload_quotes",
@@ -1257,6 +1267,7 @@ BEAT_HEALTH_EXPECTATIONS = {
     ),
     "sweep-stale-stripe-events": (timedelta(hours=1), timedelta(hours=3)),
     "sweep-missing-receipt-urls": (timedelta(hours=1), timedelta(hours=3)),
+    "e2-missing-work-go-live-hourly": (timedelta(hours=1), timedelta(hours=3)),
     "escalate-stale-licence-stripe-intents": (
         timedelta(minutes=5),
         timedelta(minutes=30),
@@ -1638,12 +1649,44 @@ EXPOSE_CLIENT_DIAGNOSTICS = env.bool("EXPOSE_CLIENT_DIAGNOSTICS", default=False)
 # field. The backfill command does not depend on it.
 TAGS_ENABLED = env.bool("TAGS_ENABLED", default=not _RUNNING_TESTS)
 
+# Epic F1: departments (plan docs/evidence/epic-f1/STEP0_PLAN.md). On by
+# default (owner rule, 2026-11-18); off only under the test runner, where tests
+# turn it on themselves. Set DEPARTMENTS_ENABLED=false on a server to turn it
+# off: the routes then answer exactly as an unknown URL does.
+DEPARTMENTS_ENABLED = env.bool("DEPARTMENTS_ENABLED", default=not _RUNNING_TESTS)
+
+# D/F2: lessons (docs/evidence/epic-d-f2/STEP0_PLAN.md). On by default (owner
+# rule: features default on, 2026-11-28); off only under the test runner,
+# where tests turn it on themselves. Set LESSONS_ENABLED=false on a server to
+# turn it off: the lesson routes then answer exactly as an unknown URL does.
+LESSONS_ENABLED = env.bool("LESSONS_ENABLED", default=not _RUNNING_TESTS)
+# Q18 (owner, 2026-11-28): lessons one teacher (or one department) may hold.
+LESSONS_PER_OWNER_LIMIT = env.int("LESSONS_PER_OWNER_LIMIT", default=2000)
+
 # NFR-CMP-04: a student's data export and erasure. On by default (owner,
 # 2026-11-18); off only under the test runner, where tests turn it on
 # themselves. Set STUDENT_DATA_TOOLS_ENABLED=false on a server to turn it
 # off: the routes then answer exactly as an unknown URL does.
 STUDENT_DATA_TOOLS_ENABLED = env.bool(
     "STUDENT_DATA_TOOLS_ENABLED", default=not _RUNNING_TESTS
+)
+
+# Epic E2: grade categories, relative weights, excused and missing work
+# (plan docs/evidence/epic-e2/STEP0_PLAN.md). On by default (owner
+# 2026-11-19); off under tests unless a test turns it on. Set it false to
+# go back: grades use the old formula, the category routes answer as an
+# unknown URL does, and assignment and course responses carry no new field.
+# The first time it is on, the hourly go-live task recomputes missing work once
+# (classrooms.missing_work_go_live).
+GRADE_CATEGORIES_ENABLED = env.bool(
+    "GRADE_CATEGORIES_ENABLED", default=not _RUNNING_TESTS
+)
+
+# Epic E2: single and bulk assignment copy. On by default (owner 2026-11-19);
+# off under tests unless a test turns it on. Set it false and the copy routes
+# answer as an unknown URL does.
+ASSIGNMENT_COPY_ENABLED = env.bool(
+    "ASSIGNMENT_COPY_ENABLED", default=not _RUNNING_TESTS
 )
 
 MAILERLITE_API_KEY = env.str("MAILERLITE_API_KEY", default="")

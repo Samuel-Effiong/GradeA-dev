@@ -1,11 +1,19 @@
 from rest_framework import serializers
 
+from departments import wording
+
 from .models import AuditEvent
 
 _TARGET_LABEL = {
     "CustomUser": "User account",
+    # Epic F1: labels pending owner approval (W7, W8).
+    "Department": wording.TARGET_LABEL_DEPARTMENT,
+    "DepartmentMembership": wording.TARGET_LABEL_MEMBER,
     "StudentSubmission": "Student submission",
     "Assignment": "Assignment",
+    # D/F2: W16, owner-approved 2026-11-28.
+    "Lesson": "Lesson",
+    "LibraryEntry": "Library assignment",
     "AuditEvent": "Audit event",
     "Course": "Course",
     "School": "School",
@@ -59,7 +67,8 @@ _TARGET_LABEL = {
     "StudentCourseViewSet": "Student enrollment",
     "StudentSubmissionViewSet": "Student submission",
     "TaskViewSet": "Task",
-    "CourseCategoryViewSet": "Course category",
+    # Epic E2: the words of the approved label A2 ("Category template changed").
+    "CategoryTemplate": "Category template",
     "StudentAdminDashboardView": "Student dashboard",
     "TeacherAdminDashboardView": "Teacher dashboard",
 }
