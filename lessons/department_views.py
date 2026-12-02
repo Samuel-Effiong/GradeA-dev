@@ -61,17 +61,18 @@ class _ListBase(DepartmentLessonsDark, GenericAPIView):
         return Response(data)
 
 
-LIST_DOC = extend_schema(
-    tags=[docs.TAG],
-    summary="List a department's lessons",
-    description="The department's published lessons and your own drafts, "
-    "most recently edited first. Rows have no content.",
-    responses={
-        200: LessonListSerializer(many=True),
-        403: docs.FORBIDDEN,
-        404: docs.NOT_FOUND,
-    },
-)
+def _list_doc(tag, audience):
+    return extend_schema(
+        tags=[tag],
+        summary=f"List a department's lessons ({audience})",
+        description="The department's published lessons and your own drafts, "
+        "most recently edited first. Rows have no content.",
+        responses={
+            200: LessonListSerializer(many=True),
+            403: docs.FORBIDDEN,
+            404: docs.NOT_FOUND,
+        },
+    )
 
 
 class DepartmentLessonListView(_ListBase):
@@ -80,7 +81,7 @@ class DepartmentLessonListView(_ListBase):
     def department(self, request, department_id):
         return access.member_department(request.user, department_id)
 
-    @LIST_DOC
+    @_list_doc(docs.MEMBER_TAG, "member")
     def get(self, request, department_id):
         return super().get(request, department_id)
 
@@ -91,15 +92,15 @@ class AdminDepartmentLessonListView(_ListBase):
     def department(self, request, department_id):
         return access.admin_lesson_department(request.user, department_id)
 
-    @LIST_DOC
+    @_list_doc(docs.ADMIN_TAG, "school admin")
     def get(self, request, department_id):
         return super().get(request, department_id)
 
 
-def _upload_doc(summary):
+def _upload_doc(tag, summary):
     """The upload's schema, plus the department's 404."""
     return extend_schema(
-        tags=[docs.TAG],
+        tags=[tag],
         summary=summary,
         description="As POST /lessons/upload, but the draft belongs to the "
         "department. 403 also for DEPARTMENT_EDIT_RESTRICTED (editing off).",
@@ -128,7 +129,7 @@ class DepartmentLessonUploadView(DepartmentLessonsDark, LessonUploadView):
     def lesson_owner(self, request, **kwargs):
         return access.member_department(request.user, kwargs["department_id"])
 
-    @_upload_doc("Upload a lesson file into a department")
+    @_upload_doc(docs.MEMBER_TAG, "Upload a lesson file into a department (member)")
     def post(self, request, **kwargs):
         return super().post(request, **kwargs)
 
@@ -140,7 +141,9 @@ class AdminDepartmentLessonUploadView(DepartmentLessonsDark, LessonUploadView):
     def lesson_owner(self, request, **kwargs):
         return access.admin_lesson_department(request.user, kwargs["department_id"])
 
-    @_upload_doc("Upload a lesson file into a department (school admin)")
+    @_upload_doc(
+        docs.ADMIN_TAG, "Upload a lesson file into a department (school admin)"
+    )
     def post(self, request, **kwargs):
         return super().post(request, **kwargs)
 
@@ -164,7 +167,7 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
         return found
 
     @extend_schema(
-        tags=[docs.TAG],
+        tags=[docs.ADMIN_TAG],
         summary="Read a department lesson (school admin)",
         description=(
             "One lesson of a department in the admin's own school, with its "
@@ -178,7 +181,7 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
         return _with_etag(self.lesson(request, department_id, pk))
 
     @extend_schema(
-        tags=[docs.TAG],
+        tags=[docs.ADMIN_TAG],
         summary="Save a department lesson (school admin)",
         description=(
             "Saves the given fields of a department lesson. Send If-Match with "
@@ -204,7 +207,7 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
         return save_from_request(request, self.lesson(request, department_id, pk))
 
     @extend_schema(
-        tags=[docs.TAG],
+        tags=[docs.ADMIN_TAG],
         summary="Delete a department lesson (school admin)",
         description=(
             "Deletes a department lesson of the admin's own school and its tag "
@@ -236,7 +239,9 @@ class AdminDepartmentLessonVersionListView(
     # The admin\'s permission in place of the base view\'s IsTeacher.
     permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
 
-    @docs.version_list_doc("List a department lesson's versions (school admin)")
+    @docs.version_list_doc(
+        docs.ADMIN_TAG, "List a department lesson's versions (school admin)"
+    )
     def get(self, request, **kwargs):
         return super().get(request, **kwargs)
 
@@ -247,7 +252,9 @@ class AdminDepartmentLessonVersionDetailView(
     # The admin\'s permission in place of the base view\'s IsTeacher.
     permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
 
-    @docs.version_detail_doc("Read a department lesson version (school admin)")
+    @docs.version_detail_doc(
+        docs.ADMIN_TAG, "Read a department lesson version (school admin)"
+    )
     def get(self, request, **kwargs):
         return super().get(request, **kwargs)
 
@@ -258,6 +265,8 @@ class AdminDepartmentLessonVersionRestoreView(
     # The admin\'s permission in place of the base view\'s IsTeacher.
     permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
 
-    @docs.version_restore_doc("Restore a department lesson version (school admin)")
+    @docs.version_restore_doc(
+        docs.ADMIN_TAG, "Restore a department lesson version (school admin)"
+    )
     def post(self, request, **kwargs):
         return super().post(request, **kwargs)

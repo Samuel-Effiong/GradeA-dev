@@ -45,7 +45,8 @@ if TYPE_CHECKING:
 else:
     _ViewBase = object
 
-TAG = "Shared library"
+MEMBER_TAG = "Shared library (members)"
+ADMIN_TAG = "Shared library (school admin)"
 NOT_FOUND = OpenApiResponse(
     ERROR_BODY,
     description="No such department or entry, or one the caller may not see "
@@ -162,8 +163,6 @@ class _Entry(DarkUntilDepartments, APIView):
 
 
 _LIST_DOC: dict[str, Any] = {
-    "tags": [TAG],
-    "summary": "List the department's library",
     "description": "The department's shared assignments, most recently edited "
     "first. Rows have no content. Filters: q finds words in the title or the "
     "assignment's text (titles rank first) and parts of a title; tag_ids are "
@@ -178,15 +177,11 @@ _LIST_DOC: dict[str, Any] = {
     },
 }
 _ENTRY_DOC: dict[str, Any] = {
-    "tags": [TAG],
-    "summary": "Read a library assignment",
     "description": "The entry with its content and tags. The ETag header holds "
     "its version, for If-Match on save.",
     "responses": {200: LibraryEntrySerializer, 403: FORBIDDEN, 404: NOT_FOUND},
 }
 _DELETE_DOC: dict[str, Any] = {
-    "tags": [TAG],
-    "summary": "Remove a library assignment",
     "description": "The teacher who added it (while they may edit) or the school "
     "admin (Q11 B); anyone else is 403 LIBRARY_DELETE_NOT_ALLOWED. Never "
     "removes a tag or a copy already made.",
@@ -203,13 +198,15 @@ class MemberLibraryView(_ListAndAdd):
     def department(self, request, department_id):
         return access.member_department(request.user, department_id)
 
-    @extend_schema(**_LIST_DOC)
+    @extend_schema(
+        tags=[MEMBER_TAG], summary="List the department's library (member)", **_LIST_DOC
+    )
     def get(self, request, department_id):
         return super().get(request, department_id)
 
     @extend_schema(
-        tags=[TAG],
-        summary="Add a new library assignment",
+        tags=[MEMBER_TAG],
+        summary="Add a new library assignment (member)",
         description="A new entry from the given content, for members who may "
         "edit. A title the library already holds with the same content gets "
         '"(copy)". No credits.',
@@ -232,13 +229,15 @@ class MemberEntryView(_Entry):
     def department(self, request, department_id):
         return access.member_department(request.user, department_id)
 
-    @extend_schema(**_ENTRY_DOC)
+    @extend_schema(
+        tags=[MEMBER_TAG], summary="Read a library assignment (member)", **_ENTRY_DOC
+    )
     def get(self, request, department_id, entry_id):
         return super().get(request, department_id, entry_id)
 
     @extend_schema(
-        tags=[TAG],
-        summary="Save a library assignment",
+        tags=[MEMBER_TAG],
+        summary="Save a library assignment (member)",
         description="Change the title or content. If-Match must name the "
         "version the edit was made from: an older one is 412 "
         "LIBRARY_EDIT_CONFLICT (who saved last, and when), none is 428 "
@@ -268,7 +267,9 @@ class MemberEntryView(_Entry):
         )
         return _with_etag(saved)
 
-    @extend_schema(**_DELETE_DOC)
+    @extend_schema(
+        tags=[MEMBER_TAG], summary="Remove a library assignment (member)", **_DELETE_DOC
+    )
     def delete(self, request, department_id, entry_id):
         return super().delete(request, department_id, entry_id)
 
@@ -278,8 +279,8 @@ class CopyInView(DarkUntilDepartments, APIView):
     http_method_names = ["post", "options"]
 
     @extend_schema(
-        tags=[TAG],
-        summary="Copy my assignments into the library",
+        tags=[MEMBER_TAG],
+        summary="Copy my assignments into the library (member)",
         description="Up to 50 of the teacher's own assignments, each copied "
         "on its own: an assignment the teacher cannot reach fails that item "
         "as not found. Content only, never submissions or grades. Members "
@@ -306,8 +307,8 @@ class CopyOutView(DarkUntilDepartments, APIView):
     http_method_names = ["post", "options"]
 
     @extend_schema(
-        tags=[TAG],
-        summary="Copy library assignments into my course",
+        tags=[MEMBER_TAG],
+        summary="Copy library assignments into my course (member)",
         description="Up to 50 entries from the teacher's departments, each "
         "copied into the course as a draft assignment with no due date. An "
         "entry the teacher cannot read, or a course they cannot reach, fails "
@@ -337,12 +338,16 @@ class AdminLibraryView(_ListAndAdd):
     def department(self, request, department_id):
         return access.admin_department(request.user, department_id)
 
-    @extend_schema(**_LIST_DOC)
+    @extend_schema(
+        tags=[ADMIN_TAG],
+        summary="List the department's library (school admin)",
+        **_LIST_DOC
+    )
     def get(self, request, department_id):
         return super().get(request, department_id)
 
     @extend_schema(
-        tags=[TAG],
+        tags=[ADMIN_TAG],
         summary="Add a new library assignment (school admin)",
         description="Only while the department lets the admin author "
         "(library_admin_may_author, off by default): otherwise 403 "
@@ -366,12 +371,16 @@ class AdminEntryView(_Entry):
     def department(self, request, department_id):
         return access.admin_department(request.user, department_id)
 
-    @extend_schema(**_ENTRY_DOC)
+    @extend_schema(
+        tags=[ADMIN_TAG],
+        summary="Read a library assignment (school admin)",
+        **_ENTRY_DOC
+    )
     def get(self, request, department_id, entry_id):
         return super().get(request, department_id, entry_id)
 
     @extend_schema(
-        tags=[TAG],
+        tags=[ADMIN_TAG],
         summary="Save a library assignment (school admin: refused)",
         description="School admins do not edit library assignments (Q12 A): "
         "403 LIBRARY_ADMIN_MAY_NOT_EDIT once the entry is found.",
@@ -385,6 +394,10 @@ class AdminEntryView(_Entry):
         self.entry(request, department_id, entry_id)
         raise CodedError("LIBRARY_ADMIN_MAY_NOT_EDIT")
 
-    @extend_schema(**_DELETE_DOC)
+    @extend_schema(
+        tags=[ADMIN_TAG],
+        summary="Remove a library assignment (school admin)",
+        **_DELETE_DOC
+    )
     def delete(self, request, department_id, entry_id):
         return super().delete(request, department_id, entry_id)

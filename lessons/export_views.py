@@ -112,8 +112,8 @@ class LessonPdfView(DarkUntilEnabled, APIView):
     permission_classes = (IsTeacher,)
 
     @extend_schema(
-        tags=[docs.TAG],
-        summary="Download a lesson as PDF",
+        tags=[docs.TEACHER_TAG],
+        summary="Download a lesson as PDF (teacher)",
         description="The lesson as a PDF, rendered from its saved content "
         "(cached until the lesson is saved again). No credits. 503 with a "
         "Retry-After header when the PDF service is busy: try again then.",
@@ -150,8 +150,8 @@ class LessonDocxView(DarkUntilEnabled, APIView):
     permission_classes = (IsTeacher,)
 
     @extend_schema(
-        tags=[docs.TAG],
-        summary="Download a lesson as Word",
+        tags=[docs.TEACHER_TAG],
+        summary="Download a lesson as Word (teacher)",
         description="The lesson as a Word (.docx) file, built from its saved "
         "content. Pictures are not included. No credits.",
         responses={

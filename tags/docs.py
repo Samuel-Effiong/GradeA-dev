@@ -14,6 +14,8 @@ from .models import TagType
 from .serializers import MergeSerializer, TagListSerializer, TagSerializer
 
 TAG = "Tags"
+MEMBER_TAG = "Department tags (members)"
+ADMIN_TAG = "Department tags (school admin)"
 
 ERROR_BODY = inline_serializer(
     "TagError",
@@ -73,22 +75,23 @@ EXPECTED_COUNT = OpenApiParameter(
 )
 
 
-def _ops(side):
-    """The six operations for one prefix. `side` keeps operation ids unique."""
+def _ops(side, tag, audience):
+    """The six operations for one prefix. `side` keeps operation ids unique;
+    `tag` is the Swagger group and `audience` ends each summary."""
     return {
         "list": extend_schema(
-            tags=[TAG],
+            tags=[tag],
             operation_id=f"{side}_department_tags_list",
-            summary="List a department's tags",
+            summary=f"List a department's tags ({audience})",
             description="The department's tags, most used first, then by name. "
             "Filter by type and by a name prefix for suggestions." + WHO,
             parameters=QUERY,
             responses={200: TagListSerializer(many=True), 404: NOT_FOUND},
         ),
         "create": extend_schema(
-            tags=[TAG],
+            tags=[tag],
             operation_id=f"{side}_department_tags_create",
-            summary="Create or reuse a department tag",
+            summary=f"Create or reuse a department tag ({audience})",
             description="Returns the department's tag of this type and name: "
             "201 when made, 200 when it already existed (names match after "
             "normalization)." + WHO,
@@ -101,9 +104,9 @@ def _ops(side):
             },
         ),
         "rename": extend_schema(
-            tags=[TAG],
+            tags=[tag],
             operation_id=f"{side}_department_tags_rename",
-            summary="Rename a department tag",
+            summary=f"Rename a department tag ({audience})",
             description="A name another tag of this type in the department "
             "already has is refused (DEPARTMENT_TAG_NAME_TAKEN); use merge to "
             "join two tags." + WHO,
@@ -116,25 +119,25 @@ def _ops(side):
             },
         ),
         "delete": extend_schema(
-            tags=[TAG],
+            tags=[tag],
             operation_id=f"{side}_department_tags_delete",
-            summary="Delete a department tag",
+            summary=f"Delete a department tag ({audience})",
             description="Removes the tag and its links, never the items, if it "
             "is still on expected_count items." + WHO,
             parameters=[EXPECTED_COUNT],
             responses={204: None, 403: RESTRICTED, 404: NOT_FOUND, 409: COUNT_CHANGED},
         ),
         "impact": extend_schema(
-            tags=[TAG],
+            tags=[tag],
             operation_id=f"{side}_department_tags_impact",
-            summary="How many items carry a department tag",
+            summary=f"How many items carry a department tag ({audience})",
             description="The count to show before a delete or a merge." + WHO,
             responses={200: IMPACT_REPLY, 404: NOT_FOUND},
         ),
         "merge": extend_schema(
-            tags=[TAG],
+            tags=[tag],
             operation_id=f"{side}_department_tags_merge",
-            summary="Merge a department tag into another",
+            summary=f"Merge a department tag into another ({audience})",
             description="Every item on this tag moves to into_tag_id (a tag of "
             "the same type in the same department); an item carrying both "
             "keeps one link; this tag is removed. expected_count is GET "
@@ -154,8 +157,8 @@ def _ops(side):
     }
 
 
-MEMBER = _ops("member")
-ADMIN = _ops("admin")
+MEMBER = _ops("member", MEMBER_TAG, "member")
+ADMIN = _ops("admin", ADMIN_TAG, "school admin")
 
 TEACHER_MERGE = extend_schema(
     tags=[TAG],
