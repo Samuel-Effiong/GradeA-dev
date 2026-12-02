@@ -101,6 +101,8 @@ class AdminBase(DarkUntilEnabled, APIView):
 
 
 class AdminDepartmentListView(AdminBase):
+    renderer_classes = [EmptyListJSONRenderer, BrowsableAPIRenderer]
+
     @docs.list_departments
     def get(self, request):
         school_id = admin_school_id(request.user)
