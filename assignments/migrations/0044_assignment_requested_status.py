@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("assignments", "0041_topic_set_null"),
+        ("assignments", "0043_assignment_relative_weight_validate"),
     ]
 
     operations = [
