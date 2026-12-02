@@ -34,6 +34,7 @@ from departments.tests_matrix_fixture import (
     make_license,
     private_canaries,
 )
+from users.renderers import APIJSONRenderer
 
 flag_on = override_settings(DEPARTMENTS_ENABLED=True)
 flag_off = override_settings(DEPARTMENTS_ENABLED=False)
@@ -252,6 +253,42 @@ class T03TeacherList(_WorldCase):
                 response = self.get(admin, admin_list_url())
                 self.assertEqual(response.status_code, 200, response.content)
                 self.assertEqual(ids(response), {str(d) for d in departments})
+
+    def test_a_school_with_no_departments_is_an_empty_list_on_the_wire(self):
+        # Owner 4A, 2026-12-02: the raw body, as for the teacher list (BE-G-07).
+        from departments.models import Department
+
+        Department.objects.filter(school=self.w.s2).delete()
+        for user in (self.w.a2, self.w.a0):
+            with self.subTest(user=user.email):
+                response = self.get(user, admin_list_url())
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    json.loads(response.content),
+                    {"success": True, "message": "Request Successful", "data": []},
+                )
+
+    def test_every_other_admin_list_reply_is_the_house_body(self):
+        url = admin_list_url()
+        admin, teacher = jwt_client(self.w.a1), jwt_client(self.w.t1)
+        replies = [
+            (200, admin.get(url)),
+            (201, admin.post(url, {"name": "Matrix Art"}, format="json")),
+            (400, admin.post(url, {"name": ""}, format="json")),
+            (405, admin.put(url, {}, format="json")),
+            (403, teacher.get(url)),
+            (403, teacher.post(url, {"name": "X"}, format="json")),
+        ]
+        for status, response in replies:
+            with self.subTest(status=status):
+                self.assertEqual(response.status_code, status, response.content)
+                self.assertEqual(
+                    response.content,
+                    APIJSONRenderer().render(
+                        response.data, "application/json", response.renderer_context
+                    ),
+                )
+        self.assertEqual(len(json.loads(replies[0][1].content)["data"]), 2)
 
     def test_an_admin_with_no_school_gets_an_empty_list(self):
         response = self.get(self.w.a0, admin_list_url())
