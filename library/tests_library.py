@@ -14,11 +14,15 @@ Everything is zero-credit and audited with ids only. Dark while
 DEPARTMENTS_ENABLED is off.
 """
 
+import datetime
 import importlib
 import uuid
 from datetime import timezone as dt_timezone
 
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from assignments.models import Assignment, AssignmentStatus
@@ -41,10 +45,11 @@ from departments.tests_factories import (
 )
 from students.models import StudentSubmission
 from tags.models import AssignmentTag, OwnerType, Tag, TagType
-from tags.services import get_or_create_tag
+from tags.services import get_or_create_department_tag, get_or_create_tag
 
 copying = importlib.import_module("assignments.copy")
 models = importlib.import_module("library.models")
+library_service = importlib.import_module("library.service")
 wording = importlib.import_module("library.wording")
 
 flags_on = override_settings(DEPARTMENTS_ENABLED=True)
@@ -433,6 +438,24 @@ class CopyOutTests(_Library):
         entry.refresh_from_db()
         self.assertEqual(entry.questions[0]["question_text"], "2+2?")
 
+    def test_editing_the_entry_after_a_copy_out_leaves_the_copy_alone(self):
+        # BE-G-06, the other direction: a library save never reaches a copy.
+        entry = self.entry(self.t1)
+        result = body(self.copy_out(self.t1, [entry], self.course1))["results"][0]
+        new = Assignment.objects.get(pk=result["assignment_id"])
+        before = (new.title, new.questions, new.instructions)
+        changed = [dict(QUESTIONS[0], question_text="changed")]
+        library_service.update_entry(
+            entry,
+            self.t1,
+            expected_version=entry.version,
+            fields={"title": "Renamed", "questions": changed},
+        )
+        entry.refresh_from_db()
+        self.assertEqual(entry.title, "Renamed")
+        new.refresh_from_db()
+        self.assertEqual((new.title, new.questions, new.instructions), before)
+
     def test_a_copy_out_carries_nothing_from_the_sources_submissions(self):  # row 15
         # a1 is published, has a submission holding CANARY and was overridden.
         self.a1.status = AssignmentStatus.PUBLISHED
@@ -559,6 +582,118 @@ class ReadTests(_Library):
         self.assertEqual(
             self.copy_out(self.admin, [entry], self.course1).status_code, 403
         )
+
+
+@flags_on
+class SearchTests(_Library):
+    """FR-F-13 (plan §7.2): the library list takes the lesson search filters
+    (lessons.search) on the entry's own fields, inside the department."""
+
+    def add(self, title, text="Plain.", tags=(), user=None):
+        entry = library_service.create_entry(
+            user or self.t1,
+            self.dept,
+            title=title,
+            fields={"instructions": text, "raw_input": f"{title} {text}"},
+        )
+        for tag in tags:
+            models.LibraryEntryTag.objects.create(entry=entry, tag=tag)
+        return entry
+
+    def ids(self, params, user=None, url=None):
+        response = self.api(user or self.t2).get(url or self.list_url(), params)
+        self.assertEqual(response.status_code, 200, response.content[:400])
+        rows = body(response)
+        rows = rows.get("results", rows) if isinstance(rows, dict) else rows
+        return [row["id"] for row in rows]
+
+    def test_text_search_covers_title_then_text(self):
+        in_text = self.add("Shapes", "Volcanoes erupt when pressure builds.")
+        in_title = self.add("Volcanoes", "Mountains.")
+        self.add("Rivers", "Water flows.")
+        expected = [str(in_title.pk), str(in_text.pk)]
+        self.assertEqual(self.ids({"q": "volcanoes"}), expected)
+        self.assertEqual(self.ids({"q": "volc"}), [str(in_title.pk)])
+        self.assertEqual(
+            self.ids({"q": "volcanoes"}, self.admin, self.admin_list_url()), expected
+        )
+        for q in ('"unclosed', "a & | !", "-", "or or"):
+            with self.subTest(q=q):
+                self.assertEqual(
+                    self.api(self.t2).get(self.list_url(), {"q": q}).status_code, 200
+                )
+
+    def test_subject_and_unit_tag_filters(self):
+        subject = get_or_create_department_tag(
+            self.t1, self.dept, TagType.SUBJECT, "Algebra"
+        )[0]
+        unit = get_or_create_department_tag(self.t1, self.dept, TagType.UNIT, "Unit 1")[
+            0
+        ]
+        both = self.add("Both", tags=(subject, unit))
+        only = self.add("Subject only", tags=(subject,))
+        self.add("Untagged")
+        self.assertEqual(
+            set(self.ids({"tag_ids": [str(subject.pk)]})), {str(both.pk), str(only.pk)}
+        )
+        self.assertEqual(self.ids({"tag_ids": [str(unit.pk)]}), [str(both.pk)])
+        self.assertEqual(
+            self.ids({"tag_ids": [str(subject.pk), str(unit.pk)]}), [str(both.pk)]
+        )
+
+    def test_a_tag_from_outside_the_department_never_matches(self):
+        mine = get_or_create_tag(self.t1, TagType.UNIT, "Fractions")[0]
+        theirs = get_or_create_department_tag(
+            self.t1, self.other_dept, TagType.UNIT, "Fractions"
+        )[0]
+        entry = self.add("Fractions")
+        # Even a link forced past the service never makes a foreign tag match.
+        for tag in (mine, theirs):
+            models.LibraryEntryTag.objects.create(entry=entry, tag=tag)
+            with self.subTest(owner=tag.owner_type):
+                self.assertEqual(self.ids({"tag_ids": [str(tag.pk)]}), [])
+        self.assertEqual(self.ids({"tag_ids": [str(uuid.uuid4())]}), [])
+
+    def test_last_edited_date_filters(self):
+        old = self.add("Old")
+        new = self.add("New")
+        long_ago = timezone.now() - datetime.timedelta(days=40)
+        models.LibraryEntry.objects.filter(pk=old.pk).update(last_edited_at=long_ago)
+        since = (timezone.now() - datetime.timedelta(days=7)).date().isoformat()
+        self.assertEqual(self.ids({"edited_from": since}), [str(new.pk)])
+        until = (long_ago + datetime.timedelta(days=1)).date().isoformat()
+        self.assertEqual(self.ids({"edited_to": until}), [str(old.pk)])
+
+    def test_bad_filters_are_400(self):
+        for params in (
+            {"edited_from": "yesterday"},
+            {"edited_to": "2026-13-40"},
+            {"q": "x" * 201},
+            {"tag_ids": ["not-a-uuid"]},
+            {"tag_ids": [str(uuid.uuid4()) for _ in range(11)]},
+        ):
+            with self.subTest(params=list(params)):
+                response = self.api(self.t2).get(self.list_url(), params)
+                self.assertEqual(response.status_code, 400, response.content[:300])
+
+    def test_usable_at_four_hundred_entries(self):  # FR-F-13
+        now = timezone.now()
+        models.LibraryEntry.objects.bulk_create(
+            models.LibraryEntry(
+                department=self.dept,
+                title=f"Entry {n}",
+                instructions=f"Volcano {n}",
+                raw_input_hash=f"{n:064d}",
+                last_edited_at=now,
+            )
+            for n in range(400)
+        )
+        with CaptureQueriesContext(connection) as queries:
+            response = self.api(self.t2).get(self.list_url(), {"q": "volcano"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body(response)["count"], 400)
+        # One page's rows, never the department's: bounded by the page size.
+        self.assertLessEqual(len(queries), 20 + 12)
 
 
 @flags_on

@@ -35,7 +35,7 @@ from lessons.tests_s6_department import (
     doc,
     rows_of,
 )
-from tags._c1_test_fixtures import data
+from tags._c1_test_fixtures import data, envelope
 
 models = importlib.import_module("lessons.models")
 service = importlib.import_module("lessons.service")
@@ -285,6 +285,9 @@ class ApiTests(_DeptWorld):
         self.assertEqual(api.get(member_url(lesson, 1)).status_code, 200)
         response = api.post(member_url(lesson, 1, restore=True), HTTP_IF_MATCH='"2"')
         self.assertEqual(response.status_code, 403, response.content[:300])
+        self.assertEqual(
+            envelope(response)["reason_code"], "DEPARTMENT_EDIT_RESTRICTED"
+        )
 
     def test_strangers_and_unknown_numbers_get_the_house_404(self):
         lesson = self.make()

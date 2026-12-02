@@ -33,6 +33,7 @@ from departments.tests_factories import (
 )
 from lessons.tests_s6_department import _DeptWorld
 from library.tests_library import _Library
+from tags._c1_test_fixtures import World
 from tags.models import AssignmentTag, TagType
 from tags.services import get_or_create_tag
 
@@ -224,6 +225,176 @@ class LessonRowsTests(_DeptWorld):
         ):
             with self.subTest(url=url):
                 same_body(self, api.get(url), api.get(missing_url))
+
+
+# --- rows 5, 7 and 8 over every D/F2 route ------------------------------------
+
+#: Route name prefixes of every lesson, department-lesson, version and
+#: library route (the D0 route walk, departments.tests_matrix_fixture).
+SWEPT = (
+    "lesson",
+    "department-lesson",
+    "admin-department-lesson",
+    "department-library",
+    "admin-department-library",
+    "library-",
+)
+#: An individual teacher's own lessons: lists answer 200 and empty (BE-G-07).
+OWN_LISTS = {"lesson-list", "lesson-search"}
+#: Left out of row 7, each with its reason.
+ROW7_EXCLUDED = {"lesson-upload": "makes the teacher's own lesson, no department"}
+VERBS = ("get", "post", "put", "patch", "delete")
+
+
+def swept_routes():
+    """[(name, kwarg names, methods)] for every D/F2 route."""
+    import re
+
+    from django.urls import get_resolver
+
+    from departments.tests_matrix_fixture import _walk
+
+    found = {}
+    for route_path, name, callback in _walk(get_resolver().url_patterns):
+        if not name or not name.startswith(SWEPT) or "format" in route_path:
+            continue
+        actions = getattr(callback, "actions", None)
+        if actions:
+            methods = tuple(v for v in VERBS if v in actions)
+        else:
+            view = getattr(callback, "view_class", None) or callback.cls
+            allowed = getattr(view, "http_method_names", VERBS)
+            methods = tuple(v for v in VERBS if v in allowed and hasattr(view, v))
+        kwargs = tuple(sorted(re.findall(r"<(?:\w+:)?(\w+)>", route_path)))
+        found.setdefault(name, (kwargs, set()))[1].update(methods)
+    return sorted((n, k, tuple(sorted(m))) for n, (k, m) in found.items())
+
+
+@s6.all_on
+class RouteSweepTests(_DeptWorld):
+    def setUp(self):
+        super().setUp()
+        self.lesson = self.make()
+        self.entry = library_service.create_entry(
+            self.editor, self.dept, title="Shared quiz", fields={"raw_input": "Q1"}
+        )
+        self.kwargs = {
+            "pk": self.lesson.pk,
+            "department_id": self.dept.pk,
+            "number": 1,
+            "entry_id": self.entry.pk,
+        }
+
+    def call(self, user, name, kwarg_names, verb, body=None):
+        url = reverse(name, kwargs={k: self.kwargs[k] for k in kwarg_names})
+        api = s6.client(user)
+        if verb == "get":
+            return api.get(url)
+        return getattr(api, verb)(
+            url, body if body is not None else {}, format="json", HTTP_IF_MATCH='"2"'
+        )
+
+    def test_the_sweep_covers_every_route_kind(self):
+        names = {name for name, _k, _m in swept_routes()}
+        for expected in (
+            "lesson-detail",
+            "lesson-version-restore",
+            "department-lesson-list",
+            "admin-department-lesson-version-detail",
+            "department-library-copy-in",
+            "admin-department-library-detail",
+            "library-copy-out",
+        ):
+            self.assertIn(expected, names)
+
+    def test_an_individual_teacher_gets_404_or_an_empty_list(self):  # row 7
+        own_course = make_course(self.individual)
+        for name, kwarg_names, methods in swept_routes():
+            if name in ROW7_EXCLUDED:
+                continue
+            for verb in methods:
+                with self.subTest(route=name, verb=verb):
+                    if name == "library-copy-out":
+                        response = self.call(
+                            self.individual,
+                            name,
+                            kwarg_names,
+                            verb,
+                            {
+                                "entry_ids": [str(self.entry.pk)],
+                                "course_id": str(own_course.pk),
+                            },
+                        )
+                        self.assertEqual(response.status_code, 200)
+                        payload = s6.data(response)
+                        self.assertEqual(payload["succeeded_count"], 0)
+                        self.assertFalse(payload["results"][0]["ok"])
+                        continue
+                    response = self.call(self.individual, name, kwarg_names, verb)
+                    if name in OWN_LISTS:
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(s6.rows_of(response), [])
+                    elif name.startswith("admin-"):
+                        # The school admin prefix refuses every teacher by
+                        # role before any lookup (row 8's rule), for any id.
+                        self.assertEqual(response.status_code, 403)
+                    else:
+                        self.assertEqual(
+                            response.status_code, 404, response.content[:200]
+                        )
+        self.lesson.refresh_from_db()
+        self.entry.refresh_from_db()
+        self.assertEqual((self.lesson.version, self.entry.version), (2, 1))
+
+    def test_a_student_gets_403_on_every_route(self):  # row 8
+        student = World().build().student
+        for name, kwarg_names, methods in swept_routes():
+            for verb in methods:
+                with self.subTest(route=name, verb=verb):
+                    response = self.call(student, name, kwarg_names, verb)
+                    self.assertEqual(response.status_code, 403, response.content[:200])
+
+    def test_another_schools_admin_gets_the_house_404_on_every_admin_route(self):
+        # Row 5: not only the read, every admin route for the lesson.
+        api = s6.client(self.far_admin)
+        ghost = uuid.uuid4()
+
+        def both(name, verb, **kwargs):
+            real = reverse(name, kwargs={"department_id": self.dept.pk, **kwargs})
+            fake = reverse(
+                name, kwargs={"department_id": self.dept.pk, **kwargs, "pk": ghost}
+            )
+            extra = {} if verb == "get" else {"HTTP_IF_MATCH": '"2"'}
+            send = getattr(api, verb)
+            body = {"title": "X"} if verb == "patch" else None
+            if verb in ("patch", "post"):
+                return send(real, body, format="json", **extra), send(
+                    fake, body, format="json", **extra
+                )
+            return send(real, **extra), send(fake, **extra)
+
+        for name, verb, kwargs in (
+            ("admin-department-lesson-detail", "patch", {}),
+            ("admin-department-lesson-detail", "delete", {}),
+            ("admin-department-lesson-version-list", "get", {}),
+            ("admin-department-lesson-version-detail", "get", {"number": 1}),
+            ("admin-department-lesson-version-restore", "post", {"number": 1}),
+        ):
+            with self.subTest(route=name, verb=verb):
+                same_body(self, *both(name, verb, pk=self.lesson.pk, **kwargs))
+        # PDF and DOCX have no admin route: the teacher routes refuse an
+        # admin by role, the same answer for this lesson as for no lesson.
+        for name in ("lesson-download-pdf", "lesson-download-docx"):
+            with self.subTest(route=name):
+                got = api.get(lesson_url(name, self.lesson.pk))
+                missing = api.get(lesson_url(name, ghost))
+                self.assertIn(got.status_code, (403, 404))
+                self.assertEqual(
+                    (got.status_code, normalize(got.content.decode())),
+                    (missing.status_code, normalize(missing.content.decode())),
+                )
+        self.lesson.refresh_from_db()
+        self.assertEqual((self.lesson.title, self.lesson.version), ("Fractions", 2))
 
 
 # --- library ---------------------------------------------------------------------
