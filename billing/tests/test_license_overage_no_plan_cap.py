@@ -96,6 +96,7 @@ class LicenseOverageHasNoPlanCapTests(Fixture):
 
     def test_the_per_purchase_guard_still_stops_a_typo(self):
         limit = LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE
+        assert limit is not None  # the guard is on by default (int | None)
         with self.assertRaises(BillingRequestError):
             self.buy(self.super_admin, blocks=limit + 1)
 
