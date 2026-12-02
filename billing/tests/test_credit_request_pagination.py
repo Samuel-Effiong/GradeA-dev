@@ -166,3 +166,93 @@ class CreditRequestPaginationTests(Fixture):
         )
         counts = schema["paths"][f"{BASE}/counts"]["get"]
         self.assertEqual(counts.get("parameters", []), [])
+
+
+@ON
+class CreditRequestListDocsTests(Fixture):
+    """The list and counts operations explain themselves in the API docs
+    (SM, 2026-12-02), and their examples have the shape of a real reply."""
+
+    def setUp(self):
+        self.make_school()
+        self.schema = generated_schema()
+
+    def reply(self, path):
+        api = APIClient()
+        api.force_authenticate(self.admin)
+        reply = api.get(path)
+        self.assertEqual(reply.status_code, 200, reply.content)
+        body = reply.json()
+        self.assertEqual(set(body), {"success", "message", "data"})
+        return body["data"]
+
+    def example(self, operation):
+        content = operation["responses"]["200"]["content"]["application/json"]
+        (example,) = content["examples"].values()
+        return example["value"]
+
+    def test_the_list_has_a_summary_and_a_description(self):
+        operation = self.schema["paths"][BASE]["get"]
+        self.assertTrue(operation["summary"])
+        for words in (
+            "Teacher",
+            "License admin",
+            "Super admin",
+            "always paginated",
+            "20 requests a page",
+            "up to 100",
+            "newest first",
+            "`next` and `previous`",
+            "**400**",
+            "**404**",
+            "`{success, message, data}`",
+            "`data.results`",
+        ):
+            self.assertIn(words, operation["description"])
+
+    def test_status_lists_the_six_values_with_their_labels(self):
+        operation = self.schema["paths"][BASE]["get"]
+        (status,) = [p for p in operation["parameters"] if p["name"] == "status"]
+        for value, label in (
+            ("PENDING", "Waiting"),
+            ("APPROVED", "Approved"),
+            ("GRANTED", "Credits added"),
+            ("DECLINED", "Declined"),
+            ("WITHDRAWN", "Withdrawn"),
+            ("CLOSED", "Closed"),
+        ):
+            self.assertIn(f"`{value}` ({label})", status["description"])
+
+    def test_the_list_example_is_a_page_shaped_like_a_real_one(self):
+        model().objects.create(
+            teacher=self.teacher,
+            license_subscription=self.license_sub,
+            requested_blocks=1,
+            status="DECLINED",
+            decided_by=self.admin,
+        )
+        real = self.reply(BASE)
+        example = self.example(self.schema["paths"][BASE]["get"])
+        self.assertEqual(set(example), set(real))
+        self.assertEqual(example["count"], 21)
+        self.assertIn("/billing/credit-requests?page=2", example["next"])
+        self.assertIsNone(example["previous"])
+        (row,) = example["results"]
+        self.assertEqual(set(row), set(real["results"][0]))
+        self.assertEqual(row["status_label"], "Declined")
+
+    def test_counts_has_a_summary_a_description_and_a_real_shaped_example(self):
+        operation = self.schema["paths"][f"{BASE}/counts"]["get"]
+        self.assertTrue(operation["summary"])
+        for words in ("License admin", "Super admin", "all zeros", "`answered`"):
+            self.assertIn(words, operation["description"])
+        self.assertEqual(
+            set(self.example(operation)), set(self.reply(f"{BASE}/counts"))
+        )
+
+    def test_the_other_lists_keep_the_placeholder_page_example(self):
+        # The page example values belong to this list only.
+        from AutoGrader.pagination import StandardPageNumberPagination
+
+        page = StandardPageNumberPagination().get_paginated_response_schema({})
+        self.assertEqual(page["properties"]["count"]["example"], 123)

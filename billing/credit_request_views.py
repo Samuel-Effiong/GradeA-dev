@@ -17,6 +17,7 @@ import logging
 import stripe
 from django.http import Http404
 from drf_spectacular.utils import (
+    OpenApiExample,
     OpenApiParameter,
     extend_schema,
     extend_schema_view,
@@ -123,23 +124,144 @@ APPROVE_REPLY = inline_serializer(
 )
 
 
+LIST_SUMMARY = "List credit requests, one page at a time, newest first"
+
+LIST_DESCRIPTION = """\
+Who sees which requests:
+
+- **Teacher:** their own requests.
+- **License admin:** every request on the licenses of the schools they
+  manage (and their own, if they asked for any).
+- **Super admin:** every request.
+
+The list is **always paginated**: 20 requests a page by default, and
+`page_size` takes up to 100 (a larger number gives 100). Requests are sorted
+**newest first**; requests made at the same moment are sorted by id, so no
+request repeats or goes missing between pages.
+
+`status` filters before paging, and it stays in the `next` and `previous`
+links. An unknown `status` gives **400**. A `page` past the last page gives
+**404**. No requests at all is a 200 with `count` 0 and empty `results`.
+
+Every reply is wrapped as `{success, message, data}`, so the page is in
+`data` and the requests are in **`data.results`**. The schema and the
+example below show `data`.
+"""
+
+STATUS_DESCRIPTION = (
+    "Only requests in this status. One of: "
+    + "; ".join(f"`{value}` ({label})" for value, label in CreditRequestStatus.choices)
+    + ". Leave it out for every status."
+)
+
+#: One request in the list example, with made-up ids and names. The API
+#: docs put it in a page themselves (CreditRequestPagination).
+LIST_ROW_EXAMPLE = {
+    "id": "3f1c2b9a-6d4e-4a8b-9c1d-2e3f4a5b6c7d",
+    "teacher": "8a7b6c5d-4e3f-4a2b-9c1d-0e9f8a7b6c5d",
+    "teacher_name": "Jordan Lee",
+    "teacher_email": "teacher@example.com",
+    "license_subscription": "5e4d3c2b-1a09-4f8e-8d7c-6b5a49382716",
+    "requested_blocks": 2,
+    "approved_blocks": None,
+    "message": "Grading the end-of-term essays.",
+    "status": "DECLINED",
+    "status_label": "Declined",
+    "note": "",
+    "decline_reason": "Please use your remaining credits first.",
+    "decided_by_name": "Sam Rivera",
+    "decided_at": "2026-12-01T10:15:00Z",
+    "purchase_intent": None,
+    "offline_request": None,
+    "created_at": "2026-12-01T09:00:00Z",
+    "updated_at": "2026-12-01T10:15:00Z",
+}
+
+#: The page values of the list example.
+LIST_PAGE_EXAMPLE = {
+    "count": 21,
+    "next": "https://api.example.com/api/v1/billing/credit-requests?page=2&status=DECLINED",
+    "previous": None,
+}
+
+
+class CreditRequestPagination(StandardPageNumberPagination):
+    """The house paginator; only its API docs example values differ, so the
+    list example shows a credit-request page, not DRF's placeholder one."""
+
+    def get_paginated_response_schema(self, schema):
+        page = super().get_paginated_response_schema(schema)
+        for name, value in LIST_PAGE_EXAMPLE.items():
+            page["properties"][name]["example"] = value
+        return page
+
+
+COUNTS_SUMMARY = "Count the credit requests you can answer"
+
+COUNTS_DESCRIPTION = """\
+How many credit requests the caller can answer, by state:
+
+- **License admin:** the requests on the licenses of the schools they manage.
+- **Super admin:** every request.
+- Anyone else gets all zeros.
+
+`pending` counts the requests still waiting (`PENDING`). `answered` counts
+every other status (`APPROVED`, `GRANTED`, `DECLINED`, `WITHDRAWN`,
+`CLOSED`). `granted` and `declined` count those two statuses on their own,
+so they are also inside `answered`.
+
+The reply is wrapped as `{success, message, data}`, so the counts are in
+`data`. The schema and the example below show `data`.
+"""
+
+COUNTS_REPLY_EXAMPLE = {"pending": 3, "answered": 12, "granted": 8, "declined": 2}
+
+
 @extend_schema(tags=CREDIT_REQUESTS)
 @extend_schema_view(
     list=extend_schema(
         tags=CREDIT_REQUESTS,
+        summary=LIST_SUMMARY,
+        description=LIST_DESCRIPTION,
         parameters=[
             OpenApiParameter(
-                "status", str, OpenApiParameter.QUERY, enum=CreditRequestStatus.values
+                "status",
+                str,
+                OpenApiParameter.QUERY,
+                enum=CreditRequestStatus.values,
+                description=STATUS_DESCRIPTION,
             )
         ],
         responses=CreditRequestSerializer(many=True),
+        examples=[
+            OpenApiExample(
+                "A page",
+                summary="The first page of declined requests",
+                value=LIST_ROW_EXAMPLE,
+                response_only=True,
+                status_codes=["200"],
+            )
+        ],
     ),
     create=extend_schema(
         tags=CREDIT_REQUESTS,
         request=CreateCreditRequestSerializer,
         responses={201: CreditRequestSerializer},
     ),
-    counts=extend_schema(tags=CREDIT_REQUESTS, responses=COUNTS_REPLY),
+    counts=extend_schema(
+        tags=CREDIT_REQUESTS,
+        summary=COUNTS_SUMMARY,
+        description=COUNTS_DESCRIPTION,
+        responses=COUNTS_REPLY,
+        examples=[
+            OpenApiExample(
+                "Counts",
+                value=COUNTS_REPLY_EXAMPLE,
+                response_only=True,
+                status_codes=["200"],
+            )
+        ],
+    ),
     # Owner, 2026-11-27: hidden from the API docs only (the frontend gives
     # overage credit another way); the route works exactly as before, and
     # removing it needs its own yes.
@@ -162,7 +284,7 @@ class CreditRequestViewSet(viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
     # A plain ViewSet does not page by itself: list() uses this, and the API
     # docs read it from here.
-    pagination_class = StandardPageNumberPagination
+    pagination_class = CreditRequestPagination
     lookup_value_regex = "[0-9a-fA-F-]{36}"
 
     def initial(self, request, *args, **kwargs):
