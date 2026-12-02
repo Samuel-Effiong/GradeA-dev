@@ -101,6 +101,15 @@ KEYS = [
     "pending_graded_at",
 ]
 
+#: The teacher's page (the staff detail serializer) carries one more key than
+#: a student's answer: the staff-only manual_override from question scores
+#: (owner, 2026-12-02), right after question_breakdown. A student never sees it.
+TEACHER_KEYS = (
+    KEYS[: KEYS.index("question_breakdown") + 1]
+    + ["manual_override"]
+    + KEYS[KEYS.index("question_breakdown") + 1 :]
+)
+
 #: What a student is sent in place of every staff field, whatever the row
 #: holds.
 CONSTANTS = {
@@ -187,7 +196,9 @@ class AFirstUploadTest(UploadAnswerBase):
     """A paper that did not exist before the upload."""
 
     def test_the_keys_are_the_thirty_the_route_always_answered_with(self):
-        self.assertEqual(list(self.upload()), KEYS)
+        answer = self.upload()
+        self.assertEqual(list(answer), KEYS)
+        self.assertNotIn("manual_override", answer)
 
     def test_the_students_own_facts_keep_their_values(self):
         answer = self.upload()
@@ -476,7 +487,7 @@ class TheTeacherStillReadsEverythingTest(UploadAnswerBase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         page = plain(response.data)
-        self.assertEqual(list(page), KEYS)
+        self.assertEqual(list(page), TEACHER_KEYS)
         self.assertEqual(float(page["score"]), 8.0)
         self.assertEqual(page["max_points"], 10)
         self.assertEqual(page["grading_state"], "DONE")
