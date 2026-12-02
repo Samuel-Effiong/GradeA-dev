@@ -33,7 +33,7 @@ from ai_processor.services import AIProcessor
 
 TWO_PLACES = Decimal("0.01")
 
-# DRAFT wording (owner approval needed): every refusal below is new text.
+# Owner-approved wording (2026-12-02): every refusal below, as written.
 # {n} is the question number as the teacher sent it.
 NOTHING_TO_UPDATE = "Send a 'score', a 'question_scores' value, or both."
 EMPTY_QUESTION_SCORES = "Send at least one question in 'question_scores'."

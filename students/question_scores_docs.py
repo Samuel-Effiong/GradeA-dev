@@ -3,8 +3,8 @@ submission detail (owner, 2026-12-02: the Swagger UI is fully documented).
 
 Every example below is checked against the real route's reply by
 students/tests_question_scores_docs.py, so a change to a reply or a refusal
-text fails there until the example is updated. The refusal texts are DRAFT
-until the owner approves them (students/question_scores.py).
+text fails there until the example is updated. The refusal texts were
+approved by the owner on 2026-12-02 (students/question_scores.py).
 """
 
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
@@ -123,7 +123,7 @@ _OTHER_BODIES = {
     },
     "Not graded yet": {
         "success": False,
-        "message": "Submission has not be graded yet",
+        "message": "Submission has not been graded yet.",
         "error": {},
     },
     "Not a number (NaN or Infinity)": {
@@ -197,7 +197,7 @@ REFUSALS = {
     ),
     "Not graded yet": (
         {"score": 20},
-        "Submission has not be graded yet",
+        "Submission has not been graded yet.",
     ),
 }
 
@@ -364,7 +364,7 @@ def update_grade_responses(detail_serializer):
             response=ErrorBodySerializer,
             description="Refused; nothing was changed. `error` of the standard "
             "error body carries the text. The examples are every refusal this "
-            "route gives (the texts are DRAFT until the owner approves them).",
+            "route gives.",
             examples=refusals,
         ),
         401: OpenApiResponse(

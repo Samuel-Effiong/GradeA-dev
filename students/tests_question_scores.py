@@ -777,3 +777,26 @@ class AuditOfAMove(ScoresBase):
         self.patch_grade({"question_scores": {"1": 7, "2": 3}})
         self.assertEqual(self.row().score, Decimal("13.00"))
         self.assertEqual(self.grade_changes().count(), before + 1)
+
+
+class TheNotGradedYetText(ScoresBase):
+    """The owner fixed the typo "has not be graded" (2026-12-02); both routes
+    that say it give the corrected text."""
+
+    TEXT = "Submission has not been graded yet."
+
+    def setUp(self):
+        super().setUp()
+        self.set_grade(feedback=None, score=None, formatted_grade=None)
+
+    def test_update_grade(self):
+        response = self.patch_grade({"score": 20})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["message"], self.TEXT)
+
+    def test_teacher_feedback(self):
+        url = reverse(
+            "student-submission-teacher-feedback", kwargs={"pk": self.submission.pk}
+        )
+        response = self.client.get(url)
+        self.assertEqual(response.json()["data"], self.TEXT)

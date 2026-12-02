@@ -1208,7 +1208,7 @@ class StudentSubmissionViewSet(
                 return Response(serializer.data, status=HTTP_200_OK)
 
             else:
-                return Response("Submission has not be graded yet")
+                return Response("Submission has not been graded yet.")
 
         serializer = StudentSubmissionTeacherFeedbackSerializer(submission)
 
@@ -1251,7 +1251,7 @@ class StudentSubmissionViewSet(
 
             if not feedback:
                 return Response(
-                    "Submission has not be graded yet", status=HTTP_400_BAD_REQUEST
+                    "Submission has not been graded yet.", status=HTTP_400_BAD_REQUEST
                 )
 
             # partial=True makes every serializer field optional, so a PATCH
