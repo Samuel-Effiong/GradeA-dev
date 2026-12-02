@@ -135,11 +135,10 @@ class LessonDownloadView(DarkUntilEnabled, APIView):
     @extend_schema(
         tags=[docs.TEACHER_TAG],
         summary="Download a lesson as PDF or Word (teacher)",
-        description="The lesson as a PDF, rendered from its saved content "
-        "(cached until the lesson is saved again). No credits. 503 with a "
-        "Retry-After header when the PDF service is busy: try again then. "
-        "The lesson as a Word (.docx) file, built from its saved "
-        "content. Pictures are not included. No credits.",
+        description="The lesson as a PDF or Word (.docx) file, made from its "
+        "saved content. No credits. Pictures are not included in the Word "
+        "file. 503 with a Retry-After header when the PDF service is busy: "
+        "try again then.",
         parameters=[LessonDownloadQuerySerializer],
         responses={
             (200, PDF_TYPE): FILE_REPLY,
