@@ -14,7 +14,7 @@
       "credit_percentage_remaining": 81.75,
       "display_total_remaining_credits": 17,
       "feature_usage_breakdown": {
-        "Answer Extraction": 5000,
+        "Answer Extraction": 0,
         "Assignment Extraction": 2000,
         "Assignment Generation": 300,
         "Grading Assignment": 2000,

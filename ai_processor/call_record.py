@@ -4,7 +4,10 @@ Every AI call through `AIProcessor.execute_graded_task` leaves one row in
 `AICallRecord` AFTER the call and its charge are finished: the estimate the
 gate used, the token counts the reply carried, the model that answered, the
 provider's reported cost if there is one, counts of what was sent, and what
-became of the charge. Calls that were NOT charged (refused, failed,
+became of the call. "charged" means the call returned and was metered, not
+that the teacher paid: the caller can still fail afterwards, and then the
+unit is not paid (holds on) or the charge is refunded (holds off). What was
+paid is in CreditUsageLog. Calls that were NOT metered (refused, failed,
 cancelled, super admin) are recorded too. Ids and numbers only: no prompt,
 student or answer text, no error message.
 
