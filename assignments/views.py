@@ -631,6 +631,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             "assignment_id": assignment.id,
             "task_id": task.id,
             "message": "Assignment extraction started",
+            "requested_status": assignment.requested_status,
         }
 
         serializer = AssignmentCreateResponseSerializer(data)
@@ -852,6 +853,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 "assignment_id": instance.id,
                 "task_id": task.id,
                 "message": "Assignment update and re-extraction started",
+                "requested_status": instance.requested_status,
             }
             return Response(
                 AssignmentCreateResponseSerializer(data).data,

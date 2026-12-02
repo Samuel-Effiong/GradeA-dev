@@ -302,8 +302,26 @@ class AssignmentSerializer(serializers.ModelSerializer):
         return obj.submissions.count()
 
 
+REQUESTED_STATUS_HELP = (
+    "The status the teacher asked for while processing was still running; "
+    "applied when processing finishes."
+)
+
+
+def requested_status_field():
+    """Teacher replies only (owner ruling A, 2026-12-02); null when nothing
+    is waiting. Never on a student serializer."""
+    return serializers.ChoiceField(
+        choices=AssignmentStatus.choices,
+        read_only=True,
+        allow_null=True,
+        help_text=REQUESTED_STATUS_HELP,
+    )
+
+
 class AssignmentListSerializer(AssignmentTagsFieldMixin, serializers.ModelSerializer):
     submission_count = serializers.SerializerMethodField()
+    requested_status = requested_status_field()
     is_grading_scheduled = serializers.SerializerMethodField()
 
     class Meta:
@@ -318,6 +336,7 @@ class AssignmentListSerializer(AssignmentTagsFieldMixin, serializers.ModelSerial
             "question_count",
             "assignment_type",
             "status",
+            "requested_status",
             "created_at",
             "due_date",
             "auto_grade_on_due_date",
@@ -443,6 +462,7 @@ class AssignmentListStudentSerializer(serializers.ModelSerializer):
 
 class AssignmentDetailSerializer(AssignmentTagsFieldMixin, serializers.ModelSerializer):
     student_submissions = serializers.SerializerMethodField()
+    requested_status = requested_status_field()
     raw_input = serializers.SerializerMethodField()
     is_grading_scheduled = serializers.SerializerMethodField()
 
@@ -454,6 +474,7 @@ class AssignmentDetailSerializer(AssignmentTagsFieldMixin, serializers.ModelSeri
             "course",
             "topic",
             "status",
+            "requested_status",
             "raw_input",
             "created_at",
             "due_date",
@@ -882,6 +903,7 @@ class AssignmentCreateResponseSerializer(serializers.Serializer):
     assignment_id = serializers.UUIDField()
     task_id = serializers.UUIDField()
     message = serializers.CharField(max_length=255)
+    requested_status = requested_status_field()
 
 
 class AssignmentGradeAllSubmissionsSerializer(serializers.Serializer):
