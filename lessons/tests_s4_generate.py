@@ -729,7 +729,14 @@ class DepartmentTests(TestCase):
             with self.subTest(who=who):
                 response, priced = self.estimate_in_department(user)
                 self.assertEqual(response.status_code, 404, response.content[:300])
-                self.assertEqual(error_message(response), NOT_FOUND)
+                self.assertContains(response, NOT_FOUND, status_code=404)
+                start = self.post(
+                    user,
+                    reverse("lesson-generate"),
+                    form(department_id=str(self.dept.pk)),
+                )
+                self.assertEqual(start.status_code, 404)
+                self.assertEqual(response.json(), start.json())
                 self.assertFalse(priced)
 
     def test_the_estimate_still_answers_a_department_member(self):
