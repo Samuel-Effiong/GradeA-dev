@@ -682,7 +682,7 @@ class SubscriptionService:
         without touching Stripe, and without resolving pending_plan — none of
         that happens until the real annual renewal at billing_cycle_end.
         Rollover of unused credits between months follows the same
-        carry_over_percent/carry_over_max rules as a normal full renewal.
+        carry_over_percent/max_bank rules as a normal full renewal.
 
         Returns the subscription after a grant, or None when, under the row
         lock, the subscription is no longer due (see below).
@@ -1445,6 +1445,45 @@ class SubscriptionService:
         )
         return True
 
+    #: D2: how long a refund's new bucket lives when the wallet has no live
+    #: bucket of the same type to follow (SM ruling 2026-11-30).
+    REFUND_RESTORE_DAYS = 30
+
+    @staticmethod
+    def _restore_bucket_for(bucket):
+        """
+        D2 (owner 2026-11-30, option A): a new, empty bucket of `bucket`'s
+        type for a refund whose paying bucket has expired or was retired.
+
+        It expires with the wallet's live bucket of that type (the latest one;
+        never, if that one never expires), or REFUND_RESTORE_DAYS from now
+        when there is none. The caller adds the refunded amount to it and
+        holds the wallet lock.
+        """
+        now = timezone.now()
+        live = list(
+            CreditBucket.objects.filter(
+                wallet_id=bucket.wallet_id,
+                bucket_type=bucket.bucket_type,
+                is_processed=False,
+            )
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .values_list("expires_at", flat=True)
+        )
+        if not live:
+            expires_at = now + timedelta(days=SubscriptionService.REFUND_RESTORE_DAYS)
+        elif any(value is None for value in live):
+            expires_at = None
+        else:
+            expires_at = max(value for value in live if value is not None)
+        return CreditBucket.objects.create(
+            wallet_id=bucket.wallet_id,
+            bucket_type=bucket.bucket_type,
+            total_credits=0,
+            used_credits=0,
+            expires_at=expires_at,
+        )
+
     @staticmethod
     def refund_credits(task_id, reason=None):
         """
@@ -1506,6 +1545,9 @@ class SubscriptionService:
             )
 
             ledger_rows = []
+            # D2: original bucket id -> the new bucket its refund goes into,
+            # when the original can no longer be spent.
+            restore_buckets = {}
 
             for log in logs:
                 tally_user = log.wallet.user
@@ -1542,8 +1584,25 @@ class SubscriptionService:
                     )
 
                 if amount:
-                    bucket.used_credits -= amount
-                    bucket.save(update_fields=["used_credits", "updated_at"])
+                    target = bucket
+                    # D1 first: a held overage bucket takes its refund back
+                    # in place and stays held, so a removed teacher never
+                    # gets a spendable bucket out of a refund.
+                    if bucket.held_for_school_id is None and (
+                        bucket.is_processed or bucket.is_expired()
+                    ):
+                        # D2 (owner 2026-11-30): giving credits back to an
+                        # expired or retired bucket gives nothing spendable.
+                        restored = restore_buckets.get(bucket.id)
+                        if restored is None:
+                            restored = SubscriptionService._restore_bucket_for(bucket)
+                            restore_buckets[bucket.id] = restored
+                        target = restored
+                        target.total_credits += amount
+                        target.save(update_fields=["total_credits", "updated_at"])
+                    else:
+                        bucket.used_credits -= amount
+                        bucket.save(update_fields=["used_credits", "updated_at"])
 
                     user = log.wallet.user
                     users_by_id[user.id] = user
@@ -1555,22 +1614,25 @@ class SubscriptionService:
                     # externally drained/reset) is just audit noise; the
                     # is_refunded flip below still records that the log
                     # was settled.
+                    metadata = {
+                        "original_task_id": task_id,
+                        "feature": log.feature,
+                        "task_type": log.task_type,
+                        "original_usage_log_id": str(log.id),
+                        "logged_amount": log.amount,
+                        "refunded_amount": amount,
+                        "reason": refund_note,
+                    }
+                    if target is not bucket:
+                        metadata["original_bucket_id"] = str(bucket.id)
                     ledger_rows.append(
                         CreditLedger.build(
                             user=log.wallet.user,
-                            bucket=bucket,
+                            bucket=target,
                             ledger_type=CreditLedgerType.REFUND,
                             amount=amount,
                             reference=f"Refund for {refund_note} ({task_id})",
-                            metadata={
-                                "original_task_id": task_id,
-                                "feature": log.feature,
-                                "task_type": log.task_type,
-                                "original_usage_log_id": str(log.id),
-                                "logged_amount": log.amount,
-                                "refunded_amount": amount,
-                                "reason": refund_note,
-                            },
+                            metadata=metadata,
                         )
                     )
                 refunded_log_ids.append(log.id)

@@ -41,6 +41,11 @@ from audit.emitter import emit
 from audit.enums import AuditAction
 
 from .errors import BillingRequestError
+from .license_admins import (
+    is_license_admin,
+    license_admin_emails,
+    licenses_managed_by_q,
+)
 from .models import (
     CREDIT_REQUEST_OPEN_STATUSES,
     CreditRequest,
@@ -183,27 +188,29 @@ def _active_allocation(teacher_id, license_id=None):
 
 
 def can_answer(user, row):
-    return _is_super(user) or (
-        user is not None and row.license_subscription.admin_user_id == user.id
-    )
+    # D8: any active school admin of the license's school (license_admins).
+    return _is_super(user) or is_license_admin(row.license_subscription, user)
 
 
 def visible_to(user):
     """Teacher: their own requests. License admin: their licenses'. Super
-    admin: every request (owner Q3)."""
+    admin: every request (owner Q3). Newest first; the id settles a tie, so
+    the pages of the list never repeat or skip a request."""
     rows = CreditRequest.objects.select_related(
         "teacher", "license_subscription", "decided_by"
-    )
+    ).order_by("-created_at", "-id")
     if _is_super(user):
         return rows
-    return rows.filter(Q(teacher=user) | Q(license_subscription__admin_user=user))
+    return rows.filter(
+        Q(teacher=user) | licenses_managed_by_q(user, prefix="license_subscription__")
+    )
 
 
 def answerable_by(user):
     rows = CreditRequest.objects.all()
     if _is_super(user):
         return rows
-    return rows.filter(license_subscription__admin_user=user)
+    return rows.filter(licenses_managed_by_q(user, prefix="license_subscription__"))
 
 
 def counts_for(user):
@@ -263,28 +270,35 @@ def _email(recipient, subject, body):
 
 
 def _email_admin_new(row):
-    admin = row.license_subscription.admin_user
+    # W1 (owner 2026-11-30): every active school admin of the school, as
+    # well as the named admin_user, one email each.
+    recipients = license_admin_emails(row.license_subscription)
     body_template = CREDIT_REQUEST_TEXTS["admin_new_body"]
     if not row.message:
         body_template = body_template.replace(_NOTE_SENTENCE, "")
     teacher = _name(row.teacher)
-    _email(
-        admin.email if admin else None,
-        text("admin_new_subject", teacher=teacher),
-        body_template.format(
-            teacher=teacher,
-            n=row.requested_blocks,
-            school=row.license_subscription.school.name,
-            note=row.message,
-        ),
+    subject = text("admin_new_subject", teacher=teacher)
+    body = body_template.format(
+        teacher=teacher,
+        n=row.requested_blocks,
+        school=row.license_subscription.school.name,
+        note=row.message,
     )
+    for recipient in recipients:
+        _email(recipient, subject, body)
 
 
-def _email_teacher(row, kind, **fields):
+def _email_teacher(row, kind, n=None, **fields):
+    """`n` defaults to the blocks asked for (declined, closed: "your request
+    for {n}"); granted passes the blocks actually given."""
     _email(
         row.teacher.email,
         text(f"{kind}_subject"),
-        text(f"{kind}_body", n=row.requested_blocks, **fields),
+        text(
+            f"{kind}_body",
+            n=row.requested_blocks if n is None else n,
+            **fields,
+        ),
     )
 
 
@@ -476,13 +490,22 @@ def on_purchase_fulfilled(
     offline_request=None,
     actor=None,
     close_reason=TEACHER_LEFT,
+    granted_blocks=None,
 ):
     """In the fulfilment's transaction (webhook, offline approval, super admin
     grant). Matched by credit_request_id, not only by the link, so a crash
     between approve's steps 1 and 4 still ends GRANTED (review r2 M-e);
     accepts PENDING or APPROVED. The teacher skipped at fulfilment: CLOSED,
     never PENDING. Every other open intent for the request is SUPERSEDED and
-    its checkout expired after commit (review r3 r3-a)."""
+    its checkout expired after commit (review r3 r3-a).
+
+    `granted_blocks` ({teacher id: blocks}, the grant's own numbers) gives
+    the blocks this teacher received; without it they come from the
+    purchase's allocations. GRANTED sets approved_blocks to it (empty, or
+    different when an earlier purchase was paid late: the teacher got what
+    was paid for, SM ruling 2026-11-30), the W2 email quotes it and the
+    audit event records it as `blocks`, with `requested_blocks` beside it
+    (beta bug fix, owner 2026-11-30)."""
     if not credit_request_id:
         return None
     row = (
@@ -499,7 +522,16 @@ def on_purchase_fulfilled(
     if offline_request is not None:
         link["offline_request"] = offline_request
     granted = str(row.teacher_id) in {str(t) for t in granted_teacher_ids}
+    given = None
     if granted:
+        given = _blocks_given(
+            row.teacher_id,
+            granted_blocks=granted_blocks,
+            intent=intent,
+            offline_request=offline_request,
+        )
+        if given is not None and row.approved_blocks != given:
+            link["approved_blocks"] = given
         moved = _move(row.pk, OPEN, status=CreditRequestStatus.GRANTED, note="", **link)
     else:
         moved = _move(
@@ -513,8 +545,23 @@ def on_purchase_fulfilled(
     if not moved:
         return None
     if granted:
-        _audit(AuditAction.CREDIT_REQUEST_DECIDE, row, actor=actor, decision="granted")
-        _email_teacher(row, "granted", admin=_name(row.decided_by or actor))
+        _audit(
+            AuditAction.CREDIT_REQUEST_DECIDE,
+            row,
+            actor=actor,
+            decision="granted",
+            **(
+                {"blocks": given, "requested_blocks": row.requested_blocks}
+                if given is not None
+                else {}
+            ),
+        )
+        _email_teacher(
+            row,
+            "granted",
+            n=given if given is not None else row.approved_blocks,
+            admin=_name(row.decided_by or actor),
+        )
         return CreditRequestStatus.GRANTED
     _audit(
         AuditAction.CREDIT_REQUEST_DECIDE,
@@ -525,6 +572,28 @@ def on_purchase_fulfilled(
     )
     _email_teacher(row, "closed", school=row.license_subscription.school.name)
     return CreditRequestStatus.CLOSED
+
+
+def _blocks_given(
+    teacher_id, *, granted_blocks=None, intent=None, offline_request=None
+):
+    """The blocks this teacher received in the purchase: the grant's own
+    numbers, else the checkout intent's allocations, else the offline
+    request's fulfilled (then requested) allocations. Never requested_blocks.
+    None when no purchase record names the teacher."""
+    key = str(teacher_id)
+    sources = [granted_blocks]
+    if intent is not None:
+        sources.append(intent.allocations)
+    if offline_request is not None:
+        sources.append(offline_request.fulfilled_allocations)
+        sources.append(offline_request.allocations)
+    for source in sources:
+        if isinstance(source, list):
+            source = {str(d.get("teacher_id")): d.get("blocks") for d in source}
+        if source and source.get(key) is not None:
+            return int(source[key])
+    return None
 
 
 def _supersede_other_intents(request_pk, keep=None):

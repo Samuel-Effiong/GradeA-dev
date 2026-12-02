@@ -846,13 +846,41 @@ class FreeTrialStatusSerializer(serializers.Serializer):
         return bucket.remaining_credits // CONVERSION_FACTOR
 
 
+# D1 label (owner 2026-11-30, option A): a removed teacher's overage held for
+# the school is "held", not "expired". It comes back when they rejoin.
+BUCKET_STATUSES = ("active", "exhausted", "expired", "held")
+_BUCKET_STATUS_FIELD = serializers.ChoiceField(choices=BUCKET_STATUSES)
+
+
+def bucket_is_held(bucket) -> bool:
+    return bucket.held_for_school_id is not None
+
+
+def bucket_is_expired(bucket) -> bool:
+    """Expired, but never a held bucket (its expires_at = now only keeps it
+    unspendable while held)."""
+    return not bucket_is_held(bucket) and bucket.is_expired()
+
+
+def bucket_status(bucket) -> str:
+    if bucket_is_held(bucket):
+        return "held"
+    if bucket.is_expired():
+        return "expired"
+    if bucket.remaining_credits == 0:
+        return "exhausted"
+    return "active"
+
+
 class CreditBucketSerializer(serializers.ModelSerializer):
     """
     Serializer for the CreditBucket model.
     """
 
     remaining_credits = serializers.IntegerField(read_only=True)
-    is_expired = serializers.BooleanField(read_only=True)
+    is_expired = serializers.SerializerMethodField()
+    is_held = serializers.SerializerMethodField()
+    status = serializers.SerializerMethodField()
 
     class Meta:
         model = CreditBucket
@@ -865,10 +893,22 @@ class CreditBucketSerializer(serializers.ModelSerializer):
             "remaining_credits",
             "expires_at",
             "is_expired",
+            "is_held",
+            "status",
             "created_at",
             "updated_at",
         ]
         read_only_fields = ["created_at", "updated_at"]
+
+    def get_is_expired(self, obj) -> bool:
+        return bucket_is_expired(obj)
+
+    def get_is_held(self, obj) -> bool:
+        return bucket_is_held(obj)
+
+    @extend_schema_field(_BUCKET_STATUS_FIELD)
+    def get_status(self, obj) -> str:
+        return bucket_status(obj)
 
 
 class CreditWalletSerializer(serializers.ModelSerializer):
@@ -1408,9 +1448,10 @@ class OverageStatusSerializer(serializers.ModelSerializer):
 
     def get_current_overage_balance(self, obj) -> int:
         return (
-            obj.buckets.filter(bucket_type=CreditBucketType.OVERAGE).aggregate(
-                total=Sum(F("total_credits") - F("used_credits"))
-            )["total"]
+            obj.buckets.filter(
+                Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+                bucket_type=CreditBucketType.OVERAGE,
+            ).aggregate(total=Sum(F("total_credits") - F("used_credits")))["total"]
             or 0
         )
 
@@ -1418,6 +1459,8 @@ class OverageStatusSerializer(serializers.ModelSerializer):
 class CarryOverHistorySerializer(serializers.ModelSerializer):
     days_until_expiry = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
+    is_expired = serializers.SerializerMethodField()
+    is_held = serializers.SerializerMethodField()
     remaining_credits = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
@@ -1430,11 +1473,19 @@ class CarryOverHistorySerializer(serializers.ModelSerializer):
             "created_at",
             "expires_at",
             "days_until_expiry",
+            "is_expired",
+            "is_held",
             "status",
         ]
 
     def get_remaining_credits(self, obj) -> int:
         return obj.remaining_credits
+
+    def get_is_expired(self, obj) -> bool:
+        return bucket_is_expired(obj)
+
+    def get_is_held(self, obj) -> bool:
+        return bucket_is_held(obj)
 
     def get_days_until_expiry(self, obj) -> int | None:
         if not obj.expires_at:
@@ -1442,12 +1493,9 @@ class CarryOverHistorySerializer(serializers.ModelSerializer):
         delta = obj.expires_at - timezone.now()
         return max(0, delta.days)
 
+    @extend_schema_field(_BUCKET_STATUS_FIELD)
     def get_status(self, obj) -> str:
-        if obj.is_expired():
-            return "expired"
-        if obj.remaining_credits == 0:
-            return "exhausted"
-        return "active"
+        return bucket_status(obj)
 
 
 class ManualCreditTopUpSerializer(serializers.Serializer):
@@ -1530,6 +1578,7 @@ class ManualGrantBucketSerializer(serializers.ModelSerializer):
         help_text="The reason string recorded in the audit ledger."
     )
     is_expired = serializers.SerializerMethodField()
+    is_held = serializers.SerializerMethodField()
     blocks_granted = serializers.SerializerMethodField(
         help_text="Number of credit blocks granted (from the ledger metadata)."
     )
@@ -1557,6 +1606,7 @@ class ManualGrantBucketSerializer(serializers.ModelSerializer):
             "expires_at",
             "days_until_expiry",
             "is_expired",
+            "is_held",
             "status",
             "granted_by_email",
             "ledger_reason",
@@ -1577,14 +1627,14 @@ class ManualGrantBucketSerializer(serializers.ModelSerializer):
         return obj.used_credits // CONVERSION_FACTOR
 
     def get_is_expired(self, obj) -> bool:
-        return obj.is_expired()
+        return bucket_is_expired(obj)
 
+    def get_is_held(self, obj) -> bool:
+        return bucket_is_held(obj)
+
+    @extend_schema_field(_BUCKET_STATUS_FIELD)
     def get_status(self, obj) -> str:
-        if obj.is_expired():
-            return "expired"
-        if obj.remaining_credits == 0:
-            return "exhausted"
-        return "active"
+        return bucket_status(obj)
 
     def get_days_until_expiry(self, obj) -> int | None:
         if not obj.expires_at:

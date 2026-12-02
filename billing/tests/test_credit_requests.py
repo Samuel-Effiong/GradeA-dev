@@ -814,7 +814,7 @@ class ApiTests(Fixture):
         again = client.post(BASE, {"requested_blocks": 1}, format="json")
         self.assertEqual(again.status_code, 409)
         self.assertEqual(again.data["detail"], APPROVED_TEXTS["error_open"])
-        listed = client.get(BASE).data
+        listed = client.get(BASE).data["results"]
         self.assertEqual([row["id"] for row in listed], [request_id])
         self.assertEqual(listed[0]["status_label"], "Waiting")
         withdrawn = client.post(f"{BASE}/{request_id}/withdraw")
@@ -845,18 +845,27 @@ class ApiTests(Fixture):
             user_type=UserTypes.SCHOOL_ADMIN,
             school=School.objects.create(name="Else 2"),
         )
-        self.assertEqual(self.as_user(stranger).get(BASE).data, [])
-        admin_ids = {row["id"] for row in self.as_user(self.admin).get(BASE).data}
+        self.assertEqual(self.as_user(stranger).get(BASE).data["results"], [])
+        admin_ids = {
+            row["id"] for row in self.as_user(self.admin).get(BASE).data["results"]
+        }
         self.assertEqual(admin_ids, {str(mine.pk), str(theirs.pk)})
-        pending = self.as_user(self.admin).get(BASE, {"status": "PENDING"}).data
+        pending = (
+            self.as_user(self.admin).get(BASE, {"status": "PENDING"}).data["results"]
+        )
         self.assertEqual([row["id"] for row in pending], [str(mine.pk)])
         counts = self.as_user(self.admin).get(f"{BASE}/counts").data
         self.assertEqual(
             counts, {"pending": 1, "answered": 1, "granted": 0, "declined": 1}
         )
-        root_ids = {row["id"] for row in self.as_user(self.super_admin).get(BASE).data}
+        root_ids = {
+            row["id"]
+            for row in self.as_user(self.super_admin).get(BASE).data["results"]
+        }
         self.assertEqual(root_ids, {str(mine.pk), str(theirs.pk)})
-        teacher_ids = {row["id"] for row in self.as_user(self.other).get(BASE).data}
+        teacher_ids = {
+            row["id"] for row in self.as_user(self.other).get(BASE).data["results"]
+        }
         self.assertEqual(teacher_ids, {str(theirs.pk)})
 
     @ON
