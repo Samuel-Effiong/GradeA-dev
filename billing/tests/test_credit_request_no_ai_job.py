@@ -31,7 +31,7 @@ class NoAiJobTests(Fixture):
             )
         self.assertEqual(response.status_code, 201, response.content)
         self.assertNotIn("ai_job", response.data)
-        listed = self.api.get(BASE).data
+        listed = self.api.get(BASE).data["results"]
         self.assertEqual(len(listed), 1)
         self.assertNotIn("ai_job", listed[0])
 

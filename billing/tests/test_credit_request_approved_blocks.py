@@ -156,7 +156,7 @@ class ApprovedBlocksInRepliesTests(Fixture):
         self.assertIsNone(created.data["approved_blocks"])
         model().objects.filter(pk=created.data["id"]).update(approved_blocks=5)
         self.api.force_authenticate(self.admin)
-        listed = self.api.get(BASE).data
+        listed = self.api.get(BASE).data["results"]
         self.assertEqual(
             [(row["requested_blocks"], row["approved_blocks"]) for row in listed],
             [(2, 5)],

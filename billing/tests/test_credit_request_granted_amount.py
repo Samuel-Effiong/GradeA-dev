@@ -277,7 +277,7 @@ class GrantedAmountTests(Fixture):
         with ON:
             reply = api.get(BASE)
         self.assertEqual(reply.status_code, 200)
-        rows = reply.data
+        rows = reply.data["results"]
         mine = [r for r in rows if r["id"] == str(self.request.pk)]
         self.assertEqual(len(mine), 1)
         self.assertEqual(
