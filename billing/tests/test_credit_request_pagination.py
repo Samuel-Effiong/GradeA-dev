@@ -123,6 +123,7 @@ class CreditRequestPaginationTests(Fixture):
             password="test123",  # pragma: allowlist secret
             user_type=UserTypes.SCHOOL_ADMIN,
             school=self.school,
+            is_active=True,
         )
         for user, expected in (
             (self.teacher, {str(r.pk) for r in mine}),
@@ -139,6 +140,7 @@ class CreditRequestPaginationTests(Fixture):
 
     def test_the_number_of_queries_does_not_grow_with_the_page(self):
         self.rows(2)
+        self.get(self.admin)  # the first call also makes one-off queries
         with CaptureQueriesContext(connection) as few:
             self.get(self.admin)
         self.rows(15, teacher=self.other)

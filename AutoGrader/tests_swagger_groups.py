@@ -169,7 +169,9 @@ class SwaggerGroupsTests(APITestCase):
     def test_credit_request_list_documents_status_and_reply(self):
         op = self.schema["paths"]["/api/v1/billing/credit-requests"]["get"]
         self.assertIn("status", {p["name"] for p in op.get("parameters", [])})
-        self.assertIn("id", self.properties(self.success(op)))
+        # Always a page (owner, 2026-12-02): the rows are under "results".
+        page = self.resolve(self.success(op))["properties"]
+        self.assertIn("id", self.properties(page["results"]))
 
 
 COURSE_OPERATIONS = (

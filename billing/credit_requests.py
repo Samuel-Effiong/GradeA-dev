@@ -194,10 +194,11 @@ def can_answer(user, row):
 
 def visible_to(user):
     """Teacher: their own requests. License admin: their licenses'. Super
-    admin: every request (owner Q3)."""
+    admin: every request (owner Q3). Newest first; the id settles a tie, so
+    the pages of the list never repeat or skip a request."""
     rows = CreditRequest.objects.select_related(
         "teacher", "license_subscription", "decided_by"
-    )
+    ).order_by("-created_at", "-id")
     if _is_super(user):
         return rows
     return rows.filter(
