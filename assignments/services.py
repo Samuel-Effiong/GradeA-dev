@@ -1145,9 +1145,19 @@ class AssignmentProcessingService:
         topic=None,
         raw_input=None,
         keep_existing_title=False,
+        generate_raw_input=False,
         upload=False,
         processing_task_id=None,
     ):
+        """Re-extract `assignment` from `content` and save the result.
+
+        The typed callers (create, create-async, PATCH, update-async) pass
+        generate_raw_input=True (owner 2026-12-02, Q1 A): the stored
+        document is then the standard one uploads store, rubric included,
+        while the AI still reads the teacher's own text. A status the
+        teacher asked for before the assignment had questions is applied
+        here, once it has them (Q3 = A2, assignments.publishing)."""
+        from .publishing import apply_requested_status
         from .serializers import AssignmentSerializer
 
         assignment_data = cls.extract_assignment_data(
@@ -1157,6 +1167,7 @@ class AssignmentProcessingService:
             topic=topic,
             raw_input=raw_input,
             keep_existing_title=keep_existing_title,
+            generate_raw_input=generate_raw_input,
             upload=upload,
             processing_task_id=processing_task_id,
         )
@@ -1168,6 +1179,7 @@ class AssignmentProcessingService:
             )
             serializer.is_valid(raise_exception=True)
             serializer.save()
+            apply_requested_status(assignment)
 
         if assignment.submissions.exists():
             from students.services import notify_students_of_assignment_edit

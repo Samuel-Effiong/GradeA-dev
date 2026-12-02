@@ -68,6 +68,9 @@ class CourseOwnershipFixture(TenancyAttackFixture, APITestCase):
             "attack-student-colleague@example.com", self.school_b
         )
         enroll(self.student_colleague, self.course_colleague)
+        # Typed create checks credits first (owner 2026-12-02, Q4 A); B has
+        # them, so what is tested is the course check behind it.
+        self.give_credits(self.teacher_b)
         self.foreign_targets = (
             ("other school", self.course_a, self.student_a),
             (

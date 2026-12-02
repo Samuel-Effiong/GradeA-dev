@@ -679,6 +679,15 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "Grade it first, then publish.",
         retryable=False,
     ),
+    # Owner 2026-12-02 (Q3 = A2): publishing an assignment that has no
+    # questions yet (assignments.publishing). Text approved by the owner.
+    ReasonCode.ASSIGNMENT_NOT_PROCESSED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_400_BAD_REQUEST,
+        "This assignment hasn't been processed yet, so it can't be published.",
+        "Save it again to retry.",
+        retryable=False,
+    ),
     # Epic C1 tags (plan 11 D6). No remediation: each message already says
     # what to do (SM ruling 3). TAG_NAME_TAKEN names the existing tag's type
     # label and its stored spelling, not what the requester typed.

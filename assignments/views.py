@@ -105,6 +105,7 @@ from .models import (  # Rubric
 from .pdf_cache import get_or_render
 from .pdf_document import render_assignment_pdf
 from .pdf_renderer import PDFRendererBusy
+from .publishing import set_status
 from .serializers import (  # RubricSerializer,; AssignmentGradeAllSubmissionsSerializer,
     AssignmentCreateResponseSerializer,
     AssignmentDetailSerializer,
@@ -154,6 +155,25 @@ def _not_graded_entries(submissions):
             "submission_date", "pk"
         ).values_list("pk", "student_id")
     ]
+
+
+def typed_extraction_content(raw_input):
+    """What the AI is handed for a teacher's typed text: the same short
+    instruction on all four typed paths (create, create-async, PATCH,
+    update-async), and the text itself under "raw_input" so a long document
+    is split into chunks on an edit as on create (owner 2026-12-02, G3)."""
+    text = f"""
+        Analyze the text of an educational assignment and return a valid JSON
+
+        ### Assignment Details
+        {raw_input}
+
+        ### End of Assignment Details
+
+        IMPORTANT: Return only valid JSON matching the required structure.
+        Do not include any explanatory text before or after the JSON
+        """
+    return [{"type": "text", "text": text, "raw_input": raw_input}]
 
 
 @extend_schema_view(
@@ -447,6 +467,14 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         else:
             return Assignment.objects.none()
 
+    def get_permissions(self):
+        # Q4 A (owner 2026-12-02): a typed create starts a billed AI call,
+        # so it checks credits first, as upload does (create-async carries
+        # the same list on its action).
+        if self.action == "create":
+            return [IsAuthenticated(), IsTeacherOrReadOnly(), HasCreditBalance()]
+        return super().get_permissions()
+
     def get_serializer_class(self):
         user = self.request.user
         is_student = hasattr(user, "user_type") and user.user_type == UserTypes.STUDENT
@@ -479,17 +507,19 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
         raw_input_hash = hashlib.sha256(raw_input.encode("utf-8")).hexdigest()
 
-        assignment = Assignment.objects.create(
+        assignment = Assignment(
             topic=topic,
             course=course,
             raw_input=raw_input,
             title=title,
             raw_input_hash=raw_input_hash,
-            status=assignment_status,
             due_date=due_date,
             auto_grade_on_due_date=auto_grade_on_due_date,
             **category_fields.picked(serializer.validated_data),
         )
+        # Q3 = A2: PUBLISHED waits for the processing that follows.
+        set_status(assignment, assignment_status, processing_follows=True)
+        assignment.save()
 
         emit(
             AuditAction.ASSIGNMENT_CREATE,
@@ -501,19 +531,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             metadata={"course_id": str(course.id)},
         )
 
-        text = f"""
-        Analyze the text of an educational assignment and return a valid JSON
-
-        ### Assignment Details
-        {raw_input}
-
-        ### End of Assignment Details
-
-        IMPORTANT: Return only valid JSON matching the required structure.
-        Do not include any explanatory text before or after the JSON
-        """
-
-        content = [{"type": "text", "text": text, "raw_input": raw_input}]
+        content = typed_extraction_content(raw_input)
 
         assignment = AssignmentProcessingService.update_assignment_from_extraction(
             request.user,
@@ -521,6 +539,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             content,
             raw_input=raw_input,
             keep_existing_title=True,
+            generate_raw_input=True,
         )
 
         serializer = AssignmentListSerializer(assignment)
@@ -543,7 +562,13 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
     )
     # @require_ai_access
     @action(
-        detail=False, methods=["post"], url_path="create-async", url_name="create-async"
+        detail=False,
+        methods=["post"],
+        url_path="create-async",
+        url_name="create-async",
+        # Q4 A (owner 2026-12-02): credits checked first, as upload does;
+        # the viewset's own role check is kept.
+        permission_classes=[IsAuthenticated, IsTeacherOrReadOnly, HasCreditBalance],
     )
     @transaction.atomic
     def create_async(self, request, *args, **kwargs):
@@ -560,17 +585,19 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
         raw_input_hash = hashlib.sha256(raw_input.encode("utf-8")).hexdigest()
 
-        assignment = Assignment.objects.create(
+        assignment = Assignment(
             topic=topic,
             course=course,
             raw_input=raw_input,
             title=title,
             raw_input_hash=raw_input_hash,
-            status=assignment_status,
             due_date=due_date,
             auto_grade_on_due_date=auto_grade_on_due_date,
             **category_fields.picked(serializer.validated_data),
         )
+        # Q3 = A2: PUBLISHED waits for the processing that follows.
+        set_status(assignment, assignment_status, processing_follows=True)
+        assignment.save()
 
         emit(
             AuditAction.ASSIGNMENT_CREATE,
@@ -582,19 +609,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             metadata={"course_id": str(course.id)},
         )
 
-        text = f"""
-        Analyze the text of an educational assignment and return a valid JSON
-
-        ### Assignment Details
-        {raw_input}
-
-        ### End of Assignment Details
-
-        IMPORTANT: Return only valid JSON matching the required structure.
-        Do not include any explanatory text before or after the JSON
-        """
-
-        content = [{"type": "text", "text": text, "raw_input": raw_input}]
+        content = typed_extraction_content(raw_input)
 
         processing_task = create_processing_task(
             requested_by=request.user,
@@ -681,32 +696,35 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                     "Insufficient credits to re-process this assignment edit."
                 )
 
-            text = f"""
-            Analyze the text of an educational assignment and return a valid JSON
+            content = typed_extraction_content(raw_input)
 
-            ### Assignment Details
-            {raw_input}
-
-            ### End of Assignment Details
-
-            IMPORTANT: Return only valid JSON matching the required structure.
-            Do not include any explanatory text before or after the JSON
-            """
-
-            content = [{"type": "text", "text": text}]
-
+            # G4: a title sent with the text is the teacher's and is kept,
+            # as is the stored one. Q3 = A2: PUBLISHED waits for processing.
+            instance.title = serializer.validated_data.get("title", instance.title)
+            set_status(
+                instance,
+                serializer.validated_data.get("status"),
+                processing_follows=True,
+            )
             instance = AssignmentProcessingService.update_assignment_from_extraction(
                 request.user,
                 instance,
                 content,
                 topic=topic,
                 raw_input=raw_input,
+                keep_existing_title=True,
+                generate_raw_input=True,
             )
         else:
+            # Q3 = A2: refused before anything changes.
+            set_status(
+                instance,
+                serializer.validated_data.get("status"),
+                processing_follows=False,
+            )
             instance.title = serializer.validated_data.get("title", instance.title)
             instance.course = serializer.validated_data.get("course", instance.course)
             instance.topic = serializer.validated_data.get("topic", instance.topic)
-            instance.status = serializer.validated_data.get("status", instance.status)
             instance.due_date = serializer.validated_data.get(
                 "due_date", instance.due_date
             )
@@ -777,12 +795,18 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         raw_input = serializer.validated_data.get("raw_input")
         topic = serializer.validated_data.get("topic", instance.topic)
 
+        # Q3 = A2: PUBLISHED waits for the processing queued below, or is
+        # refused when there is none - before anything is saved.
+        set_status(
+            instance,
+            serializer.validated_data.get("status"),
+            processing_follows=bool(raw_input),
+        )
         # Always commit the non-AI fields synchronously so the teacher
         # sees their metadata changes immediately regardless of AI status.
         instance.title = serializer.validated_data.get("title", instance.title)
         instance.course = serializer.validated_data.get("course", instance.course)
         instance.topic = topic
-        instance.status = serializer.validated_data.get("status", instance.status)
         instance.due_date = serializer.validated_data.get("due_date", instance.due_date)
         instance.auto_grade_on_due_date = serializer.validated_data.get(
             "auto_grade_on_due_date", instance.auto_grade_on_due_date
@@ -806,18 +830,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         )
 
         if raw_input:
-            text = f"""
-            Analyze the text of an educational assignment and return a valid JSON
-
-            ### Assignment Details
-            {raw_input}
-
-            ### End of Assignment Details
-
-            IMPORTANT: Return only valid JSON matching the required structure.
-            Do not include any explanatory text before or after the JSON
-            """
-            content = [{"type": "text", "text": text}]
+            content = typed_extraction_content(raw_input)
 
             processing_task = create_processing_task(
                 requested_by=request.user,

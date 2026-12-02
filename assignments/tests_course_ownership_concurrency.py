@@ -43,7 +43,7 @@ from assignments.tests_security import (
     make_teacher,
 )
 from billing.access_control import AIFeatureNotAvailableError
-from billing.models import CreditLedger, CreditUsageLog
+from billing.models import CreditBucket, CreditBucketType, CreditLedger, CreditUsageLog
 from classrooms.models import School
 
 THREADS = 20
@@ -92,6 +92,14 @@ class ConcurrentForeignCourseWritesTest(APITransactionTestCase):
             make_course(self.victim_same_school, "Conc Victim Same School"),
         ]
         self.own_course = make_course(self.attacker, "Conc Attacker Course")
+        # Typed create checks credits first (owner 2026-12-02, Q4 A): the
+        # attacker has them, so the course check is what refuses.
+        CreditBucket.objects.create(
+            wallet=self.attacker.credit_wallet,
+            bucket_type=CreditBucketType.MONTHLY,
+            total_credits=100,
+            used_credits=0,
+        )
         self.own_assignment = make_assignment(self.own_course, "Conc Own Quiz")
         self.victim_students = []
         for i, course in enumerate(self.victim_courses):

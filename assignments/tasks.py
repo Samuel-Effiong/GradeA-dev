@@ -290,6 +290,8 @@ def extract_assignment_background_task(
             content,
             raw_input=raw_input,
             keep_existing_title=keep_existing_title,
+            # The standard document, as uploads store (owner 2026-12-02, Q1 A).
+            generate_raw_input=True,
             processing_task_id=processing_task_id,
         )
 
@@ -371,6 +373,11 @@ def update_assignment_background_task(
             content,
             topic=topic,
             raw_input=raw_input,
+            # The teacher's title survives an edit (an untitled assignment
+            # still takes the AI's), and the stored document is the
+            # standard one (owner 2026-12-02, Q1 A).
+            keep_existing_title=True,
+            generate_raw_input=True,
             processing_task_id=processing_task_id,
         )
 
