@@ -58,10 +58,13 @@ def same_body(case, response, missing):
 
 
 def lesson_url(name, pk):
-    return reverse(name, kwargs={"pk": pk})
+    """`name` may end in a query string."""
+    name, mark, query = name.partition("?")
+    return reverse(name, kwargs={"pk": pk}) + mark + query
 
 
-LESSON_READS = ("lesson-detail", "lesson-download-pdf", "lesson-download-docx")
+LESSON_DOWNLOADS = ("lesson-download?file_type=pdf", "lesson-download?file_type=docx")
+LESSON_READS = ("lesson-detail", *LESSON_DOWNLOADS)
 
 
 # --- lessons ---------------------------------------------------------------------
@@ -291,6 +294,12 @@ class RouteSweepTests(_DeptWorld):
     def call(self, user, name, kwarg_names, verb, body=None):
         url = reverse(name, kwargs={k: self.kwargs[k] for k in kwarg_names})
         api = s6.client(user)
+        if name == "lesson-download":  # both file types answer alike
+            pdf, docx = (
+                api.get(f"{url}?file_type={file_type}") for file_type in ("pdf", "docx")
+            )
+            self.assertEqual(pdf.status_code, docx.status_code)
+            return docx
         if verb == "get":
             return api.get(url)
         return getattr(api, verb)(
@@ -301,6 +310,7 @@ class RouteSweepTests(_DeptWorld):
         names = {name for name, _k, _m in swept_routes()}
         for expected in (
             "lesson-detail",
+            "lesson-download",
             "lesson-version-restore",
             "lesson-generate-estimate",
             "lesson-generate",
@@ -425,7 +435,7 @@ class RouteSweepTests(_DeptWorld):
             )
         # PDF and DOCX have no admin route: the teacher routes refuse an
         # admin by role, the same answer for this lesson as for no lesson.
-        for name in ("lesson-download-pdf", "lesson-download-docx"):
+        for name in LESSON_DOWNLOADS:
             with self.subTest(route=name):
                 got = api.get(lesson_url(name, self.lesson.pk))
                 missing = api.get(lesson_url(name, ghost))

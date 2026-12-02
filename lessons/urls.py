@@ -43,14 +43,9 @@ urlpatterns = [
     ),
     *router.urls,
     path(
-        "lessons/<str:pk>/download-pdf",
-        export_views.LessonPdfView.as_view(),
-        name="lesson-download-pdf",
-    ),
-    path(
-        "lessons/<str:pk>/download-docx",
-        export_views.LessonDocxView.as_view(),
-        name="lesson-download-docx",
+        "lessons/<str:pk>/download",
+        export_views.LessonDownloadView.as_view(),
+        name="lesson-download",
     ),
     # S6: department lessons on F1's two prefixes.
     path(

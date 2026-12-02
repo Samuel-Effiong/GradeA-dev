@@ -161,8 +161,7 @@ PINNED_READ_ROUTES = (
             "dashboard-teachers",
             "health",
             "lesson-detail",
-            "lesson-download-docx",
-            "lesson-download-pdf",
+            "lesson-download",
             "lesson-list",
             "lesson-search",
             "lesson-version-detail",
@@ -346,7 +345,14 @@ class D0Differential(TestCase):
             ):
                 continue
             for pool in self.id_pools():
-                urls.extend((name, url) for url in urls_with_ids(name, kwargs, pool))
+                found = urls_with_ids(name, kwargs, pool)
+                urls.extend((name, url) for url in found)
+                if name == "lesson-download":  # both file types, not only PDF
+                    urls.extend(
+                        (name, f"{url}?file_type={file_type}")
+                        for url in found
+                        for file_type in ("pdf", "docx")
+                    )
         return sorted(set(urls))
 
     def snapshot(self, user, urls):

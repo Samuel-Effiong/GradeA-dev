@@ -222,6 +222,29 @@ class SwaggerGroupsTests(APITestCase):
         self.assertEqual(wrong, [])
         self.assertEqual(len(seen), 7)
 
+    def test_the_lesson_download_is_one_operation_with_a_file_type(self):
+        paths = self.schema["paths"]
+        self.assertEqual(
+            [p for p in paths if p.startswith("/api/v1/lessons/") and "download" in p],
+            ["/api/v1/lessons/{id}/download"],
+        )
+        op = paths["/api/v1/lessons/{id}/download"]["get"]
+        self.assertEqual(op["summary"], "Download a lesson as PDF or Word (teacher)")
+        (field,) = [p for p in op["parameters"] if p["in"] == "query"]
+        self.assertEqual(field["name"], "file_type")
+        self.assertFalse(field.get("required", False))
+        self.assertEqual(set(field["schema"]["enum"]), {"pdf", "docx"})
+        self.assertEqual(field["schema"]["default"], "pdf")
+        self.assertEqual(
+            set(op["responses"]["200"]["content"]),
+            {
+                "application/pdf",
+                "application/vnd.openxmlformats-officedocument"
+                ".wordprocessingml.document",
+            },
+        )
+        self.assertIn("400", op["responses"])
+
     def test_the_old_mixed_groups_are_gone(self):
         used = {
             tag
