@@ -2738,6 +2738,12 @@ class LicenseOverageOfflineRequestListSerializer(serializers.ModelSerializer):
     reviewed_by_email = serializers.EmailField(
         source="reviewed_by.email", read_only=True, allow_null=True
     )
+    # The stored column, so no query per row (owner, 2026-12-02).
+    credit_request_id = serializers.UUIDField(
+        read_only=True,
+        allow_null=True,
+        help_text="The teacher's credit request this offline request answers, or null.",
+    )
     current_unit_price_cents = serializers.SerializerMethodField()
     age_seconds = serializers.SerializerMethodField()
     teacher_breakdown = serializers.SerializerMethodField()
@@ -2768,6 +2774,7 @@ class LicenseOverageOfflineRequestListSerializer(serializers.ModelSerializer):
             "rejection_reason",
             "reviewed_by_email",
             "reviewed_at",
+            "credit_request_id",
         ]
 
     @extend_schema_field(serializers.IntegerField)
