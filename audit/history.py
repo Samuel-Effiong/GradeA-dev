@@ -24,6 +24,10 @@ SYSTEM outside a request. `record_bulk` takes an explicit keyword-only `actor`
 for the one place the request has no user yet: the enrolment activation at
 sign-in, which names the user that request just authenticated (SM ruling).
 
+A value a signal cannot see (a teacher's per-question score, inside
+`feedback`) is named before the save with `add_change`, and rides on that
+save's one event (owner 2026-12-02, Q4 = B).
+
 AI grading writes no GRADE_CHANGE (SM note 2): the grading save runs inside
 `suppressed()`, and its before/after go onto the one GRADING_COMPLETED event
 (`grade_snapshot`). Every event is emitted inside the writing transaction, so
@@ -332,6 +336,46 @@ def grade_change(before: dict, after: dict):
     )
 
 
+_ADDED_ATTR = "_audit_history_added"
+
+
+def add_change(instance, *, before: dict, after: dict) -> None:
+    """Record values the signal cannot see on `instance`'s NEXT save, in
+    that save's one event (owner 2026-12-02, Q4 = B: a question score lives
+    inside `feedback`). They join the tracked fields' diff, or make the
+    event on their own when no tracked field moved. Used by that one save,
+    then forgotten. The action's BEFORE_AFTER_ALLOWLIST still applies."""
+    held_before, held_after = getattr(instance, _ADDED_ATTR, ({}, {}))
+    setattr(
+        instance,
+        _ADDED_ATTR,
+        ({**held_before, **before}, {**held_after, **after}),
+    )
+
+
+def _with_added(change, added):
+    """`change` (from `_diff`, or None) with `add_change`'s values merged
+    in. A create or delete (no before or after) takes none."""
+    if not added:
+        return change
+    added_before, added_after = added
+    keys = [key for key in added_after if added_before.get(key) != added_after[key]]
+    if not keys:
+        return change
+    added_before = {key: added_before.get(key) for key in keys}
+    added_after = {key: added_after[key] for key in keys}
+    if change is None:
+        return added_before, added_after, sorted(keys)
+    before, after, changed = change
+    if before is None or after is None:
+        return change
+    return (
+        {**before, **added_before},
+        {**after, **added_after},
+        sorted(set(changed) | set(keys)),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Signals: instance saves and deletes
 
@@ -367,10 +411,21 @@ def _on_post_save(
     sender, instance, created=False, raw=False, update_fields=None, **kwargs
 ):
     spec = tracked_for(sender)
-    if spec is None or raw or _suppressed.get():
+    if spec is None:
+        return
+    # Taken whatever happens next, so it never rides on a later save.
+    added = instance.__dict__.pop(_ADDED_ATTR, None)
+    if raw or _suppressed.get():
         return
     before_row = getattr(instance, _BEFORE_ATTR, None)
     if before_row is False:
+        # No tracked field written: only `add_change`'s values, if any.
+        if not added:
+            return
+        stored = _stored(spec, [instance.pk]).get(instance.pk)
+        change = _with_added(None, added) if stored is not None else None
+        if change is not None:
+            _emit(spec, instance.pk, stored, change, actor=_actor(), source="save")
         return
     if created:
         if not spec.record_create:
@@ -386,7 +441,7 @@ def _on_post_save(
     if stored is None:
         return
     only = _written(spec, update_fields) if update_fields is not None else None
-    change = _diff(spec, before_row, stored, only)
+    change = _with_added(_diff(spec, before_row, stored, only), added)
     if change is None:
         return
     _emit(

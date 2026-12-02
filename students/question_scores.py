@@ -96,6 +96,22 @@ class QuestionScorePlan:
     #: key -> (new Decimal score, the evaluation's index)
     changes: dict = field(default_factory=dict)
 
+    def changed_scores(self, feedback):
+        """(before, after) of the questions this plan really changes, keyed
+        by the pipeline's question key as text, numbers only, for the
+        audit's GRADE_CHANGE (owner 2026-12-02, Q4 = B). A question sent
+        at the score it already holds is left out. Call before `apply`."""
+        evaluations = feedback["question_evaluations"]
+        before, after = {}, {}
+        for key, (score, index) in self.changes.items():
+            # Never None: the plan refused a breakdown with a non-number.
+            old = _stored_score(evaluations[index])
+            if old == score:
+                continue
+            before[str(key)] = number(old)
+            after[str(key)] = number(score)
+        return before, after
+
     def apply(self, feedback, *, by, at):
         """Write the plan into `feedback` (the result `plan_question_scores`
         was made from). `by` is the teacher's id, `at` the time as text."""

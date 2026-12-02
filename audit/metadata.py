@@ -5,9 +5,10 @@ data model requires that be "enforced by the emitter's allow-list, not by
 convention", so this module is that allow-list.
 
 Only these keys, only identifiers, counters, codes and short labels as values.
-No nesting, no long strings, nothing shaped like an email address. To record a
-new kind of fact, add its key HERE, in a reviewed change: the allow-list is the
-review point. `tests_metadata.py` refuses any key that names a person or their
+No nesting (one exception: a key in NUMBER_MAP_KEYS holds a flat map of
+short labels to numbers), no long strings, nothing shaped like an email
+address. To record a new kind of fact, add its key HERE, in a reviewed
+change: the allow-list is the review point. `tests_metadata.py` refuses any key that names a person or their
 work (name, email, answer, text, title ...).
 
 `ALLOWED_KEYS` is the full pool a key must belong to before it is even
@@ -130,6 +131,10 @@ ALLOWED_KEYS = frozenset(
         "graded_at",
         "is_published",
         "needs_review",
+        # Owner 2026-12-02 (Q4 = B): a teacher's per-question edit, on
+        # GRADE_CHANGE only. The one key whose value is an object: question
+        # number -> score, flat, numbers only (NUMBER_MAP_KEYS below).
+        "question_scores",
         "enrollment_status",
         "user_type",
         "is_active",
@@ -204,6 +209,12 @@ MAX_STRING = 128
 MAX_LIST_ITEMS = 50
 MAX_ITEM_STRING = 64
 MAX_BYTES = 4096
+MAX_MAP_LABEL = 32
+
+# Keys whose value is a flat object of short labels -> numbers (no text, no
+# nesting), at most MAX_LIST_ITEMS entries. Every other key stays scalar or
+# a short list.
+NUMBER_MAP_KEYS = frozenset({"question_scores"})
 
 _SAFE_KEY = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _EMAIL_SHAPED = re.compile(r"\S+@\S+")
@@ -246,6 +257,25 @@ def _value_problem(value):
     return _scalar_problem(value, MAX_STRING)
 
 
+def _number_map_problem(value):
+    """Why `value` may not be stored as a label -> number map, or None."""
+    if not isinstance(value, Mapping):
+        return "not a map of numbers"
+    if len(value) > MAX_LIST_ITEMS:
+        return "map too long"
+    for label, number in value.items():
+        if not isinstance(label, str) or not label:
+            return "map label is not a string"
+        problem = _scalar_problem(label, MAX_MAP_LABEL)
+        if problem:
+            return f"map label: {problem}"
+        if isinstance(number, bool) or not isinstance(number, (int, float)):
+            return "map value is not a number"
+        if isinstance(number, float) and not math.isfinite(number):
+            return "map value is not a finite number"
+    return None
+
+
 def sanitise(value):
     """Return `(clean, problems)`.
 
@@ -262,10 +292,18 @@ def sanitise(value):
     if len(value) > MAX_KEYS:
         return {}, [("*", "too many keys")]
 
-    clean, problems = {}, []
+    clean: dict[str, object] = {}
+    problems: list[tuple[str, str]] = []
     for key, item in value.items():
         if not isinstance(key, str) or key not in ALLOWED_KEYS:
             problems.append((_report_key(key), "not on the allow-list"))
+            continue
+        if key in NUMBER_MAP_KEYS:
+            problem = _number_map_problem(item)
+            if problem:
+                problems.append((key, problem))
+                continue
+            clean[key] = dict(item)
             continue
         problem = _value_problem(item)
         if problem:
@@ -529,11 +567,15 @@ BEFORE_AFTER_ALLOWLIST = {
     ),
     # Epic E2: a recomputed final grade (classrooms.grade_categories
     # .recalculate_course) records its stored value before and after.
-    AuditAction.GRADE_CHANGE: _GRADE_FIELDS | {"final_grade"},
+    # Plus a teacher's per-question edit (owner 2026-12-02, Q4 = B): the
+    # changed questions only, number -> score (`history.add_change`).
+    AuditAction.GRADE_CHANGE: _GRADE_FIELDS | {"final_grade", "question_scores"},
     # Epic E2 (A1): a course's category ids and weights, in order.
     AuditAction.GRADE_CATEGORIES_CHANGE: frozenset({"category_ids", "weight_percents"}),
     # AI grading's own before/after (SM note 2): the same grade fields, on
-    # the one GRADING_COMPLETED event, with no GRADE_CHANGE beside it.
+    # the one GRADING_COMPLETED event, with no GRADE_CHANGE beside it. Not
+    # question_scores: a grading run writes every question at once, and its
+    # result is the record of them; only a teacher changes them one by one.
     AuditAction.GRADING_COMPLETED: _GRADE_FIELDS,
     AuditAction.ROSTER_CHANGE: frozenset({"enrollment_status", "course_id"}),
     # Epic C1: the tag ids before and after (at most 50, the per-assignment

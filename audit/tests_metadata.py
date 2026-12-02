@@ -246,3 +246,34 @@ class PerActionAllowListTest(SimpleTestCase):
         self.assertEqual(
             sanitise_metadata_for_action(AuditAction.AUTH_LOGIN, {}), ({}, [])
         )
+
+
+class QuestionScoresShapeTest(SimpleTestCase):
+    """Owner 2026-12-02 (Q4 = B): `question_scores` is the one key that may
+    hold an object: question number -> a number, flat, nothing else."""
+
+    KEY = "question_scores"
+
+    def test_a_flat_map_of_numbers_is_kept(self):
+        given = {self.KEY: {"1": 6, "2a": 4.5, "3": 0}}
+        self.assertEqual(sanitise(given), (given, []))
+
+    def test_any_other_key_still_refuses_an_object(self):
+        key = sorted(ALLOWED_KEYS)[0]
+        self.assertEqual(sanitise({key: {"1": 6}})[0], {})
+
+    def test_anything_but_a_number_is_refused(self):
+        for value in ("six", True, None, [6], {"a": 1}, float("nan")):
+            with self.subTest(value=value):
+                clean, problems = sanitise({self.KEY: {"1": value}})
+                self.assertEqual(clean, {})
+                self.assertEqual(problems[0][0], self.KEY)
+
+    def test_a_long_or_email_shaped_question_number_is_refused(self):
+        for label in ("q" * 33, "kid@example.com", "a\x00b", ""):
+            with self.subTest(label=label):
+                self.assertEqual(sanitise({self.KEY: {label: 1}})[0], {})
+
+    def test_more_questions_than_a_list_may_hold_are_refused(self):
+        many = {str(n): 1 for n in range(MAX_LIST_ITEMS + 1)}
+        self.assertEqual(sanitise({self.KEY: many})[0], {})
