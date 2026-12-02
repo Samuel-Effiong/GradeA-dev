@@ -17,7 +17,8 @@
         "Answer Extraction": 5000,
         "Assignment Extraction": 2000,
         "Assignment Generation": 300,
-        "Grading Assignment": 2000
+        "Grading Assignment": 2000,
+        "Lesson Generation": 450
       },
       "id": "<uuid>",
       "monthly_credit_remaining": 8,
@@ -43,6 +44,7 @@
     "profile_image_url": null,
     "school": null,
     "settings": {
+      "default_grade_level": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -96,6 +98,7 @@
     "profile_image_url": null,
     "school": null,
     "settings": {
+      "default_grade_level": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -149,6 +152,7 @@
     "profile_image_url": null,
     "school": null,
     "settings": {
+      "default_grade_level": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -202,6 +206,7 @@
     "profile_image_url": null,
     "school": null,
     "settings": {
+      "default_grade_level": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -233,6 +238,7 @@
     "profile_image_url": null,
     "school": null,
     "settings": {
+      "default_grade_level": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -328,6 +334,7 @@
     "profile_image_url": null,
     "school": null,
     "settings": {
+      "default_grade_level": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,

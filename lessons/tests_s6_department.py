@@ -216,7 +216,8 @@ class EditTests(_DeptWorld):
         self.assertEqual((lesson.title, lesson.version), ("Fractions", 2))
 
     def test_the_edit_check_takes_the_membership_lock_inside_the_write(self):
-        # Plant 2 (plan §12): checked outside the locked membership.
+        # Plant 2 (plan §12): checked outside the locked membership. It spies
+        # on update_lesson, create_lesson and delete_lesson.
         lesson = self.make()
         seen = []
         real = access.can_member_edit
@@ -228,6 +229,16 @@ class EditTests(_DeptWorld):
         with mock.patch.object(access, "can_member_edit", spy):
             service.update_lesson(lesson, self.editor2, expected_version=2, title="Y")
         self.assertEqual(seen, [(True, True)])
+        # The same for create (an add) and delete (the adder, editing on).
+        for label, write in (
+            ("create", lambda: self.make(actor=self.editor2, publish=False)),
+            ("delete", lambda: service.delete_lesson(lesson, self.editor)),
+        ):
+            with self.subTest(write=label):
+                seen.clear()
+                with mock.patch.object(access, "can_member_edit", spy):
+                    write()
+                self.assertEqual(seen, [(True, True)])
 
     def test_a_member_removed_before_the_write_gets_404(self):
         lesson = self.make()

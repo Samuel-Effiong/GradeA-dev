@@ -64,6 +64,7 @@ logger = logging.getLogger(__name__)
 KIND_BY_TASK_TYPE = {
     "extract_assignment": CallKind.ASSIGNMENT_EXTRACTION.value,
     "generate_assignment": CallKind.ASSIGNMENT_GENERATION.value,
+    "generate_lesson": CallKind.LESSON_GENERATION.value,
     "formatted_grade": CallKind.FORMATTING.value,
     "student_summary": CallKind.STUDENT_SUMMARY.value,
     "weekly_course_summary": CallKind.WEEKLY_COURSE_SUMMARY.value,

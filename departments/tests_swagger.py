@@ -84,13 +84,13 @@ class DepartmentSwaggerTests(APITestCase):
                 if method in {"get", "post", "put", "patch", "delete"}:
                     yield method, path, op
 
-    def test_there_are_forty_department_operations(self):
+    def test_there_are_forty_one_department_operations(self):
         # F1's ten, D/F2 C2's six department tag operations per prefix, S6's
         # seven department lesson operations (list and upload on each prefix;
         # the admin's read, save and delete), and S7's eleven library
-        # operations (copy-out lives under /library), and S9's three admin
-        # version operations (list, read, restore).
-        self.assertEqual(len(list(self.operations())), 43)
+        # operations (copy-out lives under /library), S9's three admin version
+        # operations (list, read, restore), and S4's admin lesson generation.
+        self.assertEqual(len(list(self.operations())), 44)
 
     def test_generating_the_schema_reports_nothing_for_department_views(self):
         self.assertEqual(self.problems, [])

@@ -204,6 +204,11 @@ NON_RESPONSE_CACHE_WRITES = {
         "rendered PDFs: keyed by updated_at, own exact-prefix invalidation "
         "(plan §2; design family 34)",
     ),
+    "lessons/export_views.py": (
+        1,
+        "rendered lesson PDFs: keyed by lesson id and version, so a save "
+        "writes under a new key (D/F2 S5)",
+    ),
     "ai_processor/grading_cache.py": (
         1,
         "content-addressed grading answers (design family 35)",

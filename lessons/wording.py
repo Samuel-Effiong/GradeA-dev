@@ -49,3 +49,10 @@ TOO_MANY_TAGS = "A lesson can have up to 50 tags."
 DELETE_NOT_ALLOWED = (
     "Only the teacher who added this lesson or your school admin can delete it."
 )
+
+# --- create with AI (S4, the lead; W9 and W23, approved 2026-11-28) -------------
+
+# W23: the topic of the create-with-AI form is under 3 characters.
+TOPIC_TOO_SHORT = "The topic is too short. Write at least 3 characters."
+# W9 (Q13 A part 2): no lesson came out of the AI call; nothing was charged.
+GENERATION_FAILED = "We couldn't create the lesson. You weren't charged. Try again."

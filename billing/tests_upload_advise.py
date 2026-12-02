@@ -96,7 +96,7 @@ class Divisor(TestCase):
         self.assertEqual(digest, PINNED_HEADROOM_DIGEST)
 
 
-PINNED_HEADROOM_DIGEST = "82e304f9f71068ddea2c1b18a39dae9a6749c8021b46b92de570da88b108c52c"  # pragma: allowlist secret
+PINNED_HEADROOM_DIGEST = "1ff88246cf50789decb68358ebfe5de4a1e3f40376b58d9e10ad456aa3a3f80b"  # pragma: allowlist secret
 
 
 class Advise(TestCase):

@@ -117,6 +117,19 @@ def member_department(user, department_id):
     return found
 
 
+def reachable_department(user, department_id):
+    """A department `user` still reaches (a live member, or the school's
+    admin) when a generation task saves into it, else the house 404."""
+    found = (
+        visible_departments(user).filter(pk=_parse(department_id)).first()
+        if _departments_on()
+        else None
+    )
+    if found is None:
+        raise Http404(NOT_FOUND)
+    return found
+
+
 def admin_lesson_department(user, department_id):
     """A department of the admin's own school, else the house 404."""
     found = admin_department(user, _parse(department_id)) if _departments_on() else None

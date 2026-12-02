@@ -11,6 +11,9 @@ from drf_spectacular.utils import (
 from rest_framework import serializers
 
 from .serializers import (
+    LessonGenerateEstimateSerializer,
+    LessonGenerateSerializer,
+    LessonGenerateStartedSerializer,
     LessonListSerializer,
     LessonSearchQuerySerializer,
     LessonSearchRowSerializer,
@@ -209,3 +212,73 @@ def version_restore_doc(summary):
 VERSION_LIST = version_list_doc("List a lesson's versions")
 VERSION_DETAIL = version_detail_doc("Read a lesson version")
 VERSION_RESTORE = version_restore_doc("Restore a lesson version")
+
+
+# --- create with AI (S4) ----------------------------------------------------------
+
+_FORM = (
+    "The form: topic (3-200 characters) and grade_level (K, 1-12 or "
+    "HIGHER_ED) are required; subject, duration_minutes (15-180, default 45), "
+    "objectives, standards, extra_instructions and reference_lesson_id (a "
+    "lesson you can read, sent as a short excerpt) are optional. Pre-fill "
+    "grade_level from GET users/settings default_grade_level; each start "
+    "saves the chosen grade there. "
+)
+_PRICE = (
+    "estimate, spendable and projected_remaining are display credits (as the "
+    "wallet shows them); verdict is SUFFICIENT or INSUFFICIENT. "
+)
+_STARTED = (
+    "202: the lesson is being written. Poll GET tasks/status/{task_id}: when "
+    "it is completed, resource_type is lesson and resource_id the new draft "
+    "lesson (source AI_GENERATED). A failed task made no lesson and charged "
+    "nothing; its error is the sentence to show. "
+)
+REFUSED = OpenApiResponse(
+    ERROR_BODY,
+    description="INSUFFICIENT_CREDITS: the estimate does not fit the balance. "
+    "Nothing ran.",
+)
+GENERATE_ESTIMATE = extend_schema(
+    tags=[TAG],
+    summary="Price a lesson made with AI",
+    description=_FORM + _PRICE + "Spends nothing and starts nothing.",
+    request=LessonGenerateSerializer,
+    responses={
+        200: LessonGenerateEstimateSerializer,
+        400: OpenApiResponse(ERROR_BODY, description="A field is not valid."),
+        403: FORBIDDEN,
+        404: NOT_FOUND,
+    },
+)
+GENERATE = extend_schema(
+    tags=[TAG],
+    summary="Create a lesson with AI",
+    description=_FORM
+    + "department_id (optional): a department you may add lessons to; your "
+    "own credits pay. " + _PRICE + _STARTED,
+    request=LessonGenerateSerializer,
+    responses={
+        202: LessonGenerateStartedSerializer,
+        400: OpenApiResponse(ERROR_BODY, description="A field is not valid."),
+        402: REFUSED,
+        403: RESTRICTED,
+        404: NOT_FOUND,
+    },
+)
+ADMIN_GENERATE = extend_schema(
+    tags=[TAG],
+    summary="Create a department lesson with AI (school admin)",
+    description=_FORM
+    + "The lesson is made in this department; your own credits pay. "
+    + _PRICE
+    + _STARTED,
+    request=LessonGenerateSerializer,
+    responses={
+        202: LessonGenerateStartedSerializer,
+        400: OpenApiResponse(ERROR_BODY, description="A field is not valid."),
+        402: REFUSED,
+        403: FORBIDDEN,
+        404: NOT_FOUND,
+    },
+)

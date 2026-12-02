@@ -68,6 +68,42 @@
   published) and records LESSON_UPDATE with `restored_from`; no new label.
   Versions are never searched, copied, put into the library or the copy-out.
 
+## Changes from the plan
+
+- **AI lesson creation bills through the task row's own job, not a
+  LESSON_GENERATION job** (S4, SM ruling 2026-11-30). Plan §11 said
+  `begin_single_call` with `AIJobType.LESSON_GENERATION`; that helper always
+  makes a SINGLE_CALL job and has no task row to poll. The lesson is made by
+  a Celery task (`BackgroundTaskType.LESSON_GENERATION`) whose one provider
+  call runs inside `metered_unit(processing_task_id=row)`, the path grading
+  already uses: one job (the unit's SINGLE_ITEM), one hold, charged only when
+  the lesson is saved. `AIJobType.LESSON_GENERATION` stays: it has been in
+  billing migration 0074's choices since B1a (03a §2.2), and removing it
+  would add a billing migration that changes nothing in the data.
+- **Every failure of an AI lesson shows W9** (S4). A bad reply, a provider
+  error, a lesson that cannot be saved (the lesson limit, a membership ended
+  mid-request) all show "We couldn't create the lesson. You weren't charged.
+  Try again.", since none of them charged anything. Only a credit or plan
+  refusal keeps its own existing sentence.
+- **execute_graded_task takes an optional `max_tokens`** (S4, plan §11 c,
+  SM ruling). Default None: every existing call is unchanged (a guard test
+  checks no other caller passes it); the lesson call passes 4,000, and
+  `CALL_HEADROOM["generate_lesson"]` was 6,000 until the real-model run.
+- **Real-model run** (S4, SM go 2026-11-30; local separate DB, one call):
+  x-ai/grok-4.3, prompt LESSON_GENERATION_PROMPT_1:a7ea3264, finish stop,
+  1,347 in + 1,162 out (467 reasoning) = 2,509 total_tokens, 0.0045 USD,
+  estimate 6,902; structure check passed (title, the ten W24 headings in
+  order, grade 5, overview grade line). Headroom set to 4,500 (the 4,000
+  cap plus the 445 input gap seen); the upload quote's headroom digest moves,
+  its CALL_HEADROOM_SINCE does not (it filters by task type).
+
+- **No DEPARTMENT_LIBRARY_ENABLED flag** (S7). Plan §3 named two flags,
+  `LESSONS_ENABLED` and `DEPARTMENT_LIBRARY_ENABLED`. Only the first was
+  built: the shared library is gated by `DEPARTMENTS_ENABLED` (it is part of
+  a department and dark with it), and department lessons need both
+  `LESSONS_ENABLED` and `DEPARTMENTS_ENABLED` (a test checks they are dark
+  with lessons off and departments on, lessons/tests_df2_gaps.py).
+
 ## Possible follow-ups
 
 - **School admin download of a department lesson (PDF, Word)** (S6, SM

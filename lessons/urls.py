@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from . import department_views, export_views, upload_views, views
+from . import department_views, export_views, generation_views, upload_views, views
 
 router = SimpleRouter(trailing_slash=False)
 router.register(r"lessons", views.LessonViewSet, basename="lesson")
@@ -29,6 +29,17 @@ urlpatterns = [
         "lessons/<str:pk>/versions/<str:number>/restore",
         views.LessonVersionRestoreView.as_view(),
         name="lesson-version-restore",
+    ),
+    # S4: create with AI.
+    path(
+        "lessons/generate/estimate",
+        generation_views.LessonGenerateEstimateView.as_view(),
+        name="lesson-generate-estimate",
+    ),
+    path(
+        "lessons/generate",
+        generation_views.LessonGenerateView.as_view(),
+        name="lesson-generate",
     ),
     *router.urls,
     path(
@@ -61,6 +72,12 @@ urlpatterns = [
         "school-admin/departments/<str:department_id>/lessons/upload",
         department_views.AdminDepartmentLessonUploadView.as_view(),
         name="admin-department-lesson-upload",
+    ),
+    # S4: before the detail route, whose <pk> would otherwise match "generate".
+    path(
+        "school-admin/departments/<str:department_id>/lessons/generate",
+        generation_views.AdminDepartmentLessonGenerateView.as_view(),
+        name="admin-department-lesson-generate",
     ),
     path(
         "school-admin/departments/<str:department_id>/lessons/<str:pk>",
