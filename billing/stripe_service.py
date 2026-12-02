@@ -211,9 +211,11 @@ def extract_invoice_billing_period(invoice):
 # `expand=["payment_intent"]` — what this module used to send — is a NO-OP on
 # every API version from 2025-03-31 onward: the field was removed from the
 # Invoice object, and Stripe silently ignores the expand rather than erroring.
-# Verified against the live test API on 2026-09-06 under the pinned version
-# 2026-02-25.clover: top-level `payment_intent`, `charge` and `subscription`
-# are all absent, and only this path yields the PaymentIntent.
+# Verified against the live test API on 2026-09-06 under the then-pinned
+# version 2026-02-25.clover: top-level `payment_intent`, `charge` and
+# `subscription` are all absent, and only this path yields the PaymentIntent.
+# The pin is now 2026-05-27.dahlia (owner 2026-12-02); clover and dahlia
+# share this invoice payments layout (dahlia changed nothing in it).
 #
 # Expanding all the way to the PaymentIntent object (rather than stopping at
 # `payments`) costs nothing extra and gives callers `status`, which the 3D

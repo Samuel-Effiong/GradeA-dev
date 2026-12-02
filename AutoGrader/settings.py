@@ -1663,13 +1663,17 @@ else:
     STRIPE_WEBHOOK_SECRET = env.str("LOCAL_STRIPE_WEBHOOK_SECRET")
 
 # D12 (owner 2026-11-30): the Stripe API version the billing code is written
-# against (stripe 14.4.1's own default; field shapes verified against the live
-# test API, see billing/stripe_service.py). Set on the client in
-# billing/imports.py. A stripe library upgrade that moves its default fails
-# billing.tests.test_stripe_api_version_pinned, so moving this is a decision.
-# Webhook payloads follow the Stripe endpoint's configured version instead;
-# a delivery on another one is logged (billing.webhooks).
-STRIPE_API_VERSION = "2026-02-25.clover"
+# against. Set on the client in billing/imports.py. Owner 2026-12-02 (option
+# B): moved from 2026-02-25.clover (stripe 14.4.1's own default) to
+# 2026-05-27.dahlia, the version the live webhook endpoint sends, keeping
+# stripe 14.4.1. No dahlia change touches a field, event, call or expand the
+# code uses; clover and dahlia share the invoice payments layout (field
+# shapes verified against the live test API under clover, see
+# billing/stripe_service.py). A stripe library upgrade that moves its default
+# fails billing.tests.test_stripe_api_version_pinned, so an upgrade is a
+# decision. Webhook payloads follow the Stripe endpoint's configured version
+# instead; a delivery on another one is logged (billing.webhooks).
+STRIPE_API_VERSION = "2026-05-27.dahlia"
 
 
 # --- Personal vs business email rules ---------------------------------------
