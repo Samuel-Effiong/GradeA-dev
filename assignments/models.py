@@ -119,6 +119,12 @@ class Assignment(models.Model):
         default=AssignmentTypes.OBJECTIVE,
     )
     questions = models.JSONField(null=True, blank=True)
+    # Owner 2026-12-02 (Q3 = A2): the status a teacher asked for while the
+    # assignment had no questions yet. It is held in DRAFT and this status
+    # is applied by the first save that processes it (assignments.publishing).
+    requested_status = models.CharField(
+        max_length=20, choices=AssignmentStatus.choices, null=True, blank=True
+    )
 
     # --- Denormalized rigor components (see assignments/rigor.py) ---
     # Derived from `questions` and kept in sync by the pre_save hook in
