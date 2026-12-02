@@ -492,6 +492,10 @@ class AStudentLearnsNothingOfAHeldResult(HeldBase):
             # student detail serializer there reads neither name
             # (students.tests_pending_regrade_flag).
             "assignments/serializers.py",
+            # Swagger text only: the update-grade 200 example is the
+            # teacher's detail reply, whose keys include both (as null);
+            # it reads no row (question scores, owner 2026-12-02).
+            "students/question_scores_docs.py",
         }
         found = set()
         for path in Path(django_settings.BASE_DIR).glob("*/**/*.py"):

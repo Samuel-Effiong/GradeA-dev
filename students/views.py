@@ -115,6 +115,13 @@ from .question_scores import (
 )
 from .question_scores import percentage as percentage_of
 from .question_scores import plan_question_scores
+from .question_scores_docs import (
+    REQUEST_EXAMPLES,
+    RETRIEVE_DESCRIPTION,
+    UPDATE_GRADE_DESCRIPTION,
+    UPDATE_GRADE_SUMMARY,
+    update_grade_responses,
+)
 from .serializers import (
     StudentSubmissionDetailSerializer,
     StudentSubmissionDetailStudentVersionSerializer,
@@ -275,7 +282,7 @@ def _assignment_taught_by(assignment_id, teacher):
     retrieve=extend_schema(
         tags=["07 Student Submissions"],
         summary="Retrieve a student submission",
-        description="Retrieve detailed information about a specific student submission by its ID.",
+        description=RETRIEVE_DESCRIPTION,
         responses={
             200: StudentSubmissionDetailSerializer,
             404: OpenApiResponse(description="Student submission not found"),
@@ -1209,14 +1216,11 @@ class StudentSubmissionViewSet(
 
     @extend_schema(
         tags=["07 Student Submissions"],
-        summary="Update the grade for a student submission",
-        description="Allows a teacher to manually update the score and feedback for a student submission.",
+        summary=UPDATE_GRADE_SUMMARY,
+        description=UPDATE_GRADE_DESCRIPTION,
         request=StudentSubmissionGradeUpdateSerializer,
-        responses={
-            200: StudentSubmissionSerializer,
-            400: OpenApiResponse(description="Invalid input"),
-            404: OpenApiResponse(description="Student submission not found"),
-        },
+        examples=REQUEST_EXAMPLES,
+        responses=update_grade_responses(StudentSubmissionDetailSerializer),
     )
     @action(
         detail=True,
@@ -1307,7 +1311,7 @@ class StudentSubmissionViewSet(
                     ) > Decimal("0.01"):
                         raise QuestionScoreError(
                             TOTAL_DISAGREES.format(
-                                sent=f"{validated['score']:g}",
+                                sent=f"{number(validated['score']):g}",
                                 total=f"{number(plan.total):g}",
                             )
                         )
