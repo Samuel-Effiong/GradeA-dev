@@ -1,8 +1,10 @@
 """D/F2 S5: download a lesson as PDF or Word (BE-D-09, owner Q3 B, Q17 A).
 
-GET /lessons/{pk}/download-pdf and /lessons/{pk}/download-docx. Who may
+GET /lessons/{pk}/download?file_type=pdf|docx (one endpoint, owner 2 Dec
+2026); the PDF when file_type is missing, 400 for any other value. Who may
 export is who may read (`lessons.access.readable_lesson`); any other id is
-the house 404, decided before anything renders (P0 row 17).
+the house 404, decided before file_type is read and before anything renders
+(P0 row 17). The name is file_type because DRF reserves ?format=.
 
 The PDF renders in the web process through the shared Chromium renderer
 (it cannot start on the gevent worker, plan finding 11). It is cache-first,
@@ -38,6 +40,7 @@ from classrooms.permissions import IsTeacher
 
 from . import access, docs, wording
 from .export import render_lesson_docx, render_lesson_pdf
+from .serializers import LessonDownloadQuerySerializer
 from .views import DarkUntilEnabled
 
 logger = logging.getLogger(__name__)
@@ -108,17 +111,39 @@ def _record(request, lesson, payload):
 FILE_REPLY = OpenApiResponse(OpenApiTypes.BINARY, description="The file.")
 
 
-class LessonPdfView(DarkUntilEnabled, APIView):
+def _busy(exc):
+    logger.warning("Lesson PDF shed under load: %s", exc)
+    response = Response(
+        {"error": wording.PDF_BUSY}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+    )
+    response["Retry-After"] = RETRY_AFTER_SECONDS
+    return response
+
+
+def _pdf(lesson):
+    """The cached render, or a fresh one (PDFRendererBusy when full)."""
+    payload = _cached_pdf(lesson)
+    if payload is None:
+        payload = render_lesson_pdf(lesson.title, lesson.content)
+        _store_pdf(lesson, payload)
+    return payload
+
+
+class LessonDownloadView(DarkUntilEnabled, APIView):
     permission_classes = (IsTeacher,)
 
     @extend_schema(
-        tags=[docs.TAG],
-        summary="Download a lesson as PDF",
-        description="The lesson as a PDF, rendered from its saved content "
-        "(cached until the lesson is saved again). No credits. 503 with a "
-        "Retry-After header when the PDF service is busy: try again then.",
+        tags=[docs.TEACHER_TAG],
+        summary="Download a lesson as PDF or Word (teacher)",
+        description="The lesson as a PDF or Word (.docx) file, made from its "
+        "saved content. No credits. Pictures are not included in the Word "
+        "file. 503 with a Retry-After header when the PDF service is busy: "
+        "try again then.",
+        parameters=[LessonDownloadQuerySerializer],
         responses={
             (200, PDF_TYPE): FILE_REPLY,
+            (200, DOCX_TYPE): FILE_REPLY,
+            400: OpenApiResponse(docs.ERROR_BODY, description="A field is not valid."),
             403: docs.FORBIDDEN,
             404: docs.NOT_FOUND,
             503: OpenApiResponse(
@@ -127,42 +152,20 @@ class LessonPdfView(DarkUntilEnabled, APIView):
         },
     )
     def get(self, request, pk=None):
+        # The lesson first: a bad file_type never says whether one exists.
         lesson = access.readable_lesson(request.user, pk)
+        # A plain dict: from a QueryDict, DRF reads "" as "not sent" (the PDF).
+        query = LessonDownloadQuerySerializer(data=request.query_params.dict())
+        query.is_valid(raise_exception=True)
+        file_type = query.validated_data["file_type"]
         with zero_credit_scope("lesson.export"):
-            pdf_bytes = _cached_pdf(lesson)
-            if pdf_bytes is None:
+            if file_type == "docx":
+                payload = render_lesson_docx(lesson.title, lesson.content)
+            else:
                 try:
-                    pdf_bytes = render_lesson_pdf(lesson.title, lesson.content)
+                    payload = _pdf(lesson)
                 except PDFRendererBusy as exc:
-                    logger.warning("Lesson PDF shed under load: %s", exc)
-                    response = Response(
-                        {"error": wording.PDF_BUSY},
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
-                    response["Retry-After"] = RETRY_AFTER_SECONDS
-                    return response
-                _store_pdf(lesson, pdf_bytes)
-        _record(request, lesson, pdf_bytes)
-        return _file_response(lesson, pdf_bytes, PDF_TYPE, "pdf")
-
-
-class LessonDocxView(DarkUntilEnabled, APIView):
-    permission_classes = (IsTeacher,)
-
-    @extend_schema(
-        tags=[docs.TAG],
-        summary="Download a lesson as Word",
-        description="The lesson as a Word (.docx) file, built from its saved "
-        "content. Pictures are not included. No credits.",
-        responses={
-            (200, DOCX_TYPE): FILE_REPLY,
-            403: docs.FORBIDDEN,
-            404: docs.NOT_FOUND,
-        },
-    )
-    def get(self, request, pk=None):
-        lesson = access.readable_lesson(request.user, pk)
-        with zero_credit_scope("lesson.export"):
-            payload = render_lesson_docx(lesson.title, lesson.content)
+                    return _busy(exc)
         _record(request, lesson, payload)
-        return _file_response(lesson, payload, DOCX_TYPE, "docx")
+        content_type = DOCX_TYPE if file_type == "docx" else PDF_TYPE
+        return _file_response(lesson, payload, content_type, file_type)

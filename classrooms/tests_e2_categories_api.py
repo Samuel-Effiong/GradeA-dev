@@ -498,6 +498,7 @@ class AssignmentCategoryDoorsTest(_Api):
         self.set_categories()
 
     def test_json_create_must_pick_a_category_w6(self):
+        fund_wallet(self.teacher)  # typed create checks credits first
         response = self.client.post(
             "/api/v1/assignments",
             {"course": str(self.course.pk), "raw_input": "Q1. 2+2?", "title": "T"},
@@ -512,6 +513,7 @@ class AssignmentCategoryDoorsTest(_Api):
         side_effect=lambda user, assignment, *a, **k: assignment,
     )
     def test_json_create_with_a_category(self, _extract):
+        fund_wallet(self.teacher)  # typed create checks credits first
         response = self.client.post(
             "/api/v1/assignments",
             {
@@ -530,6 +532,7 @@ class AssignmentCategoryDoorsTest(_Api):
         )
 
     def test_create_async_must_pick_a_category_w6(self):
+        fund_wallet(self.teacher)  # typed create checks credits first
         response = self.client.post(
             "/api/v1/assignments/create-async",
             {"course": str(self.course.pk), "raw_input": "Q1. 2+2?", "title": "T"},

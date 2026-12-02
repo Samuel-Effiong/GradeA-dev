@@ -14,6 +14,7 @@ from django.core.cache import cache as django_cache
 from django.db.models import Count
 from rest_framework import status
 from rest_framework.exceptions import NotFound
+from rest_framework.renderers import BrowsableAPIRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -33,6 +34,7 @@ from .access import (
     visible_departments,
 )
 from .models import DepartmentMembership
+from .renderers import EmptyListJSONRenderer
 from .serializers import (
     AddMembersSerializer,
     AdminMemberRowSerializer,
@@ -248,6 +250,8 @@ class TeacherBase(DarkUntilEnabled, APIView):
 
 
 class MyDepartmentsView(TeacherBase):
+    renderer_classes = [EmptyListJSONRenderer, BrowsableAPIRenderer]
+
     @docs.my_departments
     def get(self, request):
         user = request.user

@@ -201,6 +201,100 @@ class SwaggerGroupsTests(APITestCase):
                 wrong.append(f"{method.upper()} {path}: {tags} != {[tag]}")
         self.assertEqual(wrong, [])
 
+    # Owner, 2 Dec 2026 (docs only): lessons, the shared library and the
+    # department tags are grouped by who calls them.
+    def test_lesson_library_and_department_tag_groups_name_their_audience(self):
+        wrong, seen = [], set()
+        for path, item in self.schema["paths"].items():
+            expected = audience_group(path.removeprefix("/api/v1/"))
+            if expected is None:
+                continue
+            group, audience = expected
+            for method, op in item.items():
+                if method not in {"get", "post", "put", "patch", "delete"}:
+                    continue
+                seen.add(group)
+                where = f"{method.upper()} {path}"
+                if op.get("tags") != [group]:
+                    wrong.append(f"{where}: {op.get('tags')} != {[group]}")
+                if f"({audience}" not in op.get("summary", ""):
+                    wrong.append(f"{where}: {op.get('summary')!r} lacks {audience}")
+        self.assertEqual(wrong, [])
+        self.assertEqual(len(seen), 7)
+
+    def test_the_lesson_download_is_one_operation_with_a_file_type(self):
+        paths = self.schema["paths"]
+        self.assertEqual(
+            [p for p in paths if p.startswith("/api/v1/lessons/") and "download" in p],
+            ["/api/v1/lessons/{id}/download"],
+        )
+        op = paths["/api/v1/lessons/{id}/download"]["get"]
+        self.assertEqual(op["summary"], "Download a lesson as PDF or Word (teacher)")
+        (field,) = [p for p in op["parameters"] if p["in"] == "query"]
+        self.assertEqual(field["name"], "file_type")
+        self.assertFalse(field.get("required", False))
+        self.assertEqual(set(field["schema"]["enum"]), {"pdf", "docx"})
+        self.assertEqual(field["schema"]["default"], "pdf")
+        self.assertEqual(
+            set(op["responses"]["200"]["content"]),
+            {
+                "application/pdf",
+                "application/vnd.openxmlformats-officedocument"
+                ".wordprocessingml.document",
+            },
+        )
+        self.assertIn("400", op["responses"])
+
+    def test_only_the_lesson_estimate_is_hidden(self):
+        # Owner, 2 Dec 2026, docs only: the route still answers 200
+        # (lessons.tests_s4_generate.EstimateTests).
+        paths = self.schema["paths"]
+        self.assertNotIn("/api/v1/lessons/generate/estimate", paths)
+        self.assertIn("post", paths["/api/v1/lessons/generate"])
+        self.assertIn("post", paths["/api/v1/billing/estimate"])
+        self.assertTrue([p for p in paths if "submissions-credit-estimate" in p])
+
+    def test_the_old_mixed_groups_are_gone(self):
+        used = {
+            tag
+            for item in self.schema["paths"].values()
+            for op in item.values()
+            if isinstance(op, dict)
+            for tag in op.get("tags") or []
+        }
+        self.assertFalse(used & {"Lessons", "Shared library", "Department tags"})
+
+    def test_the_department_lessons_group_points_members_to_the_lesson_routes(self):
+        described = {
+            tag["name"]: tag.get("description") for tag in self.schema.get("tags", [])
+        }
+        self.assertEqual(
+            described.get("Lessons: department (members)"),
+            "To read, save, delete, export or restore a department lesson, "
+            "members use the Lessons: my lessons routes with the lesson's id.",
+        )
+
+
+def audience_group(path):
+    """(group, audience in the summary) for a regrouped route, else None."""
+    parts = path.split("/")
+    if parts[0] == "lessons":
+        return "Lessons: my lessons (teacher)", "teacher"
+    if path == "library/copy-out":
+        return "Shared library (members)", "member"
+    if parts[0] == "school-admin":
+        parts, who = parts[1:], ("school admin", "school admin")
+    else:
+        who = ("members", "member")
+    if parts[0] != "departments" or len(parts) < 3:
+        return None
+    name = {
+        "lessons": "Lessons: department",
+        "library": "Shared library",
+        "tags": "Department tags",
+    }.get(parts[2])
+    return (f"{name} ({who[0]})", who[1]) if name else None
+
 
 COURSE_OPERATIONS = (
     ("get", "/api/v1/course"),

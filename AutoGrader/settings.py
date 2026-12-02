@@ -1494,6 +1494,17 @@ SPECTACULAR_SETTINGS = {
     "SCHEMA_PATH_PREFIX": r"/openapi/v1",
     "SCHEMA_PATH_PREFIX_TRIM": True,
     "COMPONENT_SPLIT_REQUEST": True,
+    # The text under a group's name (lessons/docs.py names the groups).
+    "TAGS": [
+        {"name": "Lessons: my lessons (teacher)"},
+        {
+            "name": "Lessons: department (members)",
+            "description": "To read, save, delete, export or restore a "
+            "department lesson, members use the Lessons: my lessons routes "
+            "with the lesson's id.",
+        },
+        {"name": "Lessons: department (school admin)"},
+    ],
     "COMPONENT_NO_READ_ONLY_REQUIRED": True,
     # "PREPROCESSING_HOOKS": [
     #     'UniSaas.schema.filter_admin_paths',

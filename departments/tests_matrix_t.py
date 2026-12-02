@@ -12,6 +12,7 @@ admin 403 on the teacher prefix; a super admin 403 on both; anonymous 401.
 """
 
 import importlib
+import json
 import threading
 import time
 import uuid
@@ -23,6 +24,7 @@ from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
+from departments import urls as department_urls
 from departments.tests_differential import normalize
 from departments.tests_matrix_fixture import (
     API,
@@ -189,6 +191,35 @@ class T03TeacherList(_WorldCase):
                 response = self.get(user, mine_url())
                 self.assertEqual(response.status_code, 200, response.content)
                 self.assertEqual(response.json(), [])
+
+    def test_no_department_is_an_empty_list_on_the_wire(self):  # BE-G-07
+        # The raw body: jwt_client's json() turns an empty `{}` into `[]`.
+        for user in (self.w.t4, self.w.i1):
+            with self.subTest(user=user.email):
+                response = self.get(user, mine_url())
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    json.loads(response.content),
+                    {"success": True, "message": "Request Successful", "data": []},
+                )
+
+    def test_a_list_with_departments_keeps_its_body(self):  # BE-G-07
+        response = self.get(self.w.t1, mine_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            json.loads(response.content),
+            {
+                "success": True,
+                "message": "Request Successful",
+                "data": [
+                    {
+                        "id": str(self.w.d1.id),
+                        "name": self.w.d1.name,
+                        "can_edit": True,
+                    }
+                ],
+            },
+        )
 
     def test_each_teacher_sees_exactly_their_departments(self):
         expected = {
@@ -376,6 +407,33 @@ class T13TeachersCannotWrite(_WorldCase):
         self.assertEqual(response.status_code, 403)
         own.refresh_from_db()
         self.assertFalse(own.can_edit)
+
+    def test_the_teacher_routes_have_no_create_join_or_leave(self):  # BE-G-01
+        # The teacher prefix reads only: a teacher in a department, one in
+        # none and an individual cannot create, join or leave through it.
+        before = self.snapshot()
+        body = {
+            "name": "Teacher made",
+            "teacher_ids": [str(self.w.t4.id)],
+            "teacher_id": str(self.w.t4.id),
+        }
+        teachers = (self.w.t1, self.w.t4, self.w.i1)
+        urls = (mine_url(), roster_url(self.w.d1.id), roster_url(self.w.d2.id))
+        for teacher in teachers:
+            client = jwt_client(teacher)
+            for url in urls:
+                for method in ("post", "put", "patch", "delete"):
+                    with self.subTest(teacher=teacher.email, method=method, url=url):
+                        response = getattr(client, method)(url, body, format="json")
+                        self.assertEqual(response.status_code, 405, response.content)
+        self.assertEqual(self.snapshot(), before)
+        # A new teacher route in this app must be looked at here first.
+        teacher_routes = {
+            route.name
+            for route in department_urls.urlpatterns
+            if not str(route.pattern).startswith("school-admin/")
+        }
+        self.assertEqual(teacher_routes, {"departments-mine", "departments-roster"})
 
 
 @flag_off

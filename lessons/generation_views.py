@@ -1,7 +1,8 @@
 """D/F2 S4: create a lesson with AI (lessons.generation).
 
 POST lessons/generate/estimate   the price, a verdict and the projected
-                                 balance; spends nothing.
+                                 balance; spends nothing. The house 404 for
+                                 a department the caller cannot reach.
 POST lessons/generate            starts the task (202) or refuses: 402 with
                                  the existing credit message (W10), 403 W10
                                  of F1 for a member with editing off, the
@@ -50,7 +51,7 @@ class LessonGenerateEstimateView(DarkUntilEnabled, GenericAPIView):
 
     @docs.GENERATE_ESTIMATE
     def post(self, request):
-        return Response(generation.advise(request.user, request.data))
+        return Response(generation.price(request.user, request.data))
 
 
 class LessonGenerateView(DarkUntilEnabled, GenericAPIView):

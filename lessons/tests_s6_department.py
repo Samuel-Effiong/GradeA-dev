@@ -578,7 +578,8 @@ class ApiTests(_DeptWorld):
 
     def test_a_member_downloads_a_department_lesson(self):  # P0 17
         lesson = self.make()
-        url = reverse("lesson-download-docx", kwargs={"pk": lesson.pk})
+        url = reverse("lesson-download", kwargs={"pk": lesson.pk})
+        url += "?file_type=docx"
         self.assertEqual(client(self.reader).get(url).status_code, 200)
         assert_not_found(self, client(self.outsider).get(url))
 

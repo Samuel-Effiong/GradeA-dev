@@ -85,8 +85,8 @@ class LessonUploadView(DarkUntilEnabled, APIView):
         super().initial(request, *args, **kwargs)
 
     @extend_schema(
-        tags=[docs.TAG],
-        summary="Upload a lesson file",
+        tags=[docs.TEACHER_TAG],
+        summary="Upload a lesson file (teacher)",
         description="Makes a draft lesson from one PDF or Word file, read "
         "without AI (no credits). Headings, lists, tables, bold and italic "
         "are kept; pictures are not imported (see notice). The file itself "

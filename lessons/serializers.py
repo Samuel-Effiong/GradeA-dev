@@ -78,6 +78,12 @@ class LessonSearchQuerySerializer(serializers.Serializer):
     )
 
 
+class LessonDownloadQuerySerializer(serializers.Serializer):
+    file_type = serializers.ChoiceField(
+        choices=("pdf", "docx"), required=False, default="pdf"
+    )
+
+
 class LessonSerializer(serializers.ModelSerializer):
     """One lesson, with its content and tags."""
 

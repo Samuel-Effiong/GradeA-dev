@@ -23,7 +23,10 @@ from .serializers import (
     LessonVersionSerializer,
 )
 
-TAG = "Lessons"
+#: The Swagger groups, by who calls the routes (owner, 2 Dec 2026).
+TEACHER_TAG = "Lessons: my lessons (teacher)"
+MEMBER_TAG = "Lessons: department (members)"
+ADMIN_TAG = "Lessons: department (school admin)"
 
 ERROR_BODY = inline_serializer(
     "LessonError",
@@ -63,22 +66,22 @@ IF_MATCH = OpenApiParameter(
 
 LESSON_VIEWS = {
     "list": extend_schema(
-        tags=[TAG],
-        summary="List my lessons",
+        tags=[TEACHER_TAG],
+        summary="List my lessons (teacher)",
         description="The teacher's own lessons, most recently edited first. "
         "Rows have no content.",
         responses={200: LessonListSerializer(many=True), 403: FORBIDDEN},
     ),
     "retrieve": extend_schema(
-        tags=[TAG],
-        summary="Read a lesson",
+        tags=[TEACHER_TAG],
+        summary="Read a lesson (teacher)",
         description="The lesson with its content and tags. The ETag header "
         "holds its version, for If-Match on save." + DEPARTMENT_NOTE,
         responses={200: LessonSerializer, 403: FORBIDDEN, 404: NOT_FOUND},
     ),
     "partial_update": extend_schema(
-        tags=[TAG],
-        summary="Save a lesson",
+        tags=[TEACHER_TAG],
+        summary="Save a lesson (teacher)",
         description="Change the title, content, status, grade level or tags. "
         "If-Match must name the version the edit was made from: an older one "
         "is 412 LESSON_EDIT_CONFLICT (who saved last, and when), none is 428 "
@@ -96,15 +99,15 @@ LESSON_VIEWS = {
         },
     ),
     "destroy": extend_schema(
-        tags=[TAG],
-        summary="Delete a lesson",
+        tags=[TEACHER_TAG],
+        summary="Delete a lesson (teacher)",
         description="Deletes the lesson and its tag links; never a tag."
         + DEPARTMENT_NOTE,
         responses={204: None, 403: DELETE_REFUSED, 404: NOT_FOUND},
     ),
     "copy": extend_schema(
-        tags=[TAG],
-        summary="Copy a lesson",
+        tags=[TEACHER_TAG],
+        summary="Copy a lesson (teacher)",
         description="A deep copy into the teacher's own lessons: a draft at "
         'version 1, titled "<title> (copy)", with the same tags. No credits. '
         "With department_id, the copy goes to that department instead "
@@ -129,8 +132,8 @@ LESSON_VIEWS = {
 
 
 SEARCH = extend_schema(
-    tags=[TAG],
-    summary="Search lessons",
+    tags=[TEACHER_TAG],
+    summary="Search lessons (teacher)",
     description="Your own lessons and your departments' (published ones, and "
     "your own drafts), filtered. q finds words in the title or the lesson "
     "text (titles rank first) and parts of a title. Each row says where the "
@@ -164,9 +167,9 @@ _VERSION_404 = (
 )
 
 
-def version_list_doc(summary):
+def version_list_doc(tag, summary):
     return extend_schema(
-        tags=[TAG],
+        tags=[tag],
         summary=summary,
         description="The lesson's kept versions, newest first. Rows have no "
         "content." + _VERSION_KEPT + _VERSION_404,
@@ -178,9 +181,9 @@ def version_list_doc(summary):
     )
 
 
-def version_detail_doc(summary):
+def version_detail_doc(tag, summary):
     return extend_schema(
-        tags=[TAG],
+        tags=[tag],
         summary=summary,
         description="One kept version of the lesson, with its title, content "
         "and status at the time." + _VERSION_404,
@@ -188,9 +191,9 @@ def version_detail_doc(summary):
     )
 
 
-def version_restore_doc(summary):
+def version_restore_doc(tag, summary):
     return extend_schema(
-        tags=[TAG],
+        tags=[tag],
         summary=summary,
         description="Copies the version's title and content into the lesson "
         "as a new version, through the normal save: If-Match must name the "
@@ -209,9 +212,9 @@ def version_restore_doc(summary):
     )
 
 
-VERSION_LIST = version_list_doc("List a lesson's versions")
-VERSION_DETAIL = version_detail_doc("Read a lesson version")
-VERSION_RESTORE = version_restore_doc("Restore a lesson version")
+VERSION_LIST = version_list_doc(TEACHER_TAG, "List a lesson's versions (teacher)")
+VERSION_DETAIL = version_detail_doc(TEACHER_TAG, "Read a lesson version (teacher)")
+VERSION_RESTORE = version_restore_doc(TEACHER_TAG, "Restore a lesson version (teacher)")
 
 
 # --- create with AI (S4) ----------------------------------------------------------
@@ -239,9 +242,12 @@ REFUSED = OpenApiResponse(
     description="INSUFFICIENT_CREDITS: the estimate does not fit the balance. "
     "Nothing ran.",
 )
+# Owner, 2 Dec 2026: hidden from the API docs only; the route works as before
+# (the text stays as the record of its reply).
 GENERATE_ESTIMATE = extend_schema(
-    tags=[TAG],
-    summary="Price a lesson made with AI",
+    exclude=True,
+    tags=[TEACHER_TAG],
+    summary="Price a lesson made with AI (teacher)",
     description=_FORM + _PRICE + "Spends nothing and starts nothing.",
     request=LessonGenerateSerializer,
     responses={
@@ -252,8 +258,8 @@ GENERATE_ESTIMATE = extend_schema(
     },
 )
 GENERATE = extend_schema(
-    tags=[TAG],
-    summary="Create a lesson with AI",
+    tags=[TEACHER_TAG],
+    summary="Create a lesson with AI (teacher)",
     description=_FORM
     + "department_id (optional): a department you may add lessons to; your "
     "own credits pay. " + _PRICE + _STARTED,
@@ -267,7 +273,7 @@ GENERATE = extend_schema(
     },
 )
 ADMIN_GENERATE = extend_schema(
-    tags=[TAG],
+    tags=[ADMIN_TAG],
     summary="Create a department lesson with AI (school admin)",
     description=_FORM
     + "The lesson is made in this department; your own credits pay. "

@@ -5,8 +5,8 @@ file makes a DRAFT lesson with source UPLOAD, read without AI, inside the
 zero-credit scope `lesson.create_upload`. Pictures are not imported; the
 reply says so with W21. The request size cap runs before anything is read.
 
-Export (BE-D-09, Q3 B, Q17 A): GET /lessons/{pk}/download-pdf and
-/download-docx, for a lesson the teacher may read (`lessons.access`), any
+Export (BE-D-09, Q3 B, Q17 A): GET /lessons/{pk}/download?file_type=pdf|docx
+(one endpoint, owner 2 Dec 2026; PDF by default), for a lesson the teacher may read (`lessons.access`), any
 other id the house 404 with no render started (P0 row 17). The PDF renders
 in the web process, cache-first on (lesson id, version); when the shared
 renderer is full the answer is 503 with Retry-After and W19. Each export
@@ -189,15 +189,20 @@ class UploadTests(_World):
         self.assertFalse(models.Lesson.objects.exists())
 
 
+def download_url(pk, file_type):
+    url = reverse("lesson-download", kwargs={"pk": pk})
+    return f"{url}?file_type={file_type}"
+
+
 @flags_on
 class ExportTests(_World):
     def pdf_url(self, lesson_or_id):
         pk = getattr(lesson_or_id, "pk", lesson_or_id)
-        return reverse("lesson-download-pdf", kwargs={"pk": pk})
+        return download_url(pk, "pdf")
 
     def docx_url(self, lesson_or_id):
         pk = getattr(lesson_or_id, "pk", lesson_or_id)
-        return reverse("lesson-download-docx", kwargs={"pk": pk})
+        return download_url(pk, "docx")
 
     def render_pdf(self, **kwargs):
         kwargs.setdefault("return_value", FAKE_PDF)
@@ -224,6 +229,52 @@ class ExportTests(_World):
         payload = b"".join(response.streaming_content)
         self.assertTrue(zipfile.is_zipfile(io.BytesIO(payload)))
         self.assertIn('filename="Photosynthesis.docx"', response["Content-Disposition"])
+
+    def test_no_file_type_sends_the_pdf(self):
+        lesson = self.make()
+        with self.render_pdf():
+            response = self.client_for(self.teacher).get(
+                reverse("lesson-download", kwargs={"pk": lesson.pk})
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(b"".join(response.streaming_content), FAKE_PDF)
+
+    def test_any_other_file_type_is_400_and_nothing_renders(self):
+        lesson = self.make()
+        api = self.client_for(self.teacher)
+        with self.render_pdf() as render, mock.patch.object(
+            export_views, "render_lesson_docx"
+        ) as render_docx:
+            for value in ("txt", "", "PDF"):
+                with self.subTest(file_type=value):
+                    response = api.get(download_url(lesson.pk, value))
+                    self.assertEqual(response.status_code, 400, response.content[:300])
+                    self.assertIn("is not a valid choice.", response.content.decode())
+        render.assert_not_called()
+        render_docx.assert_not_called()
+        self.assertFalse(AuditEvent.objects.filter(action="DATA_EXPORT").exists())
+
+    def test_a_bad_file_type_never_says_whether_a_lesson_exists(self):
+        theirs = self.make(teacher=self.w.other_teacher)
+        api = self.client_for(self.teacher)
+        missing = api.get(self.pdf_url(uuid.uuid4()))
+        for pk in (theirs.pk, uuid.uuid4(), "not-a-uuid"):
+            for value in ("txt", ""):
+                with self.subTest(pk=pk, file_type=value):
+                    response = api.get(download_url(pk, value))
+                    self.assertEqual(response.status_code, 404)
+                    self.assertEqual(response.content, missing.content)
+        refused = self.client_for(self.w.student).get(download_url(theirs.pk, "txt"))
+        self.assertEqual(refused.status_code, 403)
+
+    def test_the_two_old_paths_are_gone(self):
+        lesson = self.make()
+        base = reverse("lesson-detail", kwargs={"pk": lesson.pk})
+        api = self.client_for(self.teacher)
+        with self.render_pdf():
+            for old in ("download-pdf", "download-docx"):
+                self.assertEqual(api.get(f"{base}/{old}").status_code, 404)
 
     def test_a_title_in_another_script_keeps_its_name(self):
         lesson = self.make(title="Фотосинтез")
@@ -308,9 +359,8 @@ class ExportTests(_World):
         lesson = self.make()
         for user in (self.w.student, self.w.school_admin):
             with self.subTest(user=user.user_type):
-                self.assertEqual(
-                    self.client_for(user).get(self.docx_url(lesson)).status_code, 403
-                )
+                for url in (self.pdf_url(lesson), self.docx_url(lesson)):
+                    self.assertEqual(self.client_for(user).get(url).status_code, 403)
 
 
 @override_settings(LESSONS_ENABLED=False)
@@ -321,8 +371,10 @@ class DarkTests(_World):
         api = self.client_for(self.teacher)
         for response in (
             api.post(reverse("lesson-upload"), {"file": word_file()}),
-            api.get(reverse("lesson-download-pdf", kwargs={"pk": lesson.pk})),
-            api.get(reverse("lesson-download-docx", kwargs={"pk": lesson.pk})),
+            api.get(reverse("lesson-download", kwargs={"pk": lesson.pk})),
+            api.get(download_url(lesson.pk, "pdf")),
+            api.get(download_url(lesson.pk, "docx")),
+            api.get(download_url(lesson.pk, "txt")),
         ):
             self.assertEqual(response.status_code, 404)
             self.assertEqual(response.content, unknown.content)

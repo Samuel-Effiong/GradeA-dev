@@ -705,6 +705,48 @@ class DepartmentTests(TestCase):
         self.assertEqual(error_message(response), EDITING_OFF)
         self.assertFalse(BackgroundProcessingTask.objects.exists())
 
+    def estimate_in_department(self, user):
+        """POST generate/estimate for this department, and whether it priced."""
+        with mock.patch.object(
+            generation(), "advise", wraps=generation().advise
+        ) as advise:
+            response = client(user).post(
+                reverse("lesson-generate-estimate"),
+                form(department_id=str(self.dept.pk)),
+                format="json",
+            )
+        return response, advise.called
+
+    def test_the_estimate_is_404_for_a_department_the_teacher_cannot_reach(self):
+        individual = ai_ready_teacher(f"s4-{uuid.uuid4().hex[:8]}@t.test", 50_000)
+        _school, _admin, _license, (elsewhere,) = make_school_with_license(teachers=1)
+        self.dept.memberships.filter(teacher=self.reader).delete()
+        for who, user in (
+            ("individual teacher", individual),
+            ("school teacher, not a member", self.reader),
+            ("teacher of another school", elsewhere),
+        ):
+            with self.subTest(who=who):
+                response, priced = self.estimate_in_department(user)
+                self.assertEqual(response.status_code, 404, response.content[:300])
+                self.assertContains(response, NOT_FOUND, status_code=404)
+                start = self.post(
+                    user,
+                    reverse("lesson-generate"),
+                    form(department_id=str(self.dept.pk)),
+                )
+                self.assertEqual(start.status_code, 404)
+                self.assertEqual(response.json(), start.json())
+                self.assertFalse(priced)
+
+    def test_the_estimate_still_answers_a_department_member(self):
+        for user in (self.editor, self.reader):
+            fund(user, 50_000)
+            response, priced = self.estimate_in_department(user)
+            self.assertEqual(response.status_code, 200, response.content[:300])
+            self.assertEqual(data(response)["verdict"], "SUFFICIENT")
+            self.assertTrue(priced)
+
     def test_the_admins_own_allocation_pays(self):  # Q13 A part 3
         admin_wallet = CreditWallet.objects.get(user=self.admin)
         editor_wallet = CreditWallet.objects.get(user=self.editor)

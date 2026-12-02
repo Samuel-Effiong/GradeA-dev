@@ -258,6 +258,15 @@ def advise(user, data):
     }
 
 
+def price(user, data):
+    """`advise` for the estimate route: a department the teacher is not a
+    live member of is the house 404 first, as in `start`."""
+    form = _form(data)
+    if form.get("department_id"):
+        access.member_department(user, form["department_id"])
+    return advise(user, form)
+
+
 # --- the start (the view) -----------------------------------------------------------
 
 

@@ -109,6 +109,7 @@
 - **School admin download of a department lesson (PDF, Word)** (S6, SM
   2026-11-30: a possible follow-up, not a gap). The admin reads, saves and
   deletes department lessons on `school-admin/departments/{id}/lessons/{pk}`;
-  the download routes (`lessons/{pk}/download-pdf|download-docx`) are for
-  teachers, so members can download department lessons and the admin cannot
-  yet. Adding it means two admin-prefix routes reusing the export views.
+  the download route (`lessons/{pk}/download?file_type=pdf|docx`, one route
+  since 2 Dec 2026) is for teachers, so members can download department
+  lessons and the admin cannot yet. Adding it means one admin-prefix route
+  reusing the export view.
