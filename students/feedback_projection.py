@@ -206,9 +206,23 @@ def student_safe_feedback(feedback):
     return safe
 
 
+#: What a teacher's change to a grade adds to a result (owner, 2026-12-02):
+#: on a changed question, and at the top level. For the teacher's screens.
+#: The formatter words the result for the student and can restate what it
+#: is sent, and a student is never sent these, so neither is it.
+TEACHER_OVERRIDE_EVALUATION_FIELDS = (
+    "ai_score_awarded",
+    "overridden_by_teacher",
+    "overridden_by",
+    "overridden_at",
+)
+TEACHER_OVERRIDE_MARKER = "manual_override"
+
+
 def grading_result_for_formatter(grading):
     """The saved grading result as the feedback formatter is sent it:
-    everything except the second-opinion block and, when the AI's reply
+    everything except the second-opinion block, what a teacher's change
+    to the grade adds (TEACHER_OVERRIDE_*) and, when the AI's reply
     was corrected, what the arithmetic note says of the correction
     (FORMATTER_VERIFICATION_FIELDS).
 
@@ -220,7 +234,25 @@ def grading_result_for_formatter(grading):
     passed on as it is, as before."""
     if not isinstance(grading, dict):
         return grading
-    sent = {key: value for key, value in grading.items() if key != "second_opinion"}
+    sent = {
+        key: value
+        for key, value in grading.items()
+        if key not in ("second_opinion", TEACHER_OVERRIDE_MARKER)
+    }
+    evaluations = sent.get("question_evaluations")
+    if isinstance(evaluations, list):
+        sent["question_evaluations"] = [
+            (
+                {
+                    name: value
+                    for name, value in evaluation.items()
+                    if name not in TEACHER_OVERRIDE_EVALUATION_FIELDS
+                }
+                if isinstance(evaluation, dict)
+                else evaluation
+            )
+            for evaluation in evaluations
+        ]
     note = sent.get(VERIFICATION_NOTE)
     if isinstance(note, dict) and note.get("verification_status") not in (
         None,

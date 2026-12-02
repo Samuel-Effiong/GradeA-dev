@@ -94,7 +94,7 @@ All non-test `metered_unit(` uses: `ai_processor/services.py:4637`, `students/se
 
 **Corrections to 08b §1.6's first pass (the count does not change):**
 1. `teacher_feedback` (`:1105`), `update_grade` (`:1185`) and `classrooms` `student_summary` (`:1824`) are **not** synchronous AI routes. They dispatch Celery tasks (`formatted_grade_async`, `generate_student_summary`), so their response carries no AI result, and the job id comes from the task.
-   - The non-AI bare-string branch is still at `students/views.py:1161` ("Submission has not be graded yet"). It stays untouched, because it is not an AI body.
+   - The non-AI bare-string branch is still at `students/views.py:1161` ("Submission has not been graded yet."). It stays untouched, because it is not an AI body.
 2. The first pass missed **four** synchronous AI routes: assignment `create`, `generate_assignment_from_prompt`, `custom_ai_prompt` and the dashboard chat. All four return JSON objects.
 3. **For information:**
    - Assignment `create` has no `HasCreditBalance` permission. The viewset uses `(IsAuthenticated, IsTeacherOrReadOnly)`, and only `partial_update` checks inline at `:620`.

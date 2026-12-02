@@ -225,9 +225,11 @@ class _RetryWithNoSpendableCredit(_RetryFixture):
 
 @override_settings(BILLING_HOLDS_ENABLED=True)
 class RetryWithNoSpendableCreditHoldsOn(_RetryWithNoSpendableCredit, TestCase):
-    """Q7: the access check passes (it reads the total, which the siblings'
-    holds still count); the retry's door hold does not fit, so the route
-    answers the door's usual 402 and changes nothing."""
+    """Q7 with D7 (owner 2026-11-30): nothing is spendable (the siblings'
+    holds take it all), so the access check (HasCreditBalance, which reads
+    the spendable balance since D7) answers the door's usual 402 for retry
+    and retry-failed alike, and nothing changes. With some credit spendable
+    the check passes and retry-failed skips what does not fit (Q7)."""
 
     def retry_f2(self):
         before = KeptUpload.objects.get(processing_task=self.f2)
@@ -274,7 +276,28 @@ class RetryWithNoSpendableCreditHoldsOn(_RetryWithNoSpendableCredit, TestCase):
         self.assertTrue(shown.pop("reference"))
         self.assertEqual(shown, {k: v for k, v in door.items() if k != "reference"})
 
-    def test_retry_failed_skips_it_and_stamps_nothing(self):
+    def test_retry_failed_is_refused_at_the_door_and_stamps_nothing(self):
+        """D7: nothing spendable, so retry-failed is the door's 402 before
+        any item is tried; f2 stays a parked file and no sibling stops."""
+        response = self.retry_failed(self.f2.batch_session_id)
+        self.assertEqual(response.status_code, 402, response.content[:400])
+        reason = response.json()["error"]["field_errors"]["reason_code"]
+        self.assertEqual(reason, PARKED)
+        self.assertEqual(self.held_at_launch, [], "nothing is launched")
+        self.assertEqual(self.provider_calls, 0)
+        self.assertFalse(CreditUsageLog.objects.exists(), "nothing is charged")
+        self.assertEqual(wallet_of(self.teacher).reserved_credits, 2 * self.door)
+        self.f2.refresh_from_db()
+        self.assertEqual(self.f2.retry_count, 0)
+        self.assertKeptParked(self.f2)
+        self.f2.batch_session.refresh_from_db()
+        self.assertIsNone(self.f2.batch_session.credits_exhausted_at)
+        task_tracking.ensure_batch_has_credits(self.f1.id)  # must not raise
+
+    def test_retry_failed_with_some_credit_spendable_skips_what_does_not_fit(self):
+        """Q7 still holds once anything is spendable: one credit short of
+        f2's hold passes the access check, and f2 is skipped in a 202."""
+        fund(self.teacher, self.call - 1)
         response = self.retry_failed(self.f2.batch_session_id)
         self.assertEqual(response.status_code, 202, response.content[:400])
         data = response.json()["data"]
@@ -283,6 +306,7 @@ class RetryWithNoSpendableCreditHoldsOn(_RetryWithNoSpendableCredit, TestCase):
             data["skipped"],
             [{"item_id": str(self.f2.id), "reason_code": PARKED}],
         )
+        self.assertEqual(self.held_at_launch, [])
         self.f2.refresh_from_db()
         self.assertKeptParked(self.f2)
         self.f2.batch_session.refresh_from_db()
