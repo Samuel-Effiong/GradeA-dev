@@ -17,6 +17,7 @@ from django.urls import reverse
 
 from audit.enums import AuditAction
 from audit.models import AuditEvent
+from billing.testing.zero_credit import assert_operation_is_zero_credit
 from departments import service as department_service
 from departments.tests_factories import (
     add_member,
@@ -203,6 +204,16 @@ class DepartmentDeleteTagTests(_DeptWorld):
         w = World()
         course = w.course(self.editor)
         return [w.assignment(course) for _ in range(n)]
+
+    def test_the_move_is_zero_credit(self):  # BE-D-06, FR-B-10
+        tag = self.dtag("Fractions")
+        assert_operation_is_zero_credit(
+            self,
+            "tag.department_move",
+            lambda: services.move_department_tags(self.dept, self.other_dept),
+        )
+        tag.refresh_from_db()
+        self.assertEqual(tag.department_id, self.other_dept.pk)
 
     def test_a_department_with_only_tags_deletes_without_a_choice(self):
         self.dtag("Fractions")

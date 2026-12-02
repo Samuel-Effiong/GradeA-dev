@@ -751,6 +751,21 @@ class RegistryTests(_Library):
         self.assertEqual(kind.delete(self.other_dept), 2)
         self.assertFalse(models.LibraryEntry.objects.exists())
 
+    def test_the_move_and_the_delete_are_zero_credit(self):  # BE-D-06, FR-B-10
+        self.entry()
+        moved = assert_operation_is_zero_credit(
+            self,
+            "library.department_move",
+            lambda: library_service.move_department_entries(self.dept, self.other_dept),
+        )
+        self.assertEqual(moved, 1)
+        deleted = assert_operation_is_zero_credit(
+            self,
+            "library.delete",
+            lambda: library_service.delete_department_entries(self.other_dept),
+        )
+        self.assertEqual(deleted, 1)
+
 
 @override_settings(DEPARTMENTS_ENABLED=False)
 class DarkTests(_Library):

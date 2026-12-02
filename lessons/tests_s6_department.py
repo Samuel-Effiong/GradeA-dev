@@ -27,6 +27,7 @@ from rest_framework.test import APIClient
 from audit.enums import AuditAction
 from audit.models import AuditEvent
 from billing.models import SchoolCreditAllocation
+from billing.testing.zero_credit import assert_operation_is_zero_credit
 from departments import registry
 from departments import service as department_service
 from departments.tests_factories import (
@@ -309,6 +310,16 @@ class RegistryTests(_DeptWorld):
         self.make(publish=False)
         self.make(owner=self.other_dept, actor=self.outsider)
         self.assertEqual(registry.counts(self.dept), {"lessons": 2})
+
+    def test_the_move_is_zero_credit(self):  # BE-D-06, FR-B-10
+        self.make()
+        moved = assert_operation_is_zero_credit(
+            self,
+            "lesson.department_move",
+            lambda: service.move_department_lessons(self.dept, self.other_dept),
+        )
+        self.assertEqual(moved, 1)
+        self.assertEqual(registry.counts(self.other_dept), {"lessons": 1})
 
     def test_a_delete_with_lessons_needs_a_choice(self):  # P0 20
         self.make()
