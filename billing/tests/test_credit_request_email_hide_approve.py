@@ -97,7 +97,7 @@ class TeacherEmailTests(Fixture):
             created = client.post(BASE, {"requested_blocks": 2}, format="json")
         self.assertEqual(created.status_code, 201, created.content)
         self.assertEqual(created.data["teacher_email"], self.teacher.email)
-        listed = client.get(BASE).data
+        listed = client.get(BASE).data["results"]
         self.assertEqual([row["teacher_email"] for row in listed], [self.teacher.email])
 
     @ON
@@ -109,10 +109,14 @@ class TeacherEmailTests(Fixture):
         both = {self.teacher.email, self.other.email}
         for viewer in (self.admin, self.super_admin):
             emails = {
-                row["teacher_email"] for row in self.as_user(viewer).get(BASE).data
+                row["teacher_email"]
+                for row in self.as_user(viewer).get(BASE).data["results"]
             }
             self.assertEqual(emails, both, viewer.email)
-        own = [row["teacher_email"] for row in self.as_user(self.other).get(BASE).data]
+        own = [
+            row["teacher_email"]
+            for row in self.as_user(self.other).get(BASE).data["results"]
+        ]
         self.assertEqual(own, [self.other.email])
 
     @ON

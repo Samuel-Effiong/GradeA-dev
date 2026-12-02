@@ -3,7 +3,8 @@
 off.
 
     POST   /billing/credit-requests              a licensed teacher asks
-    GET    /billing/credit-requests              own / license's / all
+    GET    /billing/credit-requests              own / license's / all,
+                                                 always paginated
     GET    /billing/credit-requests/counts       license admin, super admin
     POST   /billing/credit-requests/{id}/approve license admin, super admin
                                                  (not in the API docs)
@@ -27,6 +28,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from AutoGrader.error_messages import describe_user_error
+from AutoGrader.pagination import StandardPageNumberPagination
 
 from . import credit_requests
 from .license_service import LicenseSubscriptionService
@@ -75,7 +77,9 @@ class CreditRequestSerializer(serializers.ModelSerializer):
 
 class CreateCreditRequestSerializer(serializers.Serializer):
     requested_blocks = serializers.IntegerField(
-        min_value=1, max_value=LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE
+        min_value=1,
+        # None (no cap) is fine for DRF; only its type stub says int.
+        max_value=LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE,  # type: ignore[arg-type]
     )
     message = serializers.CharField(
         max_length=500, required=False, allow_blank=True, default=""
@@ -85,7 +89,7 @@ class CreateCreditRequestSerializer(serializers.Serializer):
 class ApproveCreditRequestSerializer(serializers.Serializer):
     blocks = serializers.IntegerField(
         min_value=1,
-        max_value=LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE,
+        max_value=LicenseSubscriptionService.MAX_BLOCKS_PER_PURCHASE,  # type: ignore[arg-type]
         required=False,
     )
     payment_method = serializers.ChoiceField(
@@ -156,6 +160,9 @@ APPROVE_REPLY = inline_serializer(
 )
 class CreditRequestViewSet(viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
+    # A plain ViewSet does not page by itself: list() uses this, and the API
+    # docs read it from here.
+    pagination_class = StandardPageNumberPagination
     lookup_value_regex = "[0-9a-fA-F-]{36}"
 
     def initial(self, request, *args, **kwargs):
@@ -175,7 +182,11 @@ class CreditRequestViewSet(viewsets.ViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             rows = rows.filter(status=wanted)
-        return Response(CreditRequestSerializer(rows, many=True).data)
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(rows, request, view=self)
+        return paginator.get_paginated_response(
+            CreditRequestSerializer(page, many=True).data
+        )
 
     def create(self, request):
         serializer = CreateCreditRequestSerializer(data=request.data)

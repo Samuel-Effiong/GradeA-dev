@@ -127,7 +127,9 @@ class SecondSchoolAdminTests(Fixture):
         with ON:
             reply = api.get(BASE)
         self.assertEqual(reply.status_code, 200)
-        self.assertEqual([r["id"] for r in reply.data], [str(self.request.pk)])
+        self.assertEqual(
+            [r["id"] for r in reply.data["results"]], [str(self.request.pk)]
+        )
 
     def test_an_admin_of_another_school_sees_nothing(self):
         outsider = self.make_admin("outside", School.objects.create(name="Other"))
