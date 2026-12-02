@@ -111,6 +111,11 @@ RAW_FEEDBACK_READERS = {
     ): "teacher: the review screen's per-question breakdown",
     (
         "students/serializers.py",
+        "StudentSubmissionDetailSerializer.get_manual_override",
+    ): "teacher: who changed the grade by hand and whether it is reconciled; "
+    "this serializer is never built for a student",
+    (
+        "students/serializers.py",
         "StudentSubmissionDetailSerializer.get_formatted_grade",
     ): "teacher branch only; a student caller gets "
     "student_safe_formatted_grade or nothing",

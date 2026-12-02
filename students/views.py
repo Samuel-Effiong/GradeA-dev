@@ -1,6 +1,7 @@
 import json
 import logging
 import uuid
+from decimal import Decimal
 
 from django.conf import settings
 from django.core.cache import cache
@@ -106,6 +107,14 @@ from .models import (
     BatchUploadType,
     StudentSubmission,
 )
+from .question_scores import (
+    NOTHING_TO_UPDATE,
+    TOTAL_DISAGREES,
+    QuestionScoreError,
+    number,
+)
+from .question_scores import percentage as percentage_of
+from .question_scores import plan_question_scores
 from .serializers import (
     StudentSubmissionDetailSerializer,
     StudentSubmissionDetailStudentVersionSerializer,
@@ -1242,21 +1251,26 @@ class StudentSubmissionViewSet(
                 )
 
             # partial=True makes every serializer field optional, so a PATCH
-            # without "score" passes validation with empty validated_data —
-            # guard explicitly instead of KeyError-500ing.
-            if "score" not in serializer.validated_data:
+            # with neither field passes validation with empty validated_data
+            # - guard explicitly instead of KeyError-500ing.
+            validated = serializer.validated_data
+            has_score = "score" in validated
+            has_question_scores = "question_scores" in validated
+            if not has_score and not has_question_scores:
                 return Response(
-                    {"error": "A 'score' value is required."},
+                    {"error": NOTHING_TO_UPDATE},
                     status=HTTP_400_BAD_REQUEST,
                 )
 
-            try:
-                score = float(serializer.validated_data["score"])
-            except (TypeError, ValueError):
-                return Response(
-                    {"error": "Score must be a number."},
-                    status=HTTP_400_BAD_REQUEST,
-                )
+            score = None
+            if has_score:
+                try:
+                    score = float(validated["score"])
+                except (TypeError, ValueError):
+                    return Response(
+                        {"error": "Score must be a number."},
+                        status=HTTP_400_BAD_REQUEST,
+                    )
 
             try:
                 max_total_points = float(
@@ -1277,28 +1291,68 @@ class StudentSubmissionViewSet(
                     status=HTTP_400_BAD_REQUEST,
                 )
 
-            # A manual override must stay within the assignment's bounds — an
-            # unclamped PATCH could store 500/10 (and a percentage >= 1000
-            # crashes at save time on the 5-digit decimal column).
-            if score < 0 or score > max_total_points:
-                return Response(
-                    {
-                        "error": (
-                            f"Score must be between 0 and "
-                            f"{max_total_points:g} for this assignment."
+            now = timezone.now()
+            if has_question_scores:
+                # Per-question scores (owner, 2026-12-02): checked as a whole
+                # first, then written; the total comes from ALL the
+                # questions (students/question_scores.py).
+                try:
+                    plan = plan_question_scores(
+                        feedback,
+                        validated["question_scores"],
+                        max_total=Decimal(str(max_total_points)),
+                    )
+                    if has_score and abs(
+                        Decimal(str(validated["score"])) - plan.total
+                    ) > Decimal("0.01"):
+                        raise QuestionScoreError(
+                            TOTAL_DISAGREES.format(
+                                sent=f"{validated['score']:g}",
+                                total=f"{number(plan.total):g}",
+                            )
                         )
-                    },
-                    status=HTTP_400_BAD_REQUEST,
-                )
-
-            percentage = round((score / max_total_points) * 100, 2)
+                except QuestionScoreError as refusal:
+                    return Response(
+                        {"error": str(refusal)}, status=HTTP_400_BAD_REQUEST
+                    )
+                plan.apply(feedback, by=request.user.id, at=now.isoformat())
+                total = plan.total
+                score = float(total)
+                percentage = float(percentage_of(total, Decimal(str(max_total_points))))
+                reconciled = True
+            else:
+                # A manual override must stay within the assignment's bounds -
+                # an unclamped PATCH could store 500/10 (and a percentage >=
+                # 1000 crashes at save time on the 5-digit decimal column).
+                if score < 0 or score > max_total_points:
+                    return Response(
+                        {
+                            "error": (
+                                f"Score must be between 0 and "
+                                f"{max_total_points:g} for this assignment."
+                            )
+                        },
+                        status=HTTP_400_BAD_REQUEST,
+                    )
+                percentage = round((score / max_total_points) * 100, 2)
+                total = None
+                reconciled = False
 
             feedback.setdefault("grading_summary", {})
-            feedback["grading_summary"]["total_score"] = score
+            shown_total = number(total) if total is not None else score
+            feedback["grading_summary"]["total_score"] = shown_total
             feedback["grading_summary"]["percentage"] = percentage
             feedback["grading_summary"].setdefault("max_total_points", max_total_points)
+            # Who changed the grade, when, and whether the total still equals
+            # its questions (no text: the screens word it).
+            feedback["manual_override"] = {
+                "total_score": shown_total,
+                "by": str(request.user.id),
+                "at": now.isoformat(),
+                "reconciled": reconciled,
+            }
 
-            submission.score = float(score)
+            submission.score = total if total is not None else float(score)
             submission.score_percentage = percentage
             submission.max_points = int(max_total_points)
 

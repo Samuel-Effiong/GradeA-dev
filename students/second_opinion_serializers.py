@@ -63,6 +63,39 @@ class QuestionEvaluationSerializer(serializers.Serializer):
     graded_by = serializers.CharField(allow_null=True, required=False)
     from_cache = serializers.BooleanField(required=False)
     snapped_from = serializers.FloatField(required=False)
+    # Added by update-grade when a teacher changes this question's score
+    # (owner, 2026-12-02). Present only on a changed question; never sent to
+    # a student.
+    ai_score_awarded = serializers.FloatField(
+        required=False,
+        help_text="The AI's own score for this question, kept from the "
+        "teacher's first change. score_awarded is now the teacher's.",
+    )
+    overridden_by_teacher = serializers.BooleanField(
+        required=False,
+        help_text="True once a teacher has changed this question's score.",
+    )
+    overridden_by = serializers.CharField(
+        required=False, help_text="Id of the teacher who last changed it."
+    )
+    overridden_at = serializers.DateTimeField(
+        required=False, help_text="When it was last changed."
+    )
+
+
+class ManualOverrideSerializer(serializers.Serializer):
+    """What a teacher is told of a hand-changed grade (staff only)."""
+
+    total_score = serializers.FloatField(
+        help_text="The total the teacher's change left, as saved."
+    )
+    by = serializers.CharField(help_text="Id of the teacher who made the change.")
+    at = serializers.DateTimeField(help_text="When the change was saved.")
+    reconciled = serializers.BooleanField(
+        help_text="True when the total was worked out from the question "
+        "scores, so the two agree. False when only a total was set: the "
+        "questions still show the AI's scores and may not add up to it."
+    )
 
 
 class GraderSideSerializer(serializers.Serializer):

@@ -22,7 +22,10 @@ from .feedback_projection import (
 from .flag_serializers import UPLOAD_MISMATCH_HELP, ReviewFlagSerializer
 from .models import GradingState, StudentSubmission
 from .review_state import teacher_review_reasons
-from .second_opinion_serializers import QuestionEvaluationSerializer
+from .second_opinion_serializers import (
+    ManualOverrideSerializer,
+    QuestionEvaluationSerializer,
+)
 from .services import (
     answer_document_for_student,
     get_grade_details,
@@ -400,6 +403,7 @@ class StudentSubmissionDetailSerializer(
     grade_status = serializers.SerializerMethodField()
     remaining_attempts = serializers.SerializerMethodField()
     question_breakdown = serializers.SerializerMethodField()
+    manual_override = serializers.SerializerMethodField()
     review_reasons = TeacherReviewReasonsField()
 
     class Meta:
@@ -431,6 +435,7 @@ class StudentSubmissionDetailSerializer(
             "review_severity",
             "review_tier",
             "question_breakdown",
+            "manual_override",
             "scheduled_grading_at",
             "grading_task_name",
             "is_grading_scheduled",
@@ -479,6 +484,19 @@ class StudentSubmissionDetailSerializer(
         whitelisted student-safe subset of these same fields."""
         feedback = obj.feedback if isinstance(obj.feedback, dict) else {}
         return feedback.get("question_evaluations", [])
+
+    @extend_schema_field(ManualOverrideSerializer(allow_null=True))
+    def get_manual_override(self, obj):
+        """Staff only: who last changed the grade by hand, when, and whether
+        the total still equals the sum of its questions; null when nobody
+        has. A student's serializer has no such field."""
+        feedback = obj.feedback if isinstance(obj.feedback, dict) else {}
+        marker = feedback.get("manual_override")
+        if not isinstance(marker, dict):
+            return None
+        return {
+            name: marker.get(name) for name in ("total_score", "by", "at", "reconciled")
+        }
 
     def get_email(self, obj):
         if "student.local" in obj.student.email:
@@ -782,15 +800,53 @@ class StudentUploadAnswerSerializer(SubmissionFlagsMixin, serializers.ModelSeria
         return answer_document_for_student(obj)
 
 
+@extend_schema_field(
+    {
+        "type": "object",
+        "additionalProperties": {"type": "number", "minimum": 0},
+        "example": {"3": 8, "5": 4.5},
+    }
+)
+class QuestionScoresField(serializers.JSONField):
+    """The body's question_scores. Not validated by DRF: the route checks it
+    as a whole (students/question_scores.py), so every refusal is one text."""
+
+
 class StudentSubmissionGradeUpdateSerializer(serializers.ModelSerializer):
     audience = "staff"  # H-141: the teacher's manual grade
+
+    question_scores = QuestionScoresField(
+        required=False,
+        help_text=(
+            "New scores for individual questions, keyed by question number "
+            'as text: {"3": 8, "5": 4.5}. Any value from 0 to that '
+            "question's maximum points, with at most 2 decimal places. Only "
+            "the questions named change. The total and percentage are "
+            "recalculated from ALL the questions in the same save. If "
+            "'score' is sent too it must equal that total (within 0.01)."
+        ),
+    )
 
     class Meta:
         model = StudentSubmission
         fields = [
             "id",
             "score",
+            "question_scores",
         ]
+        extra_kwargs = {
+            "score": {
+                "required": False,
+                "help_text": (
+                    "A new total for the whole submission, 0 up to the "
+                    "assignment's maximum points, at most 2 decimal places. "
+                    "Sent alone, the questions are not changed and the "
+                    "result is marked as not matching them "
+                    "(manual_override.reconciled false). Sent with "
+                    "'question_scores' it must equal their total."
+                ),
+            }
+        }
 
 
 class StudentSubmissionTeacherFeedbackSerializer(serializers.ModelSerializer):

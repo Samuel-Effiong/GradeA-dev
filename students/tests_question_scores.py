@@ -13,6 +13,7 @@ Each test class below names the rule it pins.
 import copy
 import json
 import threading
+import uuid
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -27,6 +28,7 @@ from billing.models import CreditBucket, CreditBucketType, CreditWallet
 from dashboard.question_difficulty import _evaluations, _marks_match_score
 from students.feedback_projection import grading_result_for_formatter
 from students.models import StudentSubmission
+from students.services import HELD_RESULT_FIELDS
 from students.tests_student_feedback_routes import StudentFeedbackRoutesBase, as_plain
 
 FEEDBACK: dict[str, Any] = {
@@ -141,7 +143,7 @@ class ScoresBase(StudentFeedbackRoutesBase):
             patch("students.views.notify_student_of_graded_submission") as notice,
             self.captureOnCommitCallbacks(execute=True),
         ):
-            task.delay.return_value.id = "fake-task-id"
+            task.delay.return_value.id = f"fake-{uuid.uuid4()}"
             if raw is not None:
                 response = self.client.patch(
                     self.url(), raw, content_type="application/json"
@@ -171,7 +173,7 @@ class ScoresBase(StudentFeedbackRoutesBase):
             (after.score, after.score_percentage, after.needs_review),
             (before.score, before.score_percentage, before.needs_review),
         )
-        self.assertEqual(after.formatted_grade, "OLD FORMATTED GRADE")
+        self.assertEqual(after.formatted_grade, before.formatted_grade)
         self.task.delay.assert_not_called()
         self.summary.assert_not_called()
         self.notice.assert_not_called()
@@ -477,7 +479,9 @@ class WhatUpdateGradeAlreadyDoes(ScoresBase):
         self.assertIs(self.notice.call_args.kwargs["is_update"], True)
 
     def test_no_notice_while_unpublished(self):
-        self.set_grade(is_published=False)
+        StudentSubmission.objects.filter(pk=self.submission.pk).update(
+            is_published=False
+        )
         self.patch_grade({"question_scores": {"1": 7}})
         self.notice.assert_not_called()
         self.task.delay.assert_called_once()
@@ -500,18 +504,23 @@ class WhatUpdateGradeAlreadyDoes(ScoresBase):
         held["question_evaluations"][0]["score_awarded"] = 2  # the re-grade's mark
         held["question_evaluations"][0]["points_awarded"] = 2
         held["grading_summary"]["total_score"] = 9
+        # The held result: the row's own released columns (the grade's
+        # label columns are not null), with the re-grade's feedback and score.
+        row = self.row()
+        pending = {
+            name: json.loads(json.dumps(getattr(row, name), default=str))
+            for name in HELD_RESULT_FIELDS
+        }
+        pending.update(
+            feedback=held,
+            score="9.00",
+            score_percentage="36.00",
+            ai_score="9.00",
+            needs_review=False,
+            review_reasons=[],
+        )
         StudentSubmission.objects.filter(pk=self.submission.pk).update(
-            pending_result={
-                "feedback": held,
-                "score": "9.00",
-                "max_points": 25,
-                "score_percentage": "36.00",
-                "grading_confidence": 90,
-                "needs_review": False,
-                "review_reasons": [],
-                "ai_score": "9.00",
-            },
-            pending_graded_at=self.row().graded_at,
+            pending_result=pending, pending_graded_at=row.graded_at
         )
         response = self.patch_grade({"question_scores": {"3": 5}})
         self.assertEqual(response.status_code, 200, response.content[:300])
@@ -569,7 +578,7 @@ class TwoTeachersAtOnce(APITransactionTestCase):
                     patch("students.views.refresh_student_summary"),
                     patch("students.views.notify_student_of_graded_submission"),
                 ):
-                    task.delay.return_value.id = "t"
+                    task.delay.return_value.id = f"t-{uuid.uuid4()}"
                     results.append(
                         client.patch(self.url(), body, format="json").status_code
                     )
@@ -748,8 +757,23 @@ class AuditOfAMove(ScoresBase):
         self.assertEqual(self.grade_changes().count(), before + 1)
 
     def test_a_move_that_leaves_the_total_the_same(self):
+        # No review flag to clear, so no other tracked column moves either.
+        self.set_grade(
+            feedback=copy.deepcopy(FEEDBACK),
+            score=13,
+            max_points=25,
+            score_percentage=52.0,
+            needs_review=False,
+            review_reasons=None,
+        )
         before = self.grade_changes().count()
         self.patch_grade({"question_scores": {"1": 7, "2": 3}})  # 7 + 3 + 3 = 13
         self.assertEqual(self.row().score, Decimal("13.00"))
         self.assertEqual(self.ev(1)["score_awarded"], 7)
         self.assertEqual(self.grade_changes().count(), before)  # none: see report
+
+    def test_a_move_that_also_clears_the_review_flag_is_recorded_for_that(self):
+        before = self.grade_changes().count()
+        self.patch_grade({"question_scores": {"1": 7, "2": 3}})
+        self.assertEqual(self.row().score, Decimal("13.00"))
+        self.assertEqual(self.grade_changes().count(), before + 1)
