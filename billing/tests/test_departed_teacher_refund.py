@@ -658,5 +658,5 @@ class ChoicesMigrationTests(TransactionTestCase):
             self.assertEqual(columns(), before)
         finally:
             executor = MigrationExecutor(connection)
-            executor.migrate(executor.loader.graph.leaf_nodes("billing"))
+            executor.migrate(executor.loader.graph.leaf_nodes())
         self.assertEqual(columns(), before)
