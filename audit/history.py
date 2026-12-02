@@ -332,6 +332,11 @@ def grade_change(before: dict, after: dict):
     )
 
 
+def add_change(instance, *, before: dict, after: dict) -> None:
+    """Not built yet (tests first)."""
+    raise NotImplementedError
+
+
 # ---------------------------------------------------------------------------
 # Signals: instance saves and deletes
 

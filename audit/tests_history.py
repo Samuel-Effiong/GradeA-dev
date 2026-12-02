@@ -864,6 +864,88 @@ class RecordBulkTests(TestCase):
             history.record_bulk(Course.objects.all(), name="x")
 
 
+class AddedChangeTests(TestCase):
+    """Owner 2026-12-02 (Q4 = B): a value the signal cannot see (a question
+    score inside `feedback`) rides on the save's ONE event. `add_change`
+    names it before the save; it joins the tracked fields' diff, or makes
+    the event on its own when no tracked field moved."""
+
+    def setUp(self):
+        self.world = World("added")
+        self.submission = self.world.submission
+
+    def save(self, **changes):
+        for name, value in changes.items():
+            setattr(self.submission, name, value)
+        self.submission.save(update_fields=["feedback", *changes])
+
+    def test_it_makes_the_event_when_no_tracked_field_moved(self):
+        history.add_change(
+            self.submission,
+            before={"question_scores": {"1": 6, "2": 4}},
+            after={"question_scores": {"1": 7, "2": 3}},
+        )
+        self.save()
+        event = events(AuditAction.GRADE_CHANGE).get()
+        self.assertEqual(event.before, {"question_scores": {"1": 6, "2": 4}})
+        self.assertEqual(event.after, {"question_scores": {"1": 7, "2": 3}})
+        self.assertEqual(event.metadata["changed_fields"], ["question_scores"])
+        self.assertEqual(event.metadata["source"], "save")
+
+    def test_it_joins_the_tracked_fields_in_one_event(self):
+        history.add_change(
+            self.submission,
+            before={"question_scores": {"1": 6}},
+            after={"question_scores": {"1": 9}},
+        )
+        self.save(score=Decimal("18.00"))
+        event = events(AuditAction.GRADE_CHANGE).get()
+        self.assertEqual(event.after["question_scores"], {"1": 9})
+        self.assertEqual(event.after["score"], "18.00")
+        self.assertEqual(event.metadata["changed_fields"], ["question_scores", "score"])
+
+    def test_it_is_used_once(self):
+        history.add_change(
+            self.submission,
+            before={"question_scores": {"1": 6}},
+            after={"question_scores": {"1": 9}},
+        )
+        self.save()
+        self.save()
+        self.assertEqual(events(AuditAction.GRADE_CHANGE).count(), 1)
+
+    def test_a_suppressed_save_records_nothing(self):
+        history.add_change(
+            self.submission,
+            before={"question_scores": {"1": 6}},
+            after={"question_scores": {"1": 9}},
+        )
+        with history.suppressed():
+            self.save()
+        self.assertFalse(events(AuditAction.GRADE_CHANGE).exists())
+
+    def test_the_save_survives_a_broken_audit_store(self):
+        history.add_change(
+            self.submission,
+            before={"question_scores": {"1": 6}},
+            after={"question_scores": {"1": 9}},
+        )
+        with patch.object(
+            AuditEvent.objects, "create", side_effect=RuntimeError("down")
+        ):
+            self.save(score=Decimal("18.00"))
+        self.submission.refresh_from_db()
+        self.assertEqual(self.submission.score, Decimal("18.00"))
+
+    def test_only_grade_change_may_carry_question_scores(self):
+        self.assertIn(
+            "question_scores", BEFORE_AFTER_ALLOWLIST[AuditAction.GRADE_CHANGE]
+        )
+        self.assertNotIn(
+            "question_scores", BEFORE_AFTER_ALLOWLIST[AuditAction.GRADING_COMPLETED]
+        )
+
+
 class ActorRuleTests(TestCase):
     def test_an_authenticated_request_names_its_user_not_the_system(self):
         """SM R6's guard: this stays red while the actor is a SYSTEM shim."""

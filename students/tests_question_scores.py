@@ -739,9 +739,23 @@ class OtherReadersOfTheEvaluations(ScoresBase):
 
 
 class AuditOfAMove(ScoresBase):
-    """Rule 8: a save that moves points between questions leaves the total
-    the same. GRADE_CHANGE is the signal's diff of tracked columns, so what
-    is recorded is the finding the SM asked for; this pins what happens."""
+    """Rule 8 (owner 2026-12-02, Q4 = B): a save that changes a question
+    score writes exactly ONE GRADE_CHANGE, whether or not the total moved.
+    Its before/after carry the changed questions only, keyed by question
+    number, numbers only; never feedback text."""
+
+    def setUp(self):
+        super().setUp()
+        # No review flag to clear, so no other tracked column moves on its own.
+        self.set_grade(
+            feedback=copy.deepcopy(FEEDBACK),
+            score=13,
+            max_points=25,
+            score_percentage=52.0,
+            needs_review=False,
+            review_reasons=None,
+        )
+        self.seen = set(self.grade_changes().values_list("pk", flat=True))
 
     def grade_changes(self):
         from audit.enums import AuditAction
@@ -751,32 +765,90 @@ class AuditOfAMove(ScoresBase):
             action=AuditAction.GRADE_CHANGE, target_id=self.submission.pk
         )
 
-    def test_a_change_of_the_total_records_one_grade_change(self):
-        before = self.grade_changes().count()
+    def new_events(self):
+        return list(self.grade_changes().exclude(pk__in=self.seen))
+
+    def test_a_move_that_leaves_the_total_the_same_is_one_event(self):
+        response = self.patch_grade({"question_scores": {"1": 7, "2": 3}})
+        self.assertEqual(response.status_code, 200, response.content[:300])
+        self.assertEqual(self.row().score, Decimal("13.00"))
+        [event] = self.new_events()
+        self.assertEqual(event.before, {"question_scores": {"1": 6, "2": 4}})
+        self.assertEqual(event.after, {"question_scores": {"1": 7, "2": 3}})
+        self.assertEqual(event.metadata["changed_fields"], ["question_scores"])
+        self.assertEqual(event.actor_id, self.teacher.id)
+
+    def test_a_total_and_question_change_is_one_event_not_two(self):
         self.patch_grade({"question_scores": {"1": 9}})
-        self.assertEqual(self.grade_changes().count(), before + 1)
+        [event] = self.new_events()
+        self.assertEqual(event.before["question_scores"], {"1": 6})
+        self.assertEqual(event.after["question_scores"], {"1": 9})
+        self.assertEqual(event.after["score"], "16.00")
+        self.assertIn("score", event.metadata["changed_fields"])
+        self.assertIn("question_scores", event.metadata["changed_fields"])
 
-    def test_a_move_that_leaves_the_total_the_same(self):
-        # No review flag to clear, so no other tracked column moves either.
-        self.set_grade(
-            feedback=copy.deepcopy(FEEDBACK),
-            score=13,
-            max_points=25,
-            score_percentage=52.0,
-            needs_review=False,
-            review_reasons=None,
-        )
-        before = self.grade_changes().count()
-        self.patch_grade({"question_scores": {"1": 7, "2": 3}})  # 7 + 3 + 3 = 13
-        self.assertEqual(self.row().score, Decimal("13.00"))
-        self.assertEqual(self.ev(1)["score_awarded"], 7)
-        self.assertEqual(self.grade_changes().count(), before)  # none: see report
+    def test_only_the_questions_that_changed_are_recorded(self):
+        # Question 2 sent at its stored value, question 3 not sent.
+        self.patch_grade({"question_scores": {"1": 9, "2": 4}})
+        [event] = self.new_events()
+        self.assertEqual(event.after["question_scores"], {"1": 9})
 
-    def test_a_move_that_also_clears_the_review_flag_is_recorded_for_that(self):
-        before = self.grade_changes().count()
+    def test_a_total_only_edit_is_as_before(self):
+        self.patch_grade({"score": 20})
+        [event] = self.new_events()
+        self.assertNotIn("question_scores", event.before)
+        self.assertNotIn("question_scores", event.after)
+        self.assertEqual(event.after["score"], "20.00")
+
+    def test_a_save_that_changes_nothing_sends_no_event(self):
+        response = self.patch_grade({"question_scores": {"1": 6, "2": 4}})
+        self.assertEqual(response.status_code, 200, response.content[:300])
+        self.assertEqual(self.new_events(), [])
+
+    def test_a_refused_save_sends_no_event(self):
+        response = self.patch_grade({"question_scores": {"1": 99}})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.new_events(), [])
+
+    def test_no_text_rides_on_the_event(self):
         self.patch_grade({"question_scores": {"1": 7, "2": 3}})
-        self.assertEqual(self.row().score, Decimal("13.00"))
-        self.assertEqual(self.grade_changes().count(), before + 1)
+        [event] = self.new_events()
+        recorded = json.dumps([event.before, event.after, event.metadata])
+        for text in ("RATIONALE", "Q1?", "One.", "fair", "ESSAY"):
+            self.assertNotIn(text, recorded)
+
+    def test_a_string_question_number_is_keyed_as_the_pipeline_keys_it(self):
+        self.patch_grade({"question_scores": {" 2 ": 5, "3": 2}})
+        [event] = self.new_events()
+        self.assertEqual(event.after["question_scores"], {"2": 5, "3": 2})
+
+    def test_the_grade_is_saved_when_the_audit_store_is_down(self):
+        from audit.models import AuditEvent
+
+        with patch.object(
+            AuditEvent.objects, "create", side_effect=RuntimeError("down")
+        ):
+            response = self.patch_grade({"question_scores": {"1": 7, "2": 3}})
+        self.assertEqual(response.status_code, 200, response.content[:300])
+        self.assertEqual(self.ev(1)["score_awarded"], 7)
+
+    def test_a_student_sees_none_of_it(self):
+        self.patch_grade({"question_scores": {"1": 7, "2": 3}})
+        self.client.force_authenticate(self.student)
+        for name in ("school-admin-audit-events", "super-admin-audit-events"):
+            with self.subTest(route=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+        body = json.dumps(
+            as_plain(
+                self.client.get(
+                    reverse(
+                        "student-submission-detail", kwargs={"pk": self.submission.pk}
+                    )
+                ).data
+            )
+        )
+        for name in ("GRADE_CHANGE", "changed_fields", "question_scores"):
+            self.assertNotIn(name, body)
 
 
 class TheNotGradedYetText(ScoresBase):
