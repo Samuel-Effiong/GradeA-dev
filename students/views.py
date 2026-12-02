@@ -1319,6 +1319,15 @@ class StudentSubmissionViewSet(
                     return Response(
                         {"error": str(refusal)}, status=HTTP_400_BAD_REQUEST
                     )
+                # The changed questions ride on this save's one GRADE_CHANGE
+                # (owner 2026-12-02, Q4 = B): numbers only, never text.
+                question_before, question_after = plan.changed_scores(feedback)
+                if question_after:
+                    history.add_change(
+                        submission,
+                        before={"question_scores": question_before},
+                        after={"question_scores": question_after},
+                    )
                 plan.apply(feedback, by=request.user.id, at=now.isoformat())
                 total = plan.total
                 score = float(total)
