@@ -24,6 +24,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from ai_processor.models import AICallRecord
+from billing.models import CreditUsageLog, CreditWallet
 from billing.testing.holds import ai_ready_teacher
 from billing.tests.testing_estimates import make_assignment
 from students.models import (
@@ -111,6 +112,28 @@ class EstimateGate6(TestCase):
                     )
                 )
         AICallRecord.objects.bulk_create(records, batch_size=5_000)
+        # What each call's charge wrote: a paper's cost is what was paid
+        # (owner 2026-12-02, bug B), so every call has its live usage row.
+        wallets: dict = {
+            wallet.user_id: wallet
+            for wallet in CreditWallet.objects.filter(
+                user__in=cls.teachers
+            ).prefetch_related("buckets")
+        }
+        CreditUsageLog.objects.bulk_create(
+            [
+                CreditUsageLog(
+                    wallet=wallets[record.billed_user_id],
+                    bucket=wallets[record.billed_user_id].buckets.all()[0],
+                    amount=record.charged_credits,
+                    feature=record.feature,
+                    task_type=record.task_type,
+                    task_id=record.task_id,
+                )
+                for record in records
+            ],
+            batch_size=5_000,
+        )
         # auto_now_add stamps every row "now": spread them over 89 days, one
         # day per paper, so the 90-day window holds all of them.
         with connection.cursor() as cursor:
@@ -122,6 +145,7 @@ class EstimateGate6(TestCase):
         with connection.cursor() as cursor:
             cursor.execute("ANALYZE ai_processor_aicallrecord")
             cursor.execute("ANALYZE students_backgroundprocessingtask")
+            cursor.execute("ANALYZE billing_creditusagelog")
 
     def time_tiers(self):
         assignment = self.assignments[7]
