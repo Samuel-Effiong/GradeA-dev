@@ -190,6 +190,7 @@ EXPORT_FIELDS = {
         "notify_new_assignment_posted",
         "notify_teacher_activity_alerts",
         "notify_at_risk_student_alerts",
+        "default_grade_level",
     ),
 }
 
