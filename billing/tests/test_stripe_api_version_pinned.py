@@ -1,5 +1,9 @@
 """D12 (owner 2026-11-30, option A): the Stripe API version is pinned to the
-one the code is written against, 2026-02-25.clover.
+one the code is written against. Owner 2026-12-02 (option B): the pin moved
+from 2026-02-25.clover to 2026-05-27.dahlia, the version the live webhook
+endpoint sends, keeping stripe 14.4.1. No dahlia change touches a field,
+event, call or expand the code uses: clover and dahlia share the invoice
+payments layout.
 
 Before: nothing set it. Calls used the stripe library's built-in default
 (stripe 14.4.1 sends 2026-02-25.clover), so a library upgrade would change
@@ -9,10 +13,14 @@ client did not pass a version at all.
 Now: settings.STRIPE_API_VERSION, set as stripe.api_version where the key is
 set (billing/imports.py), passed to both StripeClient instances, and a test
 that fails when the library's own default moves, so an upgrade is a decision.
+The pin is deliberately ahead of the library default (stripe 14.4.1 defaults
+to 2026-02-25.clover).
 Webhook payloads use the version configured on the Stripe endpoint, which
 the code can't set; a delivery on another version is logged as a WARNING.
 """
 
+import ast
+from pathlib import Path
 from unittest.mock import patch
 
 import stripe
@@ -23,7 +31,9 @@ from stripe._api_version import _ApiVersion
 from billing import webhooks
 from billing.imports import stripe as configured_stripe
 
-PINNED = "2026-02-25.clover"
+PINNED = "2026-05-27.dahlia"
+# stripe 14.4.1's own default API version (stripe/_api_version.py).
+LIBRARY_DEFAULT = "2026-02-25.clover"
 
 
 class PinnedVersionTests(SimpleTestCase):
@@ -33,11 +43,17 @@ class PinnedVersionTests(SimpleTestCase):
     def test_the_client_sends_the_pinned_version(self):
         self.assertEqual(configured_stripe.api_version, settings.STRIPE_API_VERSION)
 
-    def test_the_library_default_still_matches_so_an_upgrade_is_a_decision(self):
+    def test_the_library_default_has_not_moved_so_an_upgrade_is_a_decision(self):
         """If this fails, a stripe library upgrade moved its default API
-        version. Check the field shapes the code reads (invoice payments,
-        charge links) before moving STRIPE_API_VERSION."""
-        self.assertEqual(_ApiVersion.CURRENT, settings.STRIPE_API_VERSION)
+        version. Read that library's migration guide (stripe 15 stops
+        StripeObject behaving as a dict) before changing LIBRARY_DEFAULT."""
+        self.assertEqual(_ApiVersion.CURRENT, LIBRARY_DEFAULT)
+
+    def test_the_pin_is_a_deliberate_move_ahead_of_the_library_default(self):
+        """Owner 2026-12-02: dahlia on stripe 14.4.1, not the library's
+        clover. Stripe versions start with their release date."""
+        self.assertNotEqual(settings.STRIPE_API_VERSION, LIBRARY_DEFAULT)
+        self.assertGreater(settings.STRIPE_API_VERSION[:10], LIBRARY_DEFAULT[:10])
 
     def test_the_receipt_client_sends_the_pinned_version(self):
         from billing.receipts import _receipt_stripe_client
@@ -89,3 +105,48 @@ class WebhookVersionWarningTests(SimpleTestCase):
             with self.assertLogs("billing.webhooks", "WARNING"):
                 webhooks.stripe_webhook(request)
         dispatch.assert_called_once()
+
+
+class CheckoutSessionUiModeTests(SimpleTestCase):
+    """2026-03-25.dahlia renamed Checkout Session ui_mode values (hosted ->
+    hosted_page, and so on), and the old values are refused. No Checkout
+    Session the app creates sends ui_mode, so Stripe's default applies."""
+
+    APP_DIRS = ("AutoGrader", "billing", "users", "classrooms", "students")
+
+    def app_files(self):
+        root = Path(settings.BASE_DIR)
+        for name in self.APP_DIRS:
+            for path in (root / name).rglob("*.py"):
+                parts = set(path.relative_to(root).parts)
+                if parts & {"tests", "migrations", "live_qa"} or path.name.startswith(
+                    ("test_", "tests_", "tests.py")
+                ):
+                    continue
+                yield path
+
+    def session_creates(self):
+        for path in self.app_files():
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "create"
+                    and ast.unparse(node.func.value).endswith("checkout.Session")
+                ):
+                    yield path, node
+
+    def test_the_scan_finds_the_session_creates(self):
+        self.assertGreaterEqual(len(list(self.session_creates())), 3)
+
+    def test_no_checkout_session_create_sends_ui_mode(self):
+        for path, node in self.session_creates():
+            with self.subTest(path=str(path), line=node.lineno):
+                self.assertNotIn("ui_mode", {k.arg for k in node.keywords})
+
+    def test_no_app_code_names_ui_mode(self):
+        # The creates above take some keywords from dicts built elsewhere.
+        for path in self.app_files():
+            with self.subTest(path=str(path)):
+                self.assertNotIn("ui_mode", path.read_text(encoding="utf-8"))
