@@ -491,3 +491,155 @@ class NotPublishedUntilProcessed(TypedBase):
             "This assignment hasn't been processed yet, so it can't be "
             "published. Save it again to retry.",
         )
+
+
+class RequestedStatusInTeacherReplies(TypedBase):
+    """Owner ruling A (2026-12-02): the teacher's assignment replies carry a
+    read-only `requested_status` - the status asked for while processing was
+    still running, null when nothing is waiting. Students never see it."""
+
+    def setUp(self):
+        super().setUp()
+        give_credits(self.teacher)
+
+    def detail(self, assignment):
+        return self.client.get(
+            reverse("assignment-detail", kwargs={"pk": assignment.id})
+        ).data
+
+    def list_row(self, assignment):
+        rows = self.client.get(reverse("assignment-list")).data
+        rows = rows.get("results", rows) if isinstance(rows, dict) else rows
+        [row] = [r for r in rows if str(r["id"]) == str(assignment.id)]
+        return row
+
+    @patch(EXTRACT, side_effect=lambda *a, **k: payload())
+    def test_create_async_shows_the_request_while_processing_then_null(self, mock_ai):
+        with patch("assignments.views.launch_processing_task") as launch:
+            response = self.client.post(
+                reverse("assignment-create-async"),
+                {
+                    "course": str(self.course.id),
+                    "raw_input": TYPED,
+                    "status": "PUBLISHED",
+                },
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(response.data["requested_status"], "PUBLISHED")
+        assignment = Assignment.objects.get(pk=response.data["assignment_id"])
+
+        for reply in (self.detail(assignment), self.list_row(assignment)):
+            self.assertEqual(
+                (reply["status"], reply["requested_status"]), ("DRAFT", "PUBLISHED")
+            )
+
+        args, kwargs = launch.call_args.args[2:], launch.call_args.kwargs
+        extract_assignment_background_task.apply(args=list(args), kwargs=kwargs).get()
+
+        for reply in (self.detail(assignment), self.list_row(assignment)):
+            self.assertEqual(
+                (reply["status"], reply["requested_status"]), ("PUBLISHED", None)
+            )
+
+    @patch(EXTRACT, side_effect=lambda *a, **k: payload())
+    def test_sync_create_and_patch_replies_are_null_when_nothing_waits(self, mock_ai):
+        response = self.client.post(
+            reverse("assignment-list"),
+            {
+                "course": str(self.course.id),
+                "raw_input": TYPED,
+                "title": "Pub",
+                "status": "PUBLISHED",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertIn("requested_status", response.data)
+        self.assertIsNone(response.data["requested_status"])
+
+        response = self.client.patch(
+            reverse("assignment-detail", kwargs={"pk": response.data["id"]}),
+            {"title": "Renamed"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("requested_status", response.data)
+        self.assertIsNone(response.data["requested_status"])
+
+    def test_update_async_with_text_reply_shows_the_request(self):
+        assignment = Assignment.objects.create(
+            title="Unprocessed",
+            course=self.course,
+            status=AssignmentStatus.DRAFT,
+            raw_input=TYPED,
+            questions=None,
+        )
+        with patch("assignments.views.launch_processing_task"):
+            response = self.client.patch(
+                reverse("assignment-update-async", kwargs={"pk": assignment.id}),
+                {"status": "PUBLISHED", "raw_input": TYPED},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(response.data["requested_status"], "PUBLISHED")
+
+    def test_read_only(self):
+        assignment = self.make_assignment()
+        response = self.client.patch(
+            reverse("assignment-detail", kwargs={"pk": assignment.id}),
+            {"requested_status": "PUBLISHED"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        assignment.refresh_from_db()
+        self.assertIsNone(assignment.requested_status)
+
+    def test_students_never_see_it(self):
+        from assignments.tests_security import enroll, make_student
+
+        assignment = self.make_assignment()
+        Assignment.objects.filter(pk=assignment.pk).update(
+            status=AssignmentStatus.PUBLISHED,
+            requested_status=AssignmentStatus.PUBLISHED,
+        )
+        student = make_student("typed-requested-student@example.com")
+        enroll(student, self.course)
+        self.client.force_authenticate(user=student)
+
+        detail = self.client.get(
+            reverse("assignment-detail", kwargs={"pk": assignment.id})
+        )
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertNotIn("requested_status", detail.data)
+
+        rows = self.client.get(reverse("assignment-list")).data
+        rows = rows.get("results", rows) if isinstance(rows, dict) else rows
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertNotIn("requested_status", row)
+
+        course = self.client.get(
+            reverse("course-detail", kwargs={"pk": self.course.id})
+        )
+        self.assertEqual(course.status_code, status.HTTP_200_OK)
+        self.assertTrue(course.data["assignments"])
+        self.assertNotIn("requested_status", course.content.decode())
+
+
+class RequestedStatusIsNotCopied(TypedBase):
+    """A copy (to a course or the department library) starts with nothing
+    waiting: requested_status belongs to one assignment in one course, like
+    status, category and relative_weight."""
+
+    def test_not_a_content_field(self):
+        from assignments import copy as copying
+        from library.models import LibraryEntry
+
+        self.assertNotIn("requested_status", copying.CONTENT_FIELDS)
+        self.assertNotIn(
+            "requested_status", {f.name for f in LibraryEntry._meta.get_fields()}
+        )
+        assignment = self.make_assignment()
+        assignment.requested_status = AssignmentStatus.PUBLISHED
+        self.assertNotIn("requested_status", copying.content_values(assignment))
