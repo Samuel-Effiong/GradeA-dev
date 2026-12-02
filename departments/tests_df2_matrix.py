@@ -337,9 +337,10 @@ class RouteSweepTests(_DeptWorld):
                         self.assertFalse(payload["results"][0]["ok"])
                         continue
                     if name in ("lesson-generate", "lesson-generate-estimate"):
-                        targets = [{"reference_lesson_id": str(self.lesson.pk)}]
-                        if name == "lesson-generate":
-                            targets.append({"department_id": str(self.dept.pk)})
+                        targets = [
+                            {"reference_lesson_id": str(self.lesson.pk)},
+                            {"department_id": str(self.dept.pk)},
+                        ]
                         for target in targets:
                             ghost = {key: str(uuid.uuid4()) for key in target}
                             real, missing = (
