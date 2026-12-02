@@ -242,7 +242,10 @@ REFUSED = OpenApiResponse(
     description="INSUFFICIENT_CREDITS: the estimate does not fit the balance. "
     "Nothing ran.",
 )
+# Owner, 2 Dec 2026: hidden from the API docs only; the route works as before
+# (the text stays as the record of its reply).
 GENERATE_ESTIMATE = extend_schema(
+    exclude=True,
     tags=[TEACHER_TAG],
     summary="Price a lesson made with AI (teacher)",
     description=_FORM + _PRICE + "Spends nothing and starts nothing.",

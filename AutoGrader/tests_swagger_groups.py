@@ -245,6 +245,15 @@ class SwaggerGroupsTests(APITestCase):
         )
         self.assertIn("400", op["responses"])
 
+    def test_only_the_lesson_estimate_is_hidden(self):
+        # Owner, 2 Dec 2026, docs only: the route still answers 200
+        # (lessons.tests_s4_generate.EstimateTests).
+        paths = self.schema["paths"]
+        self.assertNotIn("/api/v1/lessons/generate/estimate", paths)
+        self.assertIn("post", paths["/api/v1/lessons/generate"])
+        self.assertIn("post", paths["/api/v1/billing/estimate"])
+        self.assertTrue([p for p in paths if "submissions-credit-estimate" in p])
+
     def test_the_old_mixed_groups_are_gone(self):
         used = {
             tag
