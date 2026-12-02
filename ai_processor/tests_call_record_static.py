@@ -291,6 +291,12 @@ class TheHooks(SimpleTestCase):
             "dashboard",
             "students",
             "users",
+            # Owner 2026-12-02: the apps added since the guard was written.
+            "lessons",
+            "library",
+            "tags",
+            "departments",
+            "audit",
         ):
             for path in (BASE / app).rglob("*.py"):
                 relative = path.relative_to(BASE).as_posix()
@@ -394,6 +400,12 @@ class NothingReadsOrExposesTheTable(SimpleTestCase):
             "dashboard",
             "students",
             "users",
+            # Owner 2026-12-02: the apps added since the guard was written.
+            "lessons",
+            "library",
+            "tags",
+            "departments",
+            "audit",
         ):
             for path in (BASE / app).rglob("*.py"):
                 relative = path.relative_to(BASE).as_posix()
