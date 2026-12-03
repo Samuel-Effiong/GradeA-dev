@@ -83,7 +83,8 @@ MAX_OUTPUT_TOKENS = 20_000
 #: with high reasoning, for the lesson call only.
 REASONING = {"effort": "high"}
 #: How much of a reference lesson goes in (about 1,500 tokens; BE-D-05).
-REFERENCE_CHARS = 6_000
+#: Re-exported: the bound lives with `retrieval.reference_excerpt` (E4).
+REFERENCE_CHARS = retrieval.REFERENCE_CHARS
 #: Lesson depth (owner, 2026-12-02): the words of step activities the prompt
 #: asks for, from the lesson length. The form's longest lesson (180 minutes)
 #: makes 4,500, which leaves room under MAX_OUTPUT_TOKENS for the other
@@ -230,8 +231,7 @@ def _reference(user, form):
     lesson_id = form.get("reference_lesson_id")
     if not lesson_id:
         return None
-    lesson = access.readable_lesson(user, lesson_id)
-    return lesson.title, retrieval.excerpt(lesson.content_text, size=REFERENCE_CHARS)
+    return retrieval.reference_excerpt(user, lesson_id)
 
 
 def length_target(form):

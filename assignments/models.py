@@ -361,6 +361,16 @@ class AssignmentGenerationSession(models.Model):
         related_name="assignment_generation_sessions",
     )
     title = models.CharField(max_length=255, null=True, blank=True)
+    # E4 (FR-E-10, BE-E-09; owner Q6 A): the lesson later turns stay
+    # grounded in. Access is re-checked every turn; a deleted lesson leaves
+    # the session without one (past messages keep only its id).
+    reference_lesson = models.ForeignKey(
+        "lessons.Lesson",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True, db_index=True)
 

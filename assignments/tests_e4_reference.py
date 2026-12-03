@@ -304,6 +304,8 @@ SAVE = "assignment-save-generated-draft"
 
 @on
 class GenerateRouteTests(TestCase):
+    client: APIClient  # type: ignore[assignment]  # DRF's, set in setUp
+
     def setUp(self):
         self.teacher = teacher()
         self.course = Course.objects.create(
@@ -374,7 +376,9 @@ class GenerateRouteTests(TestCase):
         user_message = session.messages.get(role=AssignmentGenerationRole.USER)
         self.assertEqual(user_message.content, "Make a quiz.")
         assistant = session.messages.get(role=AssignmentGenerationRole.ASSISTANT)
-        self.assertEqual(assistant.metadata["reference_lesson_id"], str(self.lesson.pk))
+        self.assertEqual(
+            (assistant.metadata or {})["reference_lesson_id"], str(self.lesson.pk)
+        )
         stored = json.dumps(
             list(session.messages.values("content", "metadata", "assignment_snapshot")),
             default=str,
@@ -395,7 +399,7 @@ class GenerateRouteTests(TestCase):
         other = make_lesson(self.teacher, "Decimals.", title="Decimals")
         response, call = self.post(
             {
-                "prompt": "Now decimals.",
+                "prompt": "Now make it about decimals.",
                 "session_id": session_id,
                 "reference_lesson_id": str(other.pk),
             }
@@ -409,7 +413,9 @@ class GenerateRouteTests(TestCase):
         from lessons.models import Lesson
 
         Lesson.objects.filter(pk=other.pk).update(teacher=teacher())
-        response, call = self.post({"prompt": "Again.", "session_id": session_id})
+        response, call = self.post(
+            {"prompt": "Make it again please.", "session_id": session_id}
+        )
         self.assertEqual(response.status_code, 404, response.content)
         call.assert_not_called()
 
@@ -486,6 +492,7 @@ class GenerateRouteTests(TestCase):
 
 @all_on
 class DepartmentReferenceTests(_DeptWorld):  # Fixer E1
+    client: APIClient  # type: ignore[assignment]  # DRF's, set in setUp
     """A department lesson: another member's published one may ground a
     generation; another member's draft is the house 404."""
 
@@ -530,11 +537,12 @@ class DepartmentReferenceTests(_DeptWorld):  # Fixer E1
 class CostTests(SimpleTestCase):
     def test_the_counted_input_grows_with_the_excerpt(self):
         captured = []
-        with patch.object(
-            ai_processor,
-            "execute_graded_task",
-            side_effect=lambda **kw: captured.append(kw["messages"]) or DONE,
-        ):
+
+        def execute(**kwargs):
+            captured.append(kwargs["messages"])
+            return DONE
+
+        with patch.object(ai_processor, "execute_graded_task", side_effect=execute):
             ai_processor.generate_assignment_from_prompt(object(), "Make a quiz.")
             ai_processor.generate_assignment_from_prompt(
                 object(), "Make a quiz.", reference=("Fractions", "Halves. " * 700)

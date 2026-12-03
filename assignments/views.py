@@ -6,6 +6,7 @@ import uuid
 from io import BytesIO
 from urllib.parse import quote
 
+from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.db.models import Count, Q
@@ -81,6 +82,8 @@ from classrooms.models import (
 )
 from classrooms.permissions import IsTeacher, IsTeacherOrReadOnly
 from classrooms.serializers import TopicSerializer
+from lessons import access as lesson_access
+from lessons import retrieval as lesson_retrieval
 from students.grading_gates import ensure_gradable
 from students.kept_uploads import DoorFile
 from students.models import BackgroundTaskType, BatchUploadSession, BatchUploadType
@@ -91,7 +94,8 @@ from students.task_tracking import (
     record_parked_item,
     record_refused_item,
 )
-from tags.assignment_field import filter_by_tags, prefetch_tags
+from tags import services as tag_services
+from tags.assignment_field import filter_by_tags, prefetch_tags, tags_enabled
 from tags.services import MAX_TAGS_PER_ASSIGNMENT
 from users.mixins import UserCacheMixin
 from users.models import UserTypes
@@ -144,6 +148,15 @@ from .tasks import (  # grade_all_submissions,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _lessons_on():
+    return bool(getattr(settings, "LESSONS_ENABLED", False))
+
+
+class _ReferenceUnreadable(Exception):
+    """E4: the session's reference lesson is no longer readable (the house
+    404, not the "session no longer exists" reply)."""
 
 
 def _not_graded_entries(submissions):
@@ -1492,6 +1505,21 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
         return "\n".join(lines)
 
+    @staticmethod
+    def _attach_reference_lesson_tag(assignment, metadata, teacher):
+        """E4 (Q7 A): a draft grounded in a lesson gets the teacher's LESSON
+        tag for it, while tags are on and the lesson is still readable
+        (zero-credit; the PUT tags service, so ASSIGNMENT_TAGS_SET is
+        recorded). Otherwise the save goes ahead without it."""
+        lesson_id = metadata.get("reference_lesson_id")
+        if not lesson_id or not tags_enabled():
+            return
+        try:
+            tag, _ = tag_services.get_or_create_lesson_tag(teacher, teacher, lesson_id)
+            tag_services.set_assignment_tags(assignment, [tag.pk], teacher=teacher)
+        except Http404:
+            return
+
     def _build_assignment_generation_chat_history(self, generation_session):
         previous_messages = list(
             generation_session.messages.order_by("-created_at")[
@@ -1554,6 +1582,16 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         - `session_id` (optional): provide an existing assignment-generation session ID
           to continue that conversation thread for the same course. If omitted, a new
           session is created.
+        - `reference_lesson_id` (optional, while lessons are on): a lesson you can
+          read (your own, or a published lesson of your department) to ground the
+          questions in. The first 6,000 characters of the lesson are sent with the
+          prompt. The session keeps the lesson for later turns; send another id to
+          replace it. Each turn checks access again.
+
+        A lesson you can't read (or any lesson while lessons are off) is a 404,
+        before anything is saved or charged. Only URLs written in this turn's
+        `prompt` are ever fetched: never a URL from the lesson, the course or an
+        earlier turn.
         """,
         request=AssignmentGeneratorSerializer,
         responses={
@@ -1571,6 +1609,12 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                         },
                     )
                 ],
+            ),
+            404: OpenApiResponse(
+                description=(
+                    "The course, the session, or the reference lesson is not "
+                    "found (or not yours to read)."
+                )
             ),
         },
     )
@@ -1597,6 +1641,18 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         prompt = serializer.validated_data["prompt"]
         session_id = request.data.get("session_id")
         course_context = self._build_course_context(course)
+        # E4 (§3.5): a named reference lesson is checked before any row or
+        # AI call; one the teacher can't read (or any, while lessons are
+        # off) is the house 404.
+        reference_lesson_id = serializer.validated_data.get("reference_lesson_id")
+        reference = None
+        if reference_lesson_id:
+            if not _lessons_on():
+                raise Http404(lesson_access.NOT_FOUND)
+            reference = lesson_retrieval.reference_excerpt(
+                request.user, reference_lesson_id
+            )
+            reference_lesson_id = uuid.UUID(str(reference_lesson_id))
 
         try:
             # Only the DB writes are transactional. The AI call below is an
@@ -1620,6 +1676,22 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                         title=prompt[:80],
                     )
 
+                if reference is not None:
+                    if generation_session.reference_lesson_id != reference_lesson_id:
+                        generation_session.reference_lesson_id = reference_lesson_id
+                        generation_session.save(
+                            update_fields=["reference_lesson", "updated_at"]
+                        )
+                elif generation_session.reference_lesson_id and _lessons_on():
+                    # Q6 A: later turns stay grounded; access re-checked.
+                    reference_lesson_id = generation_session.reference_lesson_id
+                    try:
+                        reference = lesson_retrieval.reference_excerpt(
+                            request.user, reference_lesson_id
+                        )
+                    except Http404:
+                        raise _ReferenceUnreadable from None
+
                 chat_history = self._build_assignment_generation_chat_history(
                     generation_session
                 )
@@ -1637,7 +1709,14 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                     max_retries=3,
                     chat_history=chat_history,
                     course_context=course_context,
+                    reference=reference,
                 )
+            )
+            # An id only, never lesson text (§3.5 Records).
+            grounded = (
+                {"reference_lesson_id": str(reference_lesson_id)}
+                if reference is not None
+                else {}
             )
 
             # self_assessment now carries much richer, teacher-facing HTML
@@ -1689,6 +1768,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                             "user_message_id": str(user_message.id),
                             "reply": reply,
                             "draft_status": "NEEDS_CLARIFICATION",
+                            **grounded,
                         },
                     )
 
@@ -1722,6 +1802,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                         "user_message_id": str(user_message.id),
                         "reply": generated_assignment.get("self_assessment", ""),
                         "draft_status": "AI_DRAFT",
+                        **grounded,
                     },
                 )
 
@@ -1741,6 +1822,8 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             # credits, 403 for the plan, the same sentence as before.
             log_refusal(logger, "Assignment generation", e, user_id=request.user.id)
             return refusal_response(e)
+        except _ReferenceUnreadable:
+            raise Http404(lesson_access.NOT_FOUND) from None
         except Http404:
             return Response(
                 {
@@ -1777,6 +1860,9 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
         The fields in the body are all optional, if omitted, the AI will use the
         values from the generated assignment or you can change them here
+
+        A draft generated from a reference lesson is saved with your Lesson tag
+        for that lesson, while tags are on and you can still read the lesson.
         """,
         request=SaveGeneratedAssignmentDraftSerializer,
         responses={
@@ -1889,6 +1975,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             draft_message.save(
                 update_fields=["assignment", "assignment_snapshot", "metadata"]
             )
+            self._attach_reference_lesson_tag(assignment, metadata, request.user)
 
         serializer = AssignmentListSerializer(assignment)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
