@@ -107,6 +107,11 @@ def lim_low(base, limit):
     return f"<m:limLow><m:e>{base}</m:e><m:lim>{limit}</m:lim></m:limLow>"
 
 
+def nor(value):
+    """A normal-text run, as LibreOffice writes operators."""
+    return f"<m:r><m:rPr><m:lit/><m:nor/></m:rPr><m:t>{value}</m:t></m:r>"
+
+
 def omath(inner):
     return f"<m:oMath xmlns:m={q(M_NS)}>{inner}</m:oMath>"
 
@@ -438,6 +443,47 @@ class ConverterTests(SimpleTestCase):
         )
         self.assertIsNone(omml.equation_latex(element))
         self.assertEqual(omml.equation_text(element), "y=q")
+
+
+class NormalTextRunTests(SimpleTestCase):
+    """LibreOffice writes operators as normal-text (m:nor) runs. A run with
+    no letters is plain math; a worded one stays \\text{} (SM 2026-12-03)."""
+
+    def latex(self, inner):
+        omml = importlib.import_module("lessons.omml")
+
+        return omml.equation_latex(etree.fromstring(omath(inner)))
+
+    def test_libreoffice_operators_stay_operators(self):
+        cases = (
+            (sup(r("x"), r("2")) + nor("+") + sub(r("a"), r("n")), r"x^{2}+a_{n}"),
+            (
+                nary("∑", r("i") + nor("=") + r("1"), r("n"), r("i"))
+                + nor("=")
+                + frac(r("n(n") + nor("+") + r("1)"), r("2")),
+                r"\sum_{i=1}^{n}{i}=\frac{n(n+1)}{2}",
+            ),
+            (r("x") + nor(" = ") + r("2"), r"x=2"),
+        )
+        for inner, expected in cases:
+            with self.subTest(expected):
+                self.assertEqual(self.latex(inner), expected)
+
+    def test_a_worded_run_stays_text(self):
+        self.assertEqual(
+            self.latex(r("x") + nor(" if ") + r("x>0")), r"x\text{ if }x>0"
+        )
+        self.assertEqual(self.latex(nor("x2")), r"\text{x2}")
+
+    def test_an_upload_keeps_libreoffice_operators(self):
+        data = with_body(
+            docx_bytes(lambda d: d.add_paragraph("x")),
+            _para(
+                _run("Power: "),
+                _inline(sup(r("x"), r("2")) + nor("+") + sub(r("a"), r("n"))),
+            ),
+        )
+        self.assertEqual(document_text(upload(data)), r"Power: $x^{2}+a_{n}$")
 
 
 class SafetyTests(SimpleTestCase):
