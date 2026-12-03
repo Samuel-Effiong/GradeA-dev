@@ -67,6 +67,23 @@ class SubmissionEmptyError(CodedError, InvalidUploadFileError):
     status_code = REASON_CODES[ReasonCode.SUBMISSION_EMPTY].http_status
 
 
+class AssignmentAlreadyExistsError(CodedError):
+    """ASSIGNMENT_ALREADY_EXISTS (409, owner 2026-12-03): a typed create
+    with the course, title and text of an existing assignment."""
+
+    reason_code = ReasonCode.ASSIGNMENT_ALREADY_EXISTS
+    status_code = REASON_CODES[ReasonCode.ASSIGNMENT_ALREADY_EXISTS].http_status
+
+
+class AssignmentExtractionFailedError(CodedError):
+    """ASSIGNMENT_EXTRACTION_FAILED (502, owner 2026-12-03): the AI could
+    not turn typed text into an assignment, or the save refused its reply.
+    Typed paths only."""
+
+    reason_code = ReasonCode.ASSIGNMENT_EXTRACTION_FAILED
+    status_code = REASON_CODES[ReasonCode.ASSIGNMENT_EXTRACTION_FAILED].http_status
+
+
 class UploadAlreadyInProgressError(Exception):
     """
     The identical file is already being turned into an assignment for this

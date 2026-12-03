@@ -32,6 +32,7 @@ from ai_processor.tools import (
     encode_image,
 )
 from assignments.exceptions import (
+    AssignmentExtractionFailedError,
     FileNotAPdfError,
     FileTooLargeError,
     FileTypeUnsupportedError,
@@ -421,6 +422,34 @@ def ai_assignment_content_only(ai_output):
         for key, value in ai_output.items()
         if key in AI_ASSIGNMENT_CONTENT_FIELDS
     }
+
+
+def raise_typed_extraction_failure(exc, *, upload):
+    """For typed text, turn an unclassified extraction fault into
+    ASSIGNMENT_EXTRACTION_FAILED (owner 2026-12-03, "proper format"). A
+    refusal that already has its own answer (a coded error, credits, plan,
+    a cancelled task, an API error) and every upload fault are left as they
+    are; the caller re-raises them."""
+    from rest_framework.exceptions import APIException
+
+    from AutoGrader.reason_codes import CodedError
+    from billing.access_control import AIFeatureNotAvailableError
+    from billing.errors import InsufficientCreditsError
+    from students.exceptions import TaskCancelledError
+
+    if upload or isinstance(
+        exc,
+        (
+            CodedError,
+            InsufficientCreditsError,
+            AIFeatureNotAvailableError,
+            TaskCancelledError,
+            APIException,
+        ),
+    ):
+        return
+    logger.warning("Typed extraction failed: %s", type(exc).__name__)
+    raise AssignmentExtractionFailedError() from exc
 
 
 TYPE_AND_POINTS_SETTLED = (
@@ -1115,15 +1144,18 @@ class AssignmentProcessingService:
 
         ensure_task_not_cancelled(processing_task_id)
         extraction_started_at = timezone.now()
-        assignment_questions = ai_assignment_content_only(
-            ai_processor.extract_assignment_with_retry(
+        try:
+            ai_output = ai_processor.extract_assignment_with_retry(
                 user,
                 content,
                 max_retries=3,
                 upload=upload,
                 processing_task_id=processing_task_id,
             )
-        )
+        except Exception as exc:
+            raise_typed_extraction_failure(exc, upload=upload)
+            raise
+        assignment_questions = ai_assignment_content_only(ai_output)
         extraction_completed_at = timezone.now()
         stated = (
             assignment_questions.get("assignment_type"),
@@ -1245,6 +1277,15 @@ class AssignmentProcessingService:
             serializer = AssignmentSerializer(
                 assignment, data=assignment_data, partial=True
             )
+            if not serializer.is_valid() and not upload:
+                # What the AI returned cannot be saved: for typed text that
+                # is a failed extraction (owner 2026-12-03). The field
+                # errors are AI output and stay in the log only as names.
+                logger.warning(
+                    "Typed extraction refused by the save: fields=%s",
+                    sorted(serializer.errors),
+                )
+                raise AssignmentExtractionFailedError()
             serializer.is_valid(raise_exception=True)
             serializer.save()
             apply_requested_status(assignment)

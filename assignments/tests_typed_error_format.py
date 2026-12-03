@@ -46,9 +46,11 @@ AI_GAVE_UP = Exception("All 3 attempts failed. Last error: boom")
 
 
 def unusable_reply(*args, **kwargs):
-    """A reply the save refuses: a question with no rubric."""
+    """A reply the save refuses: no points anywhere (total_points must be
+    greater than 0)."""
     r = payload()
-    del r["questions"][0]["rubric"]
+    r["questions"][0]["points"] = 0
+    r["total_points"] = 0
     return r
 
 

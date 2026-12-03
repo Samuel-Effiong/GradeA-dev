@@ -325,8 +325,10 @@ def extract_assignment_background_task(
                 "assignment_id": assignment_id,
             },
             fallback_message=(
-                "We couldn't extract the assignment content from your file. "
-                "Please check the file and try again, or contact support if "
+                # Typed text (owner 2026-12-03, approved): this task runs
+                # for create-async only, never for an upload.
+                "We couldn't extract the assignment content from your text. "
+                "Please check the text and try again, or contact support if "
                 "this continues."
             ),
         )

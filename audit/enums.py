@@ -277,6 +277,12 @@ class ReasonCode(models.TextChoices):
     SUBMISSION_NOT_GRADED = "SUBMISSION_NOT_GRADED", "Submission not graded"
     # Owner 2026-12-02 (Q3 = A2): an assignment with no questions yet.
     ASSIGNMENT_NOT_PROCESSED = "ASSIGNMENT_NOT_PROCESSED", "Assignment not processed"
+    # Owner 2026-12-03: typed assignments (bug 2 and "proper format").
+    ASSIGNMENT_ALREADY_EXISTS = "ASSIGNMENT_ALREADY_EXISTS", "Assignment already exists"
+    ASSIGNMENT_EXTRACTION_FAILED = (
+        "ASSIGNMENT_EXTRACTION_FAILED",
+        "Assignment extraction failed",
+    )
 
     # Sign-in and session outcomes (audit-only; FR-A-01, Epic A S1).
     ACCOUNT_LOCKED = "ACCOUNT_LOCKED", "Account locked"

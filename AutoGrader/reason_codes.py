@@ -688,6 +688,26 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "Save it again to retry.",
         retryable=False,
     ),
+    # Owner 2026-12-03, approved word for word: a typed create with the
+    # course, title and text of an existing assignment (the database's
+    # unique_assignment_per_course), refused before anything is processed.
+    ReasonCode.ASSIGNMENT_ALREADY_EXISTS: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        "This course already has an assignment with this title and text.",
+        "Open that assignment, or change the title.",
+        retryable=False,
+    ),
+    # Owner 2026-12-03, approved word for word: the AI could not turn a
+    # teacher's typed text into an assignment, or the save refused what it
+    # returned. Typed paths only; uploads keep their own codes.
+    ReasonCode.ASSIGNMENT_EXTRACTION_FAILED: ReasonSpec(
+        ErrorClass.PROVIDER,
+        status.HTTP_502_BAD_GATEWAY,
+        "We couldn't turn this text into an assignment.",
+        "Try again. If it keeps happening, contact support and quote the " "reference.",
+        retryable=True,
+    ),
     # Epic C1 tags (plan 11 D6). No remediation: each message already says
     # what to do (SM ruling 3). TAG_NAME_TAKEN names the existing tag's type
     # label and its stored spelling, not what the requester typed.
