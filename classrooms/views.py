@@ -107,6 +107,7 @@ from .serializers import (  # ClassroomSerializer,; ClassroomSettingsSerializer,
     TeacherSummarySerializer,
     TopicSerializer,
 )
+from .summary_freshness import summary_out_of_date
 from .tasks import student_summary_async
 
 logger = logging.getLogger(__name__)
@@ -1789,6 +1790,12 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
         - First call: generates and stores the summary, charges credits.
         - Subsequent calls: returns the cached summary instantly at no credit cost.
         - `?refresh=true`: forces regeneration and charges credits again.
+
+        **`summary_out_of_date`** (true or false) comes with the stored summary and
+        with the finished task's result. It is true when one of this student's grades
+        in this course changed after the summary was written: the AI graded or
+        re-graded a submission, or a teacher changed a grade by hand. A teacher's own
+        grade change does not regenerate the summary; send `?refresh=true` to do so.
         """,
         parameters=[
             OpenApiParameter(
@@ -1848,6 +1855,7 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
                     "course": course.name,
                     "summary": enrollment.ai_summary,
                     "generated_at": enrollment.ai_summary_generated_at,
+                    "summary_out_of_date": summary_out_of_date(enrollment),
                     "cached": True,
                 },
                 status=status.HTTP_200_OK,

@@ -48,6 +48,7 @@ from assignments.serializers import (
 )
 from assignments.services import AssignmentProcessingService
 from assignments.tasks import (
+    _reconcile_formatted_grade_numbers,
     extract_answer_background_task,
     formatted_grade_async,
     grade_engine_async,
@@ -98,7 +99,7 @@ from .exceptions import (
     SubmissionLimitReachedError,
     SubmissionProcessingInProgressError,
 )
-from .feedback_projection import grading_result_for_formatter
+from .feedback_projection import grading_result_for_formatter, read_formatted_grade
 from .grading_gates import ensure_gradable
 from .kept_uploads import DoorFile
 from .models import (
@@ -116,10 +117,15 @@ from .question_scores import (
 from .question_scores import percentage as percentage_of
 from .question_scores import plan_question_scores
 from .question_scores_docs import (
+    REFRESH_FEEDBACK_DESCRIPTION,
+    REFRESH_FEEDBACK_HELD,
+    REFRESH_FEEDBACK_STARTED,
+    REFRESH_FEEDBACK_SUMMARY,
     REQUEST_EXAMPLES,
     RETRIEVE_DESCRIPTION,
     UPDATE_GRADE_DESCRIPTION,
     UPDATE_GRADE_SUMMARY,
+    refresh_feedback_responses,
     update_grade_responses,
 )
 from .serializers import (
@@ -148,7 +154,6 @@ from .services import (
     notify_student_of_graded_submission,
     printable_answers,
     promote_pending,
-    refresh_student_summary,
     student_submission_to_html,
     take_held_result,
     unreadable_answers_log_line,
@@ -553,6 +558,7 @@ class StudentSubmissionViewSet(
             "schedule_grade_async",
             "teacher_feedback",
             "update_grade",
+            "refresh_feedback",
         ]:
             # These are teacher actions that consume AI credits
             permission_classes = [IsAuthenticated, IsTeacher, HasCreditBalance]
@@ -1139,6 +1145,35 @@ class StudentSubmissionViewSet(
         serializer = ScheduledGradingResponseSerializer(data)
         return Response(serializer.data, status=HTTP_202_ACCEPTED)
 
+    def _queue_formatter(self, submission):
+        """Queue the formatter (tracked, so it can be followed and cancelled)
+        to word `submission`'s grade as it is now. Returns the Celery task."""
+        user_prompt = f"""
+        Student Name: {submission.student.get_full_name()}
+        Course: {submission.assignment.course}
+
+
+        Grading Result:
+
+        {grading_result_for_formatter(submission.feedback)}
+
+        Return a formatted response
+        """
+        processing_task = create_processing_task(
+            requested_by=self.request.user,
+            task_type=BackgroundTaskType.FORMATTED_GRADE,
+            assignment=submission.assignment,
+            submission=submission,
+            meta={"step": "Queued for formatted grade generation"},
+        )
+        return launch_processing_task(
+            formatted_grade_async,
+            processing_task,
+            str(submission.id),
+            user_prompt,
+            result_stamp=grading_result_stamp(submission),
+        )
+
     @extend_schema(
         tags=["07 Student Submissions"],
         responses={
@@ -1158,8 +1193,6 @@ class StudentSubmissionViewSet(
         # directly here would let any teacher read any submission by pk.
         submission = self.get_object()
 
-        assignment = submission.assignment
-
         formatted_grade = submission.formatted_grade
 
         if not formatted_grade:
@@ -1167,35 +1200,7 @@ class StudentSubmissionViewSet(
             grading = submission.feedback
 
             if grading:
-
-                user_prompt = f"""
-                Student Name: {submission.student.get_full_name()}
-                Course: {assignment.course}
-
-
-                Grading Result:
-
-                {grading_result_for_formatter(grading)}
-
-                Return a formatted response
-                """
-
-                task_id = None
-                processing_task = create_processing_task(
-                    requested_by=request.user,
-                    task_type=BackgroundTaskType.FORMATTED_GRADE,
-                    assignment=assignment,
-                    submission=submission,
-                    meta={"step": "Queued for formatted grade generation"},
-                )
-                task = launch_processing_task(
-                    formatted_grade_async,
-                    processing_task,
-                    str(submission.id),
-                    user_prompt,
-                    result_stamp=grading_result_stamp(submission),
-                )
-                task_id = task.id
+                task_id = self._queue_formatter(submission).id
 
                 data = {
                     "submission_id": submission.id,
@@ -1236,7 +1241,7 @@ class StudentSubmissionViewSet(
         # on top, in ONE save under the row lock (so a re-grade saved
         # meanwhile is not lost, and one GRADE_CHANGE goes from the released
         # grade to the edited one). What follows the save (the student's
-        # notice, the formatting task) runs after the commit.
+        # notice) runs after the commit.
         with transaction.atomic():
             submission = StudentSubmission.objects.select_for_update().get(
                 pk=submission.pk
@@ -1413,12 +1418,18 @@ class StudentSubmissionViewSet(
                     type(exc).__name__,
                 )
 
-            # The formatted grade words the OLD result, and its first sentence
-            # states the old score. Clear it in the same save as the new score:
-            # until the task queued below has worded the new result, and for
-            # good if that task fails, a student reads no formatted grade
-            # rather than a wrong one (H-144).
-            submission.formatted_grade = None
+            # A hand edit runs no AI (owner, 2026-12-02): the AI's words are
+            # kept, and the numbers beside them (the score sentence, each
+            # question's score) are restated from the row in this same save,
+            # so a student never reads the old score (H-144). The teacher is
+            # told the words may be old (feedback_out_of_date) and asks for
+            # new ones with refresh-feedback. No formatted grade, or one that
+            # cannot be read, is left as it is.
+            formatted = read_formatted_grade(submission.formatted_grade)
+            if formatted is not None:
+                submission.formatted_grade = str(
+                    _reconcile_formatted_grade_numbers(formatted, submission)
+                )
 
             fields = [
                 "score",
@@ -1437,64 +1448,51 @@ class StudentSubmissionViewSet(
                 # review tier...) and the emptied hold.
                 fields += [name for name in PROMOTION_FIELDS if name not in fields]
             submission.save(update_fields=fields)
-            # Owner ruling, 2026-11-03: every successful hand edit refreshes
-            # the teacher's AI summary once, held result or not, published or
-            # not, and only once the edit has committed. Registered after the
-            # save, so a refused or rolled-back edit dispatches nothing.
-            edited, by = submission, request.user
-            transaction.on_commit(lambda: refresh_student_summary(edited, by))
+            # The teacher's AI summary is not refreshed either: it is shown
+            # as out of date (classrooms/summary_freshness.py).
 
         if submission.is_published:
             notify_student_of_graded_submission(submission, is_update=True)
 
-        assignment = submission.assignment
-        user_prompt = f"""
-        Student Name: {submission.student.get_full_name()}
-        Course: {assignment.course}
-
-
-        Grading Result:
-
-        {grading_result_for_formatter(submission.feedback)}
-
-        Return a formatted response
-        """
-
-        # Tracked dispatch (BackgroundProcessingTask + launch), matching
-        # every other formatted-grade call site — a bare .delay() here made
-        # the regrade's formatting step invisible and uncancellable.
-        formatted_processing_task = create_processing_task(
-            requested_by=request.user,
-            task_type=BackgroundTaskType.FORMATTED_GRADE,
-            assignment=assignment,
-            submission=submission,
-            meta={"step": "Queued for formatted grade generation"},
-        )
-        try:
-            launch_processing_task(
-                formatted_grade_async,
-                formatted_processing_task,
-                str(submission.id),
-                user_prompt,
-                result_stamp=grading_result_stamp(submission),
-            )
-        except Exception as exc:  # noqa: BLE001 - the grade is already saved
-            # The score is saved and the notice sent. Answering a failure
-            # here would tell the teacher a grade that went through did
-            # not. The formatted grade stays empty; the background task's
-            # record holds the failure. Ids and the error's type only: a
-            # broker error's text can carry a connection address.
-            logger.error(
-                "Formatted grade not queued after a manual grade: "
-                "submission=%s task=%s error=%s",
-                submission.id,
-                formatted_processing_task.id,
-                # an unreachable broker arrives wrapped; name what it was
-                type(exc.__cause__ or exc).__name__,
-            )
-
         response_serializer = StudentSubmissionDetailSerializer(submission)
         return Response(response_serializer.data, status=HTTP_200_OK)
+
+    @extend_schema(
+        tags=["07 Student Submissions"],
+        summary=REFRESH_FEEDBACK_SUMMARY,
+        description=REFRESH_FEEDBACK_DESCRIPTION,
+        request=None,
+        responses=refresh_feedback_responses(
+            StudentSubmissionFormattedGradeAsyncSerializer
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["POST"],
+        permission_classes=[IsAuthenticated, IsTeacher, HasCreditBalance],
+        url_path="refresh-feedback",
+        url_name="refresh-feedback",
+    )
+    def refresh_feedback(self, request, pk=None):
+        """The teacher asks for the feedback to be worded again (owner,
+        2026-12-02). The current feedback stays until the task has written
+        the new one."""
+        submission = self.get_object()
+        if not submission.feedback:
+            return Response(
+                "Submission has not been graded yet.", status=HTTP_400_BAD_REQUEST
+            )
+        if submission.pending_result is not None:
+            return Response({"error": REFRESH_FEEDBACK_HELD}, status=HTTP_409_CONFLICT)
+        task = self._queue_formatter(submission)
+        serializer = StudentSubmissionFormattedGradeAsyncSerializer(
+            {
+                "submission_id": submission.id,
+                "task_id": task.id,
+                "message": REFRESH_FEEDBACK_STARTED,
+            }
+        )
+        return Response(serializer.data, status=HTTP_202_ACCEPTED)
 
     @extend_schema(
         tags=["07 Student Submissions"],

@@ -20,6 +20,7 @@ from .feedback_projection import (
     upload_mismatch,
 )
 from .flag_serializers import UPLOAD_MISMATCH_HELP, ReviewFlagSerializer
+from .formatted_feedback import feedback_out_of_date
 from .models import GradingState, StudentSubmission
 from .review_state import teacher_review_reasons
 from .second_opinion_serializers import (
@@ -404,6 +405,7 @@ class StudentSubmissionDetailSerializer(
     remaining_attempts = serializers.SerializerMethodField()
     question_breakdown = serializers.SerializerMethodField()
     manual_override = serializers.SerializerMethodField()
+    feedback_out_of_date = serializers.SerializerMethodField()
     review_reasons = TeacherReviewReasonsField()
 
     class Meta:
@@ -436,6 +438,7 @@ class StudentSubmissionDetailSerializer(
             "review_tier",
             "question_breakdown",
             "manual_override",
+            "feedback_out_of_date",
             "scheduled_grading_at",
             "grading_task_name",
             "is_grading_scheduled",
@@ -497,6 +500,12 @@ class StudentSubmissionDetailSerializer(
         return {
             name: marker.get(name) for name in ("total_score", "by", "at", "reconciled")
         }
+
+    def get_feedback_out_of_date(self, obj) -> bool:
+        """Staff only: the grade was changed by hand after the AI last
+        worded the feedback. Its numbers are up to date; its words may be
+        about the old score until POST refresh-feedback words it again."""
+        return feedback_out_of_date(obj)
 
     def get_email(self, obj):
         if "student.local" in obj.student.email:

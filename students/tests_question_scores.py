@@ -574,7 +574,7 @@ class TwoTeachersAtOnce(APITransactionTestCase):
                 barrier.wait(timeout=10)
                 with (
                     patch("students.views.formatted_grade_async") as task,
-                    patch("students.views.refresh_student_summary"),
+                    patch("students.services.student_summary_async"),
                     patch("students.views.notify_student_of_graded_submission"),
                 ):
                     task.delay.return_value.id = f"t-{uuid.uuid4()}"
@@ -684,10 +684,7 @@ class NeverForAStudent(ScoresBase):
 
     def test_the_formatter_is_not_sent_them_either(self):
         self.patch_grade({"question_scores": {"1": 9}})
-        sent = self.task.delay.call_args.args[1]
-        for name in NEVER_FOR_A_STUDENT:
-            self.assertNotIn(name, sent)
-        # And the function itself, on a result that has them all.
+        # What refresh-feedback sends (tests_hand_edit_no_ai_rerun.py posts it).
         edited = self.row().feedback
         projected = grading_result_for_formatter(edited)
         for name in NEVER_FOR_A_STUDENT:

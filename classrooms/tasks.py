@@ -5,6 +5,7 @@ from ai_processor.services import ai_processor
 from AutoGrader import beat_locks
 from AutoGrader.beat_locks import single_instance
 from classrooms.models import Course, StudentCourse
+from classrooms.summary_freshness import summary_out_of_date
 from students.exceptions import TaskCancelledError
 from students.task_tracking import (
     cancellable_final_save,
@@ -63,6 +64,9 @@ def student_summary_async(
                 "is nothing to summarise."
             )
 
+        # Taken before the AI reads the grades: a grade changed while it
+        # writes is not in the summary, so it must count as newer.
+        generated_at = timezone.now()
         summary = ai_processor.generate_student_summary(
             teacher=teacher,
             student=student,
@@ -70,7 +74,7 @@ def student_summary_async(
         )
 
         enrollment.ai_summary = summary
-        enrollment.ai_summary_generated_at = timezone.now()
+        enrollment.ai_summary_generated_at = generated_at
 
         # Same lock-and-check the other cancellable tasks use: without it a
         # cancellation observed after the last check could still be raced by
@@ -84,6 +88,7 @@ def student_summary_async(
             "course": enrollment.course.name,
             "ai_summary": summary,
             "generated_at": enrollment.ai_summary_generated_at,
+            "summary_out_of_date": summary_out_of_date(enrollment),
         }
 
         # The success meta deliberately mirrors the returned dict. Before

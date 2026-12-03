@@ -65,21 +65,27 @@ question-by-question grade cannot be edited), the response is 400 and
 
 On success, in the same save:
 
-- the written feedback the student reads is cleared and **one** background
-  task is queued to write it again from the new grade (until it finishes the
-  student reads the scores and no written feedback);
+- **no AI runs and no credits are spent**. The written feedback the student
+  reads keeps the AI's words; the numbers in it (the score sentence and each
+  question's score and maximum) are updated to the new grade. A submission
+  with no written feedback stays without it;
+- `feedback_out_of_date` in the reply becomes **true** when there is written
+  feedback: its words may still be about the old score. To have the AI write
+  it again, call POST `submissions/{id}/refresh-feedback/`;
 - a pending review flag on the submission is cleared and recorded as
   resolved by this change;
 - a re-grade held for the teacher's approval is released, and your change is
   applied on top of it;
-- the teacher's AI summary is refreshed once;
+- the teacher's AI summary of the student is **not** refreshed. It is shown
+  as out of date instead (`summary_out_of_date`,
+  `ai_student_summary_out_of_date`);
 - the stored answer document is rebuilt with the new score;
 - if the grade is already published, the student is sent a notice that it
   was updated.
 
 The reply is the teacher's submission detail. Students are never sent
-`manual_override`, `ai_score_awarded`, `overridden_by_teacher`,
-`overridden_by` or `overridden_at`; they read the new scores and the
+`manual_override`, `feedback_out_of_date`, `ai_score_awarded`,
+`overridden_by_teacher`, `overridden_by` or `overridden_at`; they read the new scores and the
 recalculated arithmetic note (`individual_scores`, `manual_sum`).
 
 Each refusal's text is in `error` of the standard error body; the examples
@@ -260,7 +266,7 @@ REPLY_EXAMPLE = {
         "is_published": True,
         "submission_date": "2026-12-02T10:35:28.660795Z",
         "raw_input": "(the answer document, rebuilt with the new score)",
-        "formatted_grade": None,
+        "formatted_grade": "(the written feedback: the AI's words, the new numbers)",
         "answers": [
             {"answer_html": "An answer.", "question_number": 1, "review_flag": None}
         ],
@@ -282,6 +288,7 @@ REPLY_EXAMPLE = {
             "at": "2026-12-02T10:35:28.954857+00:00",
             "reconciled": True,
         },
+        "feedback_out_of_date": True,
         "scheduled_grading_at": None,
         "grading_task_name": None,
         "is_grading_scheduled": False,
@@ -434,7 +441,99 @@ whole question-by-question breakdown.
   (`total_score`) and `reconciled`: true when that total was worked out from
   the question scores, false when only a total was set, so the questions may
   not add up to it.
+- `feedback_out_of_date`: true when the grade was changed by hand after the
+  AI last wrote the feedback (`formatted_grade`): its numbers are up to date,
+  its words may be about the old score. POST `refresh-feedback` writes it
+  again, and the flag is false once the new feedback is saved. False when
+  nobody changed the grade by hand or there is no written feedback.
 
-Students are never sent `manual_override` or any of the per-question
+Students are never sent `manual_override`, `feedback_out_of_date` or any of the per-question
 override fields.
 """
+
+
+# --- POST submissions/{id}/refresh-feedback/ (owner, 2026-12-02) ---
+
+REFRESH_FEEDBACK_HELD = (
+    "This submission has a re-grade waiting for your approval. Publish it or "
+    "change the grade, then refresh the feedback."
+)
+REFRESH_FEEDBACK_STARTED = "Refreshing the feedback"
+
+REFRESH_FEEDBACK_SUMMARY = "Write a submission's feedback again with AI"
+
+REFRESH_FEEDBACK_DESCRIPTION = """\
+Asks the AI to write the feedback (`formatted_grade`) of a graded submission
+again, from the grade as it is now. Use it after changing a grade by hand,
+when `feedback_out_of_date` is true. The scores do not change.
+
+- For the course's teacher only. It **spends AI credits**, so it needs a
+  credit balance.
+- The request has no body. The reply is 202 with a `task_id`; follow the task
+  as any other background task.
+- The current feedback stays in place until the new one is saved. If the task
+  fails, the current feedback stays.
+- If the grade changes again while the AI is writing, the new feedback is not
+  saved and `feedback_out_of_date` stays true. Ask again.
+- A submission with a re-grade waiting for your approval is refused (409).
+"""
+
+
+def refresh_feedback_responses(task_serializer):
+    """The responses of refresh-feedback."""
+
+    def refused(description, name, body):
+        return OpenApiResponse(
+            response=ErrorBodySerializer,
+            description=description,
+            examples=[OpenApiExample(name, value=body, response_only=True)],
+        )
+
+    def detail(text):
+        return {
+            "success": False,
+            "message": text,
+            "error": {"field_errors": {"detail": text}},
+        }
+
+    return {
+        202: OpenApiResponse(
+            response=task_serializer,
+            description="The AI is writing the feedback again.",
+            examples=[
+                OpenApiExample(
+                    "Started",
+                    value={
+                        "success": True,
+                        "message": REFRESH_FEEDBACK_STARTED,
+                        "data": {
+                            "submission_id": "0b9f3e0e-2c0a-4a55-9c7e-7e8c1d6d1a11",
+                            "task_id": "5d0c2f7a-0000-4000-8000-00000000c001",
+                            "message": REFRESH_FEEDBACK_STARTED,
+                        },
+                    },
+                    response_only=True,
+                )
+            ],
+        ),
+        400: refused(
+            "Not graded yet.", "Not graded yet", refusal_body("Not graded yet")
+        ),
+        401: refused("Not signed in.", "Not signed in", detail(UNAUTHENTICATED)),
+        402: OpenApiResponse(
+            response=ErrorBodySerializer,
+            description="The teacher has no AI credits left.",
+        ),
+        403: refused("Not a teacher.", "Not a teacher", detail(NOT_A_TEACHER)),
+        404: refused(
+            "No such submission, or it is not one of this teacher's.",
+            "Not found",
+            detail(NOT_FOUND),
+        ),
+        409: refused(
+            "A re-grade of this submission is waiting for the teacher's "
+            "approval. Nothing was started.",
+            "Re-grade waiting for approval",
+            _refusal(REFRESH_FEEDBACK_HELD),
+        ),
+    }

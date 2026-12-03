@@ -478,6 +478,13 @@ class TeacherStudentAnalyticsSerializer(serializers.Serializer):
     grade_trend = serializers.CharField(read_only=True)
     assignment_history = StudentAssignmentHistorySerializer(many=True, read_only=True)
     ai_student_summary = serializers.CharField(read_only=True)
+    ai_student_summary_out_of_date = serializers.BooleanField(
+        read_only=True,
+        help_text="True when one of the student's grades in this course changed "
+        "after `ai_student_summary` was written (an AI grading or a teacher's own "
+        "change). False when there is no summary. To write it again: GET "
+        "courses/{id}/student-summary with `refresh=true`.",
+    )
     at_risk = serializers.BooleanField(read_only=True)
 
 

@@ -36,7 +36,7 @@ class SummaryOutOfDateBase(HandEditBase):
         )
         StudentCourse.objects.filter(pk=self.enrollment.pk).update(
             ai_summary="AI SUMMARY",
-            ai_summary_generated_at=timezone.now() + timedelta(seconds=1),
+            ai_summary_generated_at=timezone.now(),
         )
 
     def summary_reply(self):

@@ -28,6 +28,7 @@ VARYING = {
     "at",
     "overridden_by",
     "overridden_at",
+    "formatted_grade",  # the example shortens it
 }
 
 

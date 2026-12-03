@@ -32,12 +32,13 @@ from django.utils import timezone
 from rest_framework import status
 
 from billing.models import CreditWallet
+from students import question_scores_docs as docs
 from students.models import (
     BackgroundProcessingTask,
     BackgroundTaskType,
     StudentSubmission,
 )
-from students.tests_question_scores import FEEDBACK, ScoresBase
+from students.tests_question_scores import FEEDBACK, ScoresBase, give_credits
 from users.models import CustomUser, UserTypes
 
 FORMATTED: dict = {
@@ -334,6 +335,7 @@ class WhoMayRefreshFeedback(RefreshFeedbackBase):
             user_type=UserTypes.TEACHER,
             is_active=True,
         )
+        give_credits(stranger)
         response = self.refresh(stranger)
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.task.delay.assert_not_called()
@@ -377,6 +379,29 @@ class WhatRefreshFeedbackRefuses(RefreshFeedbackBase):
         self.assertFalse(
             BackgroundProcessingTask.objects.filter(submission=self.submission).exists()
         )
+
+
+class TheSwaggerExamplesAreTheRealReplies(RefreshFeedbackBase):
+    def example(self, code):
+        responses = docs.refresh_feedback_responses(None)
+        return responses[code].examples[0].value
+
+    def test_started(self):
+        real = self.refresh().json()
+        expected = copy.deepcopy(self.example(202))
+        expected["data"]["submission_id"] = str(self.submission.pk)
+        expected["data"]["task_id"] = "refresh-task-id"
+        self.assertEqual(real, expected)
+
+    def test_not_graded(self):
+        self.set_grade(feedback=None, graded_at=None, formatted_grade=None)
+        self.assertEqual(self.refresh().json(), self.example(400))
+
+    def test_held(self):
+        StudentSubmission.objects.filter(pk=self.submission.pk).update(
+            pending_result={"score": "3"}, pending_graded_at=timezone.now()
+        )
+        self.assertEqual(self.refresh().json(), self.example(409))
 
 
 # ---------------------------------------------------------------------------
