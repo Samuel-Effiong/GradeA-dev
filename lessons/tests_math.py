@@ -8,6 +8,7 @@ Word cannot have keeps its LaTeX text; a download never fails over one.
 
 import importlib
 import io
+import json
 import re
 import zipfile
 from html import unescape
@@ -255,11 +256,72 @@ class GeneratorTests(SimpleTestCase):
         self.assertIn("<p>Say: solve.</p>", page)
         self.assertIn("<p>Done.</p>", page)
 
-    def test_a_backslash_json_ate_comes_back(self):
-        self.assertEqual(
-            generation.restore_backslashes("$\x0crac{1}{2} \times 3$, \x08eta\tok"),
-            "$\\frac{1}{2} \\times 3$, \\beta\tok",
+    def reply(self, activities):
+        """A raw reply whose "activities" is this raw JSON string text."""
+        answer = {**self.ANSWER, "steps": [{"title": "S", "activities": "RAW"}]}
+        return json.dumps(answer).replace("RAW", activities)
+
+    def activities(self, raw):
+        return generation.parse(self.reply(raw))["steps"][0]["activities"]
+
+    def test_a_single_backslash_command_comes_back(self):
+        for raw in (
+            r"Solve $x \neq 3$ now.",
+            r"$x\ne 3$, $\nabla f$, $h\nu$, $\nu$, $3 \ni x$, $\neg p$",
+            r"$a \rightarrow b$ and $\rho$",
+            r"$\left(a+b\right)^2$",
+            r"$\sqrt{2}$, $\int_0^1 x\,dx$, $\sum$, $2 \cdot \pi$, $\lim$",
+            r"$\frac{1}{2} \times 3$, $\beta$, $\theta$, $x \to 0$, $\tan x$",
+            r"$\{1, 2\}$, $5\%$ and $\underline{x}$",
+            r"$$\nabla f \neq 0 \rightarrow h\nu$$",
+            r"$$a \ne b$$",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    self.activities(raw),
+                    raw,
+                )
+
+    def test_a_single_backslash_lesson_is_not_cut_or_lost(self):
+        answer = generation.parse(
+            self.reply(r"Solve $x \neq 3$ now.\nSay: $\sqrt{2}$.")
         )
+        page = lesson_document_html(
+            "T", generation.to_document(answer, {"grade_level": "5"})[1]
+        )
+        self.assertIn(r"<p>Solve <span>$x \neq 3$</span> now.</p>", page)
+        self.assertIn(r"<p>Say: <span>$\sqrt{2}$</span>.</p>", page)
+
+    def test_a_correct_reply_is_left_exactly_as_it_is(self):
+        for text in (
+            "Solve $x \\neq 3$.\nNext: $\\frac{1}{2}$ and $\\sqrt{2}$.",
+            'Say: "Hi".\nnot now\nu = 3\ne = 2\ttab\r\nright\r\ntan',
+            "$$\nx = 4\nu = 2\n\n+ 0\n$$\nDone \u00e9 \u2019 C:/a",
+            "$$\\begin{matrix}1 & 2 \\\\ 3 & 4\\end{matrix}$$",
+            "It costs $5.\nu = 3 is next.\nnew costs $6 or \\$7.",
+            "Set $u = 2$\nu = 3 here, then $v$",
+        ):
+            with self.subTest(text=text):
+                for ascii_only in (True, False):
+                    raw = json.dumps({"a": text}, ensure_ascii=ascii_only)
+                    self.assertEqual(generation.restore_backslashes(raw), raw)
+
+    def test_known_limit_a_short_command_in_a_display_block(self):
+        """Known limit (SM accepted 2026-12-02): in a $$ block, a single
+        backslash before a short command (ne, nu, ni, neg, to, tan...) is read
+        as the line break or tab a correct reply could have there, unless a
+        space comes before it or "$", "}" or ")" after it."""
+        self.assertEqual(self.activities(r"$$a\ne b$$"), "$$a\ne b$$")
+        self.assertEqual(self.activities(r"$$x\to 0$$"), "$$x\to 0$$")
+        for raw in (r"$$a \ne b$$", r"$$x \to 0$$", r"$$E = h\nu$$"):
+            with self.subTest(raw=raw):
+                self.assertEqual(self.activities(raw), raw)
+
+    def test_a_reply_that_is_not_json_still_fails(self):
+        for raw in ("", None, "Sorry, $\\sqrt{2}$", '{"title": "T\\', '{"a": "\\sqrt"'):
+            with self.subTest(raw=raw):
+                with self.assertRaises(generation.GenerationFailed):
+                    generation.parse(raw)
 
     def test_the_export_uses_one_name_table(self):
         self.assertEqual(
