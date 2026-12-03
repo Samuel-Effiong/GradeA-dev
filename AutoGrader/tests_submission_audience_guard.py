@@ -87,6 +87,8 @@ ACTIONS = {
         TEACHER_ONLY,
         {"StudentSubmissionGradeUpdateSerializer", "StudentSubmissionDetailSerializer"},
     ),
+    # Queues the formatter; answers with a task id, not a submission.
+    "refresh_feedback": (TEACHER_ONLY, set()),
     "batch_upload": (TEACHER_ONLY, set()),
     "publish_grade": (TEACHER_ONLY, {"StudentSubmissionDetailSerializer"}),
     "mark_reviewed": (TEACHER_ONLY, {"StudentSubmissionDetailSerializer"}),

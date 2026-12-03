@@ -130,6 +130,16 @@ RAW_FEEDBACK_READERS = {
         "StudentSubmissionViewSet.update_grade",
     ): "teacher route (IsTeacher): rewrites the summary numbers in place",
     (
+        "students/views.py",
+        "StudentSubmissionViewSet.refresh_feedback",
+    ): "teacher route (IsTeacher): reads whether there is a grade to word; the "
+    "feedback goes to the formatter prompt through grading_result_for_formatter",
+    (
+        "students/formatted_feedback.py",
+        "feedback_out_of_date",
+    ): "teacher: the staff detail's true or false (the time of the hand edit "
+    "against the formatter's stamp); returns no feedback",
+    (
         "assignments/tasks.py",
         "_reconcile_formatted_grade_numbers",
     ): "internal: reads max_points per question to correct the formatter",

@@ -129,7 +129,8 @@ class UpdateGradeClampTest(APITestCase):
         # The stored AI JSON was kept in sync with the override.
         self.assertEqual(self.submission.feedback["grading_summary"]["total_score"], 7)
         self.assertEqual(self.submission.feedback["grading_summary"]["percentage"], 70)
-        mock_formatted.delay.assert_called_once()
+        # A hand edit runs no AI (owner, 2026-12-02).
+        mock_formatted.delay.assert_not_called()
 
     @patch("students.views.formatted_grade_async")
     def test_missing_grading_summary_falls_back_to_stored_max_points(
