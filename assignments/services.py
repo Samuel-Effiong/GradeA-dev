@@ -423,6 +423,48 @@ def ai_assignment_content_only(ai_output):
     }
 
 
+TYPE_AND_POINTS_SETTLED = (
+    "Assignment type and points settled: user=%s type=%s->%s total=%s->%s"
+)
+
+
+def settle_type_and_points(assignment_questions):
+    """Make an extraction reply's assignment_type, total_points and
+    question_count agree with its questions (owner 2026-12-03, ruling 2A).
+
+    The model sometimes states ESSAY or OBJECTIVE over questions of mixed
+    types; the serializer refuses that, and the save failed after the paid
+    call (QA, beta tasks e8fafa00 and f005e5c1). Mixed types make the
+    assignment HYBRID; one type that differs from the stated one replaces
+    it. total_points is the sum of the question points (the model proposes
+    points when the document gives none, and the teacher can edit them),
+    unless that sum is not a whole number, which the integer field cannot
+    hold. Called right after ai_assignment_content_only."""
+    questions = assignment_questions.get("questions")
+    if not isinstance(questions, list) or not questions:
+        return assignment_questions
+
+    types = {q.get("question_type") for q in questions if isinstance(q, dict)}
+    stated = assignment_questions.get("assignment_type")
+    if stated != "HYBRID" and types != {stated}:
+        assignment_questions["assignment_type"] = (
+            "HYBRID" if len(types) > 1 else next(iter(types))
+        )
+
+    points: list[float] = [
+        q["points"]
+        for q in questions
+        if isinstance(q, dict)
+        and isinstance(q.get("points"), (int, float))
+        and not isinstance(q.get("points"), bool)
+    ]
+    total = sum(points)
+    if points and total > 0 and total == int(total):
+        assignment_questions["total_points"] = int(total)
+    assignment_questions["question_count"] = len(questions)
+    return assignment_questions
+
+
 # H-158. Grading pairs a question with the student's answer BY its
 # `question_number`, so the numbers of an assignment must be distinct. The
 # prompts ask the model for 1, 2, 3 ...; both chunked extraction paths
@@ -1075,6 +1117,24 @@ class AssignmentProcessingService:
             )
         )
         extraction_completed_at = timezone.now()
+        stated = (
+            assignment_questions.get("assignment_type"),
+            assignment_questions.get("total_points"),
+        )
+        settle_type_and_points(assignment_questions)
+        settled = (
+            assignment_questions.get("assignment_type"),
+            assignment_questions.get("total_points"),
+        )
+        if settled != stated:
+            logger.info(
+                TYPE_AND_POINTS_SETTLED,
+                getattr(user, "id", None),
+                stated[0],
+                settled[0],
+                stated[1],
+                settled[1],
+            )
 
         # H-158: before the stored AI copy below, the document and the
         # serializer read the numbers.

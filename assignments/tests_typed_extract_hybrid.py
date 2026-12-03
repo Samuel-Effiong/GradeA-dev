@@ -43,7 +43,7 @@ from assignments.tests_typed_assignment_format import (
     give_credits,
     payload,
 )
-from students.models import BackgroundProcessingTask, BackgroundTaskStatus
+from students.models import BackgroundTaskStatus
 
 FIXTURE = json.loads(
     (
@@ -98,9 +98,12 @@ class TheQaReplyIsAccepted(TypedBase):
                 format="json",
             )
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        task = launch.call_args.args[1]
         args, kwargs = launch.call_args.args[2:], launch.call_args.kwargs
-        extract_assignment_background_task.apply(args=list(args), kwargs=kwargs)
-        task = BackgroundProcessingTask.objects.get(id=kwargs["processing_task_id"])
+        extract_assignment_background_task.apply(
+            args=list(args), kwargs={**kwargs, "processing_task_id": str(task.id)}
+        )
+        task.refresh_from_db()
         self.assertEqual(task.status, BackgroundTaskStatus.SUCCESS, task.error)
         assignment = Assignment.objects.get(title="Creative Writing Prompt")
         self.assertEqual(assignment.assignment_type, AssignmentTypes.HYBRID)
@@ -169,12 +172,13 @@ class EveryTypedPathAccepts(TypedBase):
             return r
 
         assignment = self.make_assignment()
+        teacher_before = assignment.teacher_id
         with patch(EXTRACT, side_effect=with_extra):
             AssignmentProcessingService.update_assignment_from_extraction(
                 self.teacher, assignment, "typed"
             )
         assignment.refresh_from_db()
-        self.assertEqual(assignment.teacher_id, self.teacher.id)
+        self.assertEqual(assignment.teacher_id, teacher_before)
         self.assertEqual(assignment.status, "DRAFT")
         self.assertEqual(assignment.assignment_type, AssignmentTypes.HYBRID)
 
