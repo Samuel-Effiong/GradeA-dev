@@ -678,6 +678,22 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "This submission hasn't been graded yet, so it can't be published.",
         "Grade it first, then publish.",
         retryable=False,
+        # POST submissions/{id}/refresh-feedback (SM review 2026-12-03): the
+        # route's existing sentence; its remediation is a DRAFT.
+        alternative_messages={
+            "refresh_feedback": "Submission has not been graded yet."
+        },
+        alternative_remediations=("Grade it first, then refresh the feedback.",),
+    ),
+    # POST submissions/{id}/refresh-feedback with a re-grade waiting for the
+    # teacher's approval (owner-approved D1, 2026-12-03, word for word: the
+    # sentence, then what to do).
+    ReasonCode.REGRADE_AWAITING_APPROVAL: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        "This submission has a re-grade waiting for your approval.",
+        "Publish it or change the grade, then refresh the feedback.",
+        retryable=False,
     ),
     # Owner 2026-12-02 (Q3 = A2): publishing an assignment that has no
     # questions yet (assignments.publishing). Text approved by the owner.

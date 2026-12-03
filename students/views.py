@@ -71,6 +71,7 @@ from audit import history
 from audit.emitter import emit
 from audit.enums import AuditAction, AuditOutcome, ReasonCode
 from AutoGrader.cache_generation import SCOPE_USER, versioned_key
+from AutoGrader.dispatch import ProcessingTemporarilyUnavailable
 from AutoGrader.error_messages import describe_user_error, is_user_facing_error
 from AutoGrader.pagination import StandardPageNumberPagination
 from AutoGrader.reason_codes import (
@@ -118,7 +119,7 @@ from .question_scores import percentage as percentage_of
 from .question_scores import plan_question_scores
 from .question_scores_docs import (
     REFRESH_FEEDBACK_DESCRIPTION,
-    REFRESH_FEEDBACK_HELD,
+    REFRESH_FEEDBACK_NOT_GRADED_NEXT,
     REFRESH_FEEDBACK_STARTED,
     REFRESH_FEEDBACK_SUMMARY,
     REQUEST_EXAMPLES,
@@ -557,13 +558,14 @@ class StudentSubmissionViewSet(
             "grade_async",
             "schedule_grade_async",
             "teacher_feedback",
-            "update_grade",
             "refresh_feedback",
         ]:
             # These are teacher actions that consume AI credits
             permission_classes = [IsAuthenticated, IsTeacher, HasCreditBalance]
         else:
-            # Everything else (e.g., destroy) is teacher-only
+            # Everything else (e.g., destroy) is teacher-only. update_grade
+            # too: a hand edit spends nothing, so it needs no credit balance
+            # (owner ruling 5A, 2026-12-03).
             permission_classes = [IsAuthenticated, IsTeacher]
 
         return [permission() for permission in permission_classes]
@@ -1230,7 +1232,7 @@ class StudentSubmissionViewSet(
     @action(
         detail=True,
         methods=["PATCH"],
-        permission_classes=[IsAuthenticated, IsTeacher, HasCreditBalance],
+        permission_classes=[IsAuthenticated, IsTeacher],
         url_path="update-grade",
         url_name="update-grade",
     )
@@ -1478,13 +1480,33 @@ class StudentSubmissionViewSet(
         2026-12-02). The current feedback stays until the task has written
         the new one."""
         submission = self.get_object()
+        # Both refusals in the house coded envelope (SM review 2026-12-03).
         if not submission.feedback:
-            return Response(
-                "Submission has not been graded yet.", status=HTTP_400_BAD_REQUEST
+            return coded_response(
+                CodedError(
+                    ReasonCode.SUBMISSION_NOT_GRADED,
+                    variant="refresh_feedback",
+                    remediation=REFRESH_FEEDBACK_NOT_GRADED_NEXT,
+                )
             )
         if submission.pending_result is not None:
-            return Response({"error": REFRESH_FEEDBACK_HELD}, status=HTTP_409_CONFLICT)
-        task = self._queue_formatter(submission)
+            return coded_response(CodedError(ReasonCode.REGRADE_AWAITING_APPROVAL))
+        try:
+            task = self._queue_formatter(submission)
+        except Exception as exc:  # noqa: BLE001 - answered in the house format
+            # The task's own record already holds the failure. The current
+            # feedback is untouched and stays out of date. Ids and the error's
+            # class only: a broker error's text can carry a connection address,
+            # and the prompt holds the student's name. Every failure to queue
+            # answers as a broker outage does (grade-async's clean 503), never
+            # a bare 500.
+            logger.error(
+                "Feedback refresh not queued: submission=%s error=%s",
+                submission.pk,
+                # an unreachable broker arrives wrapped; name what it was
+                type(exc.__cause__ or exc).__name__,
+            )
+            raise ProcessingTemporarilyUnavailable() from exc
         serializer = StudentSubmissionFormattedGradeAsyncSerializer(
             {
                 "submission_id": submission.id,

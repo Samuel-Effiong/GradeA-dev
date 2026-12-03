@@ -118,7 +118,7 @@ class TheGeneratedSchema(ScoresBase):
 
     def test_every_status_the_route_gives_is_documented(self):
         responses = self.op()["responses"]
-        self.assertEqual(set(responses), {"200", "400", "401", "402", "403", "404"})
+        self.assertEqual(set(responses), {"200", "400", "401", "403", "404"})
         for code, response in responses.items():
             with self.subTest(code=code):
                 self.assertTrue(response["description"])
@@ -209,7 +209,7 @@ class TheExamplesAreWhatTheRouteAnswers(ScoresBase):
             real.json(), docs.refusal_body("Not a number (NaN or Infinity)")
         )
 
-    def test_401_403_404_and_402(self):
+    def test_401_403_and_404(self):
         url = self.url()
         anon = APIClient()
         self.assertEqual(anon.patch(url, {"score": 1}, format="json").status_code, 401)

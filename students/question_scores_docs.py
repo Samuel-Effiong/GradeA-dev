@@ -10,6 +10,9 @@ approved by the owner on 2026-12-02 (students/question_scores.py).
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
 from rest_framework import serializers
 
+from audit.enums import ReasonCode
+from AutoGrader.reason_codes import CodedError, coded_body
+
 from . import question_scores as qs
 
 UPDATE_GRADE_SUMMARY = (
@@ -65,7 +68,7 @@ question-by-question grade cannot be edited), the response is 400 and
 
 On success, in the same save:
 
-- **no AI runs and no credits are spent**. The written feedback the student
+- **no AI runs, and no credits are needed or spent**. The written feedback the student
   reads keeps the AI's words; the numbers in it (the score sentence and each
   question's score and maximum) are updated to the new grade. A submission
   with no written feedback stays without it;
@@ -211,9 +214,6 @@ REFUSALS = {
 UNAUTHENTICATED = "Please sign in to continue."
 NOT_A_TEACHER = "You must be a teacher to access this endpoint."
 NOT_FOUND = "We couldn't find that submission. It may have been deleted."
-NO_CREDITS = (
-    "There aren't enough AI credits to do this. Top up your credits, then try again."
-)
 
 REQUEST_EXAMPLES = [
     OpenApiExample(
@@ -389,11 +389,6 @@ def update_grade_responses(detail_serializer):
                 )
             ],
         ),
-        402: OpenApiResponse(
-            response=ErrorBodySerializer,
-            description="The teacher has no AI credits left (this route needs "
-            "a balance even though changing a grade by hand spends nothing).",
-        ),
         403: OpenApiResponse(
             response=ErrorBodySerializer,
             description="Not a teacher.",
@@ -454,10 +449,22 @@ override fields.
 
 # --- POST submissions/{id}/refresh-feedback/ (owner, 2026-12-02) ---
 
-REFRESH_FEEDBACK_HELD = (
-    "This submission has a re-grade waiting for your approval. Publish it or "
-    "change the grade, then refresh the feedback."
-)
+# Both refusals answer in the house coded envelope (SM review 2026-12-03).
+# The 409's texts are the spec of REGRADE_AWAITING_APPROVAL (owner-approved
+# D1); the 400 is SUBMISSION_NOT_GRADED's "refresh_feedback" variant.
+REFRESH_FEEDBACK_NOT_GRADED_NEXT = "Grade it first, then refresh the feedback."
+#: Stands for the request's own reference in the examples.
+EXAMPLE_REFERENCE = "7e1c0a52-0000-4000-8000-0000000000aa"
+
+
+def coded_refusal_example(code, variant=None, remediation=None):
+    """The whole body a coded refusal of this route renders as."""
+    error = CodedError(code, variant=variant, remediation=remediation)
+    body = coded_body(error.reason_code, {}, str(error), remediation)
+    body["reference"] = EXAMPLE_REFERENCE
+    return {"success": False, "message": str(error), "error": {"field_errors": body}}
+
+
 REFRESH_FEEDBACK_STARTED = "Refreshing the feedback"
 
 REFRESH_FEEDBACK_SUMMARY = "Write a submission's feedback again with AI"
@@ -517,7 +524,13 @@ def refresh_feedback_responses(task_serializer):
             ],
         ),
         400: refused(
-            "Not graded yet.", "Not graded yet", refusal_body("Not graded yet")
+            "Not graded yet.",
+            "Not graded yet",
+            coded_refusal_example(
+                ReasonCode.SUBMISSION_NOT_GRADED,
+                variant="refresh_feedback",
+                remediation=REFRESH_FEEDBACK_NOT_GRADED_NEXT,
+            ),
         ),
         401: refused("Not signed in.", "Not signed in", detail(UNAUTHENTICATED)),
         402: OpenApiResponse(
@@ -534,6 +547,6 @@ def refresh_feedback_responses(task_serializer):
             "A re-grade of this submission is waiting for the teacher's "
             "approval. Nothing was started.",
             "Re-grade waiting for approval",
-            _refusal(REFRESH_FEEDBACK_HELD),
+            coded_refusal_example(ReasonCode.REGRADE_AWAITING_APPROVAL),
         ),
     }

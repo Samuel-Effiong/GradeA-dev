@@ -283,6 +283,10 @@ class ReasonCode(models.TextChoices):
         "ASSIGNMENT_EXTRACTION_FAILED",
         "Assignment extraction failed",
     )
+    REGRADE_AWAITING_APPROVAL = (
+        "REGRADE_AWAITING_APPROVAL",
+        "Re-grade waiting for approval",
+    )
 
     # Sign-in and session outcomes (audit-only; FR-A-01, Epic A S1).
     ACCOUNT_LOCKED = "ACCOUNT_LOCKED", "Account locked"

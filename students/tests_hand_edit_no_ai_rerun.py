@@ -27,6 +27,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.db.models import F
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -240,6 +241,30 @@ class TheAIsWordsStay(HandEditBase):
         self.assertEqual(words_of(self.student_reads()), words_of(FORMATTED))
 
 
+class AHandEditNeedsNoCredits(HandEditBase):
+    """Owner ruling 5A (2026-12-03): a hand grade edit spends nothing, so it
+    no longer needs a credit balance (IsAuthenticated and IsTeacher only)."""
+
+    def test_a_teacher_with_no_wallet_can_change_a_grade(self):
+        CreditWallet.objects.filter(user=self.teacher).delete()
+        response = self.hand_edit({"question_scores": {"3": 5}})
+        self.assertEqual(self.row().score, response.data["score"])
+
+    def test_a_teacher_with_an_empty_wallet_can_change_a_grade(self):
+        wallet = CreditWallet.objects.get(user=self.teacher)
+        wallet.buckets.update(used_credits=F("total_credits"))
+        before = list(wallet.buckets.values_list("used_credits", flat=True))
+        self.hand_edit({"score": 20})
+        self.assertEqual(self.row().score, 20)
+        after = list(wallet.buckets.values_list("used_credits", flat=True))
+        self.assertEqual(after, before)
+
+    def test_a_student_is_still_refused(self):
+        self.client.force_authenticate(self.student)
+        response = self.client.patch(self.url(), {"score": 20}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
 class WhatIsLeftAsItIs(HandEditBase):
     def test_a_row_with_no_formatted_grade_stays_without_one(self):
         StudentSubmission.objects.filter(pk=self.submission.pk).update(
@@ -349,6 +374,10 @@ class WhoMayRefreshFeedback(RefreshFeedbackBase):
         CreditWallet.objects.filter(user=self.teacher).delete()
         response = self.refresh()
         self.assertEqual(response.status_code, status.HTTP_402_PAYMENT_REQUIRED)
+        # Owner 5A (2026-12-03): refresh-feedback keeps the credit check,
+        # and its refusal is the coded one.
+        coded = response.json()["error"]["field_errors"]
+        self.assertEqual(coded["reason_code"], "INSUFFICIENT_CREDITS")
         self.task.delay.assert_not_called()
 
     def test_a_get_is_not_allowed(self):
@@ -358,11 +387,34 @@ class WhoMayRefreshFeedback(RefreshFeedbackBase):
 
 
 class WhatRefreshFeedbackRefuses(RefreshFeedbackBase):
+    """SM review 2026-12-03 (the owner: error responses in the proper
+    format): both refusals answer in the house coded envelope."""
+
+    def assert_coded(self, response, reason_code, sentence, remediation):
+        body = response.json()
+        self.assertIs(body["success"], False)
+        self.assertEqual(body["message"], sentence)
+        # The renderer carries the coded body under error.field_errors, as
+        # every other coded refusal.
+        error = body["error"]["field_errors"]
+        self.assertEqual(error["error"], sentence)
+        self.assertEqual(error["reason_code"], reason_code)
+        self.assertEqual(error["error_class"], "USER")
+        self.assertEqual(error["remediation"], remediation)
+        self.assertIs(error["retryable"], False)
+        self.assertEqual(error["params"], {})
+        self.assertIn("reference", error)
+
     def test_an_ungraded_row_is_refused_with_the_house_text(self):
         self.set_grade(feedback=None, graded_at=None, formatted_grade=None)
         response = self.refresh()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("Submission has not been graded yet.", str(response.data))
+        self.assert_coded(
+            response,
+            "SUBMISSION_NOT_GRADED",
+            "Submission has not been graded yet.",
+            "Grade it first, then refresh the feedback.",
+        )
         self.task.delay.assert_not_called()
 
     def test_a_row_holding_a_re_grade_for_approval_is_refused(self):
@@ -373,7 +425,13 @@ class WhatRefreshFeedbackRefuses(RefreshFeedbackBase):
         before = self.row().formatted_grade
         response = self.refresh()
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
-        self.assertIn("re-grade", str(response.data))
+        # Owner-approved D1, word for word: the sentence, then what to do.
+        self.assert_coded(
+            response,
+            "REGRADE_AWAITING_APPROVAL",
+            "This submission has a re-grade waiting for your approval.",
+            "Publish it or change the grade, then refresh the feedback.",
+        )
         self.task.delay.assert_not_called()
         self.assertEqual(self.row().formatted_grade, before)
         self.assertFalse(
@@ -393,15 +451,22 @@ class TheSwaggerExamplesAreTheRealReplies(RefreshFeedbackBase):
         expected["data"]["task_id"] = "refresh-task-id"
         self.assertEqual(real, expected)
 
+    def coded(self, response):
+        """The real body, its per-request reference set to the example's."""
+        body = response.json()
+        self.assertTrue(body["error"]["field_errors"]["reference"])
+        body["error"]["field_errors"]["reference"] = docs.EXAMPLE_REFERENCE
+        return body
+
     def test_not_graded(self):
         self.set_grade(feedback=None, graded_at=None, formatted_grade=None)
-        self.assertEqual(self.refresh().json(), self.example(400))
+        self.assertEqual(self.coded(self.refresh()), self.example(400))
 
     def test_held(self):
         StudentSubmission.objects.filter(pk=self.submission.pk).update(
             pending_result={"score": "3"}, pending_graded_at=timezone.now()
         )
-        self.assertEqual(self.refresh().json(), self.example(409))
+        self.assertEqual(self.coded(self.refresh()), self.example(409))
 
 
 # ---------------------------------------------------------------------------
@@ -523,7 +588,7 @@ class WhenRefreshFeedbackCannotBeQueued(RefreshFeedbackBase):
         self.client.force_authenticate(self.teacher)
         with patch("students.views.formatted_grade_async") as task:
             task.delay.side_effect = error
-            with self.assertLogs(level="ERROR") as logs:
+            with self.assertLogs("students.views", level="ERROR") as logs:
                 response = self.client.post(self.refresh_url())
         return response, "\n".join(logs.output)
 
