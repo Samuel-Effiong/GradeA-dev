@@ -172,7 +172,15 @@ class BenchmarkQuestionOutcome(models.Model):
 
 
 class CallOutcome(models.TextChoices):
-    """What became of one AI call and its charge (AICallRecord.outcome)."""
+    """What became of one AI call (AICallRecord.outcome).
+
+    CHARGED means the call returned and was metered: its usage went to the
+    charge, or, with holds on, onto its unit's tally. It does NOT mean the
+    teacher paid it. The caller may still fail after the call (a reply that
+    cannot be parsed, a save that fails): a unit that fails, or a try
+    dropped inside one, is never paid, and with holds off its charge is
+    refunded. The row is not updated afterwards. What the teacher paid is
+    in CreditUsageLog (is_refunded false) under the row's task_id."""
 
     CHARGED = "charged", "Charged"
     UNMETERED = "unmetered", "Unmetered (super admin)"
@@ -255,8 +263,13 @@ class CallFinishReason(models.TextChoices):
 
 
 class AICallRecord(models.Model):
-    """One AI call through AIProcessor.execute_graded_task, written AFTER the
-    call and its charge are finished (ai_processor/call_record.py).
+    """One AI call through AIProcessor.execute_graded_task, written when the
+    call returns or raises (ai_processor/call_record.py).
+
+    A record of the CALL, not of a payment: outcome "charged" and
+    `charged_credits` say the call returned and was metered (CallOutcome).
+    Credits are read only from CreditUsageLog (epic-b1a NOTES 15i-4, SM
+    ruling); the provider's cost of every call is here, paid or not.
 
     A MEASUREMENT table: ids and numbers only, never any prompt, student or
     answer text, never an error message. No foreign keys (the ids go stale

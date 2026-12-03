@@ -1099,8 +1099,12 @@ class CreditWalletSerializer(serializers.ModelSerializer):
         start = subscription.billing_cycle_start
         end = subscription.billing_cycle_end
 
+        # Refunded charges are credits given back, not used (owner 2026-12-02).
         logs = CreditUsageLog.objects.filter(
-            wallet=obj, created_at__range=[start, end], feature__in=core_features.keys()
+            wallet=obj,
+            created_at__range=[start, end],
+            feature__in=core_features.keys(),
+            is_refunded=False,
         )
 
         by_feature = logs.values("feature").annotate(total=Sum("amount"))

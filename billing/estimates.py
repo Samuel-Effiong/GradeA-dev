@@ -13,9 +13,15 @@ THE ONLY READER OF AICallRecord outside ai_processor (SM ruling 2026-11-08,
 reads aggregates only (sums and counts per paper) and every public function
 returns numbers and plain dicts or lists, never rows or querysets.
 
-A paper's cost is the sum of `charged_credits` of its charged grading calls
-(grouped by `processing_task_id`), over the last 90 days, for papers whose
-task row ended SUCCESS. Calls whose usage row was refunded are left out.
+A paper's cost is what the teacher paid for it (owner 2026-12-02, bug B):
+the live (not refunded) usage rows of the usage ids its charged grading
+calls carry, each id once, over the last 90 days, for papers whose task row
+ended SUCCESS. Not `charged_credits`: that says a call returned and was
+metered, and with holds on a try that failed inside the paper's unit is
+dropped unpaid while its call row still says "charged" and carries the
+unit's usage id. A paper whose job ran short (unbilled credits: the wallet
+could not pay all it used) is left out, since what it paid is below what it
+cost; so is a paper nothing was paid for (a refused duplicate settle).
 
 The paper estimate uses the first source with enough history:
   1. this assignment's papers (at least 10);
@@ -50,6 +56,7 @@ from billing.models import (
     BillingSettings,
     CreditUsageLog,
     CreditWallet,
+    SettlementRecord,
 )
 from students.models import (
     BackgroundProcessingTask,
@@ -168,7 +175,8 @@ def shape_of(assignment):
 # ----------------------------------------------------------- the history
 
 
-def _paper_queryset(*, since, until=None, assignment_id=None, billed_user_id=None):
+def _paper_calls(*, since, until=None, assignment_id=None, billed_user_id=None):
+    """The charged grading call rows of papers whose task row succeeded."""
     calls = AICallRecord.objects.filter(
         task_type=GRADING_TASK_TYPE,
         outcome=CHARGED,
@@ -187,12 +195,14 @@ def _paper_queryset(*, since, until=None, assignment_id=None, billed_user_id=Non
     succeeded = BackgroundProcessingTask.objects.filter(
         pk=OuterRef("processing_task_id"), status=BackgroundTaskStatus.SUCCESS
     )
+    return calls.exclude(Exists(refunded)).filter(Exists(succeeded))
+
+
+def _paper_queryset(**window):
     return (
-        calls.exclude(Exists(refunded))
-        .filter(Exists(succeeded))
+        _paper_calls(**window)
         .values("processing_task_id")
         .annotate(
-            cost=Sum("charged_credits"),
             estimate_sum=Sum("estimate"),
             questions=Max("questions"),
             images=Max("images"),
@@ -206,6 +216,40 @@ def _paper_queryset(*, since, until=None, assignment_id=None, billed_user_id=Non
     )
 
 
+def _paid_by_paper(*, since, **window):
+    """processing_task_id -> what was paid for that paper, for papers that
+    paid something and whose job did not run short. Three set queries (the
+    call rows have no index on processing_task_id, so nothing here looks
+    them up by paper): the (paper, usage id) pairs, the live usage rows of
+    those ids (indexed on task_id), and the short settlements of the window
+    (a settlement comes after its calls, so settled_at >= since)."""
+    calls = _paper_calls(since=since, **window).filter(task_id__isnull=False)
+    pairs = calls.values_list("processing_task_id", "task_id").distinct()
+    live = dict(
+        CreditUsageLog.objects.filter(
+            is_refunded=False, task_id__in=calls.values("task_id")
+        )
+        .values("task_id")
+        .annotate(total=Sum("amount"))
+        .values_list("task_id", "total")
+    )
+    short = {
+        str(pk)
+        for pk in SettlementRecord.objects.filter(
+            job__unbilled_credits__gt=0, settled_at__gte=since
+        ).values_list("id", flat=True)
+    }
+    paid: dict = {}
+    for paper_id, usage_id in pairs:
+        if usage_id in short:
+            paid[paper_id] = None
+        elif paid.get(paper_id, 0) is not None:
+            # Each usage id once: with holds on, every call of the unit
+            # (a dropped try too) carries the one id its settlement wrote.
+            paid[paper_id] = paid.get(paper_id, 0) + (live.get(usage_id) or 0)
+    return {paper: total for paper, total in paid.items() if total}
+
+
 def _since(days, now=None):
     return (now or timezone.now()) - timedelta(days=days)
 
@@ -214,16 +258,18 @@ def paper_costs(
     *, assignment_id=None, billed_user_id=None, days=HISTORY_DAYS, now=None, until=None
 ):
     """One plain dict per paper: its cost and shape. Never rows."""
-    rows = _paper_queryset(
-        since=_since(days, now),
-        until=until,
-        assignment_id=assignment_id,
-        billed_user_id=billed_user_id,
-    )
+    window = {
+        "since": _since(days, now),
+        "until": until,
+        "assignment_id": assignment_id,
+        "billed_user_id": billed_user_id,
+    }
+    paid = _paid_by_paper(**window)
+    rows = _paper_queryset(**window)
     return [
         {
             "processing_task_id": str(row["processing_task_id"]),
-            "cost": int(row["cost"] or 0),
+            "cost": int(paid[row["processing_task_id"]]),
             "estimate": int(row["estimate_sum"] or 0),
             "questions": int(row["questions"] or 0),
             "has_images": bool(row["images"]),
@@ -236,6 +282,7 @@ def paper_costs(
             ),
         }
         for row in rows
+        if row["processing_task_id"] in paid
     ]
 
 

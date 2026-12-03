@@ -102,13 +102,14 @@ def _active_subscription():
 
 def _cycle_usage(feature):
     """Usage of `feature` inside the active subscription's cycle, refunded
-    rows included: get_feature_usage_breakdown's own sum."""
+    rows left out: get_feature_usage_breakdown's own sum (owner 2026-12-02)."""
     sub = UserSubscription.objects.filter(user=OuterRef(OuterRef("pk")), is_active=True)
     return Coalesce(
         _total(
             CreditUsageLog.objects.filter(
                 wallet__user=OuterRef("pk"),
                 feature=feature,
+                is_refunded=False,
                 created_at__gte=_one(sub, "billing_cycle_start"),
                 created_at__lte=_one(sub, "billing_cycle_end"),
             ),

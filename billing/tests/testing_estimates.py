@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from ai_processor.models import AICallRecord
 from assignments.models import Assignment, AssignmentStatus
+from billing.models import CreditBucket, CreditBucketType, CreditUsageLog, CreditWallet
 from classrooms.models import Course, Session
 from students.models import (
     BackgroundProcessingTask,
@@ -63,7 +64,8 @@ def paper(
     batch=None,
 ):
     """One graded paper: a task row and `calls` grading calls whose charges
-    sum to `cost`. Returns the task row."""
+    sum to `cost`. A charged call also leaves the live usage row its charge
+    wrote (what the teacher paid, the paper's cost). Returns the task row."""
     when = timezone.now() - timedelta(days=days_ago)
     task = BackgroundProcessingTask.objects.create(
         requested_by=teacher,
@@ -91,7 +93,29 @@ def paper(
             processing_task_id=task.pk,
         )
         AICallRecord.objects.filter(pk=record.pk).update(created_at=when)
+        if outcome == "charged" and record.charged_credits:
+            _paid(teacher, record)
     return task
+
+
+def _paid(teacher, record):
+    """The usage row a charge writes, under the call's task id."""
+    wallet, _ = CreditWallet.objects.get_or_create(user=teacher)
+    bucket = wallet.buckets.first() or CreditBucket.objects.create(
+        wallet=wallet,
+        bucket_type=CreditBucketType.MONTHLY,
+        total_credits=1_000_000,
+        used_credits=0,
+        expires_at=timezone.now() + timedelta(days=30),
+    )
+    CreditUsageLog.objects.create(
+        wallet=wallet,
+        bucket=bucket,
+        amount=record.charged_credits,
+        feature=record.feature,
+        task_type=record.task_type,
+        task_id=record.task_id,
+    )
 
 
 def papers(teacher, assignment, costs, **kwargs):

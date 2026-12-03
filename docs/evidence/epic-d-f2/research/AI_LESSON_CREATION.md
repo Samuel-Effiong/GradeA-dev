@@ -209,7 +209,7 @@ Option C (typing the grade into the topic) does not meet BE-D-03: there is no se
 
 **Estimate for one lesson** (one call, the new lesson prompt, the inputs in §3):
 - **System prompt**
-  - Typical: about 3,000 tokens. This is a target for the new `LESSON_GENERATION_PROMPT_1.txt`; it should be short.
+  - Typical: about 3,000 tokens. This is a target for the new `ai_processor/prompts_archive/LESSON_GENERATION_PROMPT_1.txt`; it should be short.
   - Upper bound: about 3,000.
 - **Teacher's fields**
   - Typical: about 100-300 tokens.

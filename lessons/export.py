@@ -11,6 +11,9 @@ their text and lose their wrapper; unknown attributes are never copied.
   before any work when the renderer is full; the view turns that into a 503
   with Retry-After (W19). Images are kept as absolute http(s) links, the
   same rule assignment PDFs follow.
+- Math: $...$ and $$...$$ in the text, and the editor's math nodes
+  (attrs.latex), are typeset in the PDF and become editable equations in
+  Word (lessons/latex_math.py). Money ("$5 or $6") stays text.
 - Word: built with python-docx in memory. Word styles carry the structure
   (Title, Heading 1-6, List Bullet/Number 1-3, Quote, Table Grid), so the
   file stays editable. Images are left out: the server never fetches a
@@ -35,6 +38,8 @@ from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
 
 from assignments.pdf_renderer import ensure_capacity, render_html_to_pdf
+
+from . import latex_math
 
 _LINK_SCHEMES = ("http", "https", "mailto")
 _IMAGE_SCHEMES = ("http", "https")
@@ -72,6 +77,36 @@ img { max-width: 100%; }
 """
 
 _PDF_MARGINS = {"top": "2cm", "right": "2cm", "bottom": "2cm", "left": "2cm"}
+
+
+#: Other names for the house node and mark names: what the first AI lessons
+#: were saved with (bulletList, listItem, bold), and Tiptap's own defaults.
+_HOUSE_NODES = {
+    "bulletList": "bullet_list",
+    "orderedList": "ordered_list",
+    "listItem": "list_item",
+    "codeBlock": "code_block",
+    "horizontalRule": "horizontal_rule",
+    "hardBreak": "hard_break",
+    "tableRow": "table_row",
+    "tableCell": "table_cell",
+    "tableHeader": "table_header",
+    **latex_math.NODE_ALIASES,
+}
+_HOUSE_MARKS = {"bold": "strong", "italic": "em"}
+
+
+def house_names(node: dict) -> dict:
+    """A copy of the document with every node and mark under its house name."""
+    out = {**node, "type": _HOUSE_NODES.get(str(node.get("type")), node.get("type"))}
+    if _marks(node):
+        out["marks"] = [
+            {**mark, "type": _HOUSE_MARKS.get(str(mark.get("type")), mark.get("type"))}
+            for mark in _marks(node)
+        ]
+    if "content" in node:
+        out["content"] = [house_names(child) for child in _children(node)]
+    return out
 
 
 def _children(node: dict) -> list[dict]:
@@ -153,13 +188,13 @@ def _title_is_first_heading(title: str, content: dict) -> bool:
 
 def lesson_document_html(title: str, content: dict) -> str:
     """The whole HTML page for one lesson, every value escaped."""
-    content = content if isinstance(content, dict) else {}
+    content = house_names(content) if isinstance(content, dict) else {}
     body = _html_children(content)
     safe_title = html.escape(title or "")
     banner = (
         ""
         if _title_is_first_heading(title, content)
-        else f'<div class="lesson-title">{safe_title}</div>'
+        else f'<div class="lesson-title">{_html_math_text(title or "")}</div>'
     )
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
@@ -172,8 +207,33 @@ def _html_children(node: dict) -> str:
     return "".join(_html_node(child) for child in _children(node))
 
 
+def _html_formula(latex: str, display: bool) -> str:
+    """A formula for KaTeX, in an element of its own."""
+    fence = "$$" if display else "$"
+    return f"<span>{fence}{html.escape(latex, quote=False)}{fence}</span>"
+
+
+def _html_math_text(text: str) -> str:
+    """Escaped text with its formulas marked for KaTeX. KaTeX pairs dollar
+    signs inside one text node only, so a dollar sign that is not math gets
+    an element of its own and can never pair ("$5 or $6")."""
+    return "".join(
+        (
+            html.escape(value, quote=False).replace("$", "<span>$</span>")
+            if kind == "text"
+            else _html_formula(value, kind == "display")
+        )
+        for kind, value in latex_math.segments(text)
+    )
+
+
 def _html_node(node: dict) -> str:
     kind = node.get("type")
+    if kind in latex_math.NODES:
+        latex = latex_math.node_latex(node)
+        display = kind == latex_math.DISPLAY
+        formula = _html_formula(latex, display) if latex else ""
+        return f"<div>{formula}</div>" if formula and display else formula
     inner = _html_children(node)
     if kind == "text":
         return _html_text(node)
@@ -195,7 +255,7 @@ def _html_node(node: dict) -> str:
     if kind == "blockquote":
         return f"<blockquote>{inner}</blockquote>"
     if kind == "code_block":
-        return f"<pre>{inner}</pre>"
+        return f"<pre>{html.escape(_plain(node), quote=False)}</pre>"
     if kind == "horizontal_rule":
         return "<hr>"
     if kind == "hard_break":
@@ -226,9 +286,10 @@ def _html_text(node: dict) -> str:
     text = node.get("text")
     if not isinstance(text, str):
         return ""
-    out = html.escape(text, quote=False)
     marks = _marks(node)
     kinds = {mark.get("type") for mark in marks}
+    # KaTeX leaves <code> alone, so code keeps its dollar signs as they are.
+    out = html.escape(text, quote=False) if "code" in kinds else _html_math_text(text)
     for name, tag in _MARK_TAGS:
         if name in kinds:
             out = f"<{tag}>{out}</{tag}>"
@@ -294,7 +355,7 @@ class _CellSink:
 def render_lesson_docx(title: str, content: dict) -> bytes:
     """The lesson as a Word (.docx) file, built in memory."""
     document = Document()
-    content = content if isinstance(content, dict) else {}
+    content = house_names(content) if isinstance(content, dict) else {}
     if not _title_is_first_heading(title, content):
         document.add_paragraph(_clean(title or ""), style="Title")
     for child in _children(content):
@@ -343,7 +404,7 @@ def _docx_block(document, container, node, *, list_kind, depth, bold, style=None
     if kind == "table":
         _docx_table(document, container, node)
         return
-    if kind in ("text", "hard_break", "image"):
+    if kind in ("text", "hard_break", "image", *latex_math.NODES):
         paragraph = container.add_paragraph(style=style)
         _docx_inline(document, paragraph, {"content": [node]}, bold=bold)
         return
@@ -419,9 +480,24 @@ def _docx_table(document, container, node):
             _docx_block(document, sink, child, list_kind=None, depth=0, bold=header)
 
 
+def _docx_formula(paragraph, latex, display):
+    """An editable equation, or the LaTeX text when Word cannot have it."""
+    equation = latex_math.word_equation(latex, display)
+    if equation is not None:
+        paragraph._p.append(equation)
+        return
+    fence = "$$" if display else "$"
+    paragraph.add_run(_clean(f"{fence}{latex}{fence}"))
+
+
 def _docx_inline(document, paragraph, node, *, bold, code=False):
     for child in _children(node):
         kind = child.get("type")
+        if kind in latex_math.NODES:
+            latex = latex_math.node_latex(child)
+            if latex:
+                _docx_formula(paragraph, latex, kind == latex_math.DISPLAY)
+            continue
         if kind == "hard_break":
             paragraph.add_run().add_break()
             continue
@@ -438,28 +514,38 @@ def _docx_inline(document, paragraph, node, *, bold, code=False):
         marks = _marks(child)
         kinds = {mark.get("type") for mark in marks}
         href = _link_href(marks)
-        if href:
-            run = _hyperlink_run(document, paragraph, href)
-            run.text = text
-            run.font.underline = True
-            run.font.color.rgb = RGBColor(0x05, 0x63, 0xC1)
-        else:
-            run = paragraph.add_run(text)
-        if bold or "strong" in kinds:
-            run.bold = True
-        if "em" in kinds:
-            run.italic = True
-        if "underline" in kinds:
-            run.underline = True
-        if "strike" in kinds:
-            run.font.strike = True
-        if "superscript" in kinds:
-            run.font.superscript = True
-        if "subscript" in kinds:
-            run.font.subscript = True
-        if code or "code" in kinds:
-            run.font.name = "Courier New"
-            run.font.size = Pt(10)
+        is_code = code or "code" in kinds
+        pieces = [("text", text)] if href or is_code else latex_math.segments(text)
+        for piece, value in pieces:
+            if piece != "text":
+                _docx_formula(paragraph, value, piece == "display")
+                continue
+            if href:
+                run = _hyperlink_run(document, paragraph, href)
+                run.text = value
+                run.font.underline = True
+                run.font.color.rgb = RGBColor(0x05, 0x63, 0xC1)
+            else:
+                run = paragraph.add_run(value)
+            _format_run(run, kinds, bold=bold, code=is_code)
+
+
+def _format_run(run, kinds, *, bold, code):
+    if bold or "strong" in kinds:
+        run.bold = True
+    if "em" in kinds:
+        run.italic = True
+    if "underline" in kinds:
+        run.underline = True
+    if "strike" in kinds:
+        run.font.strike = True
+    if "superscript" in kinds:
+        run.font.superscript = True
+    if "subscript" in kinds:
+        run.font.subscript = True
+    if code:
+        run.font.name = "Courier New"
+        run.font.size = Pt(10)
 
 
 def _hyperlink_run(document, paragraph, href):

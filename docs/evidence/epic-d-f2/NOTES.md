@@ -96,6 +96,65 @@
   order, grade 5, overview grade line). Headroom set to 4,500 (the 4,000
   cap plus the 445 input gap seen); the upload quote's headroom digest moves,
   its CALL_HEADROOM_SINCE does not (it filters by task type).
+- **Lesson depth** (owner, 2026-12-02). The first lessons were sound outlines
+  but too thin to teach from, so LESSON_GENERATION_PROMPT_2 asks for the
+  content itself inside the same fields and headings. The output cap
+  is 10,000 (was 4,000) and
+  `CALL_HEADROOM["generate_lesson"]` is 10,500 (was 4,500: the cap plus the
+  445 input gap). The headroom digest moves again; CALL_HEADROOM_SINCE does
+  not, for the same reason. The user message carries a LENGTH TARGET worked
+  out from the minutes (25 words a minute, at most 4,500), because a rate in
+  the prompt alone was ignored. Real samples, 4 lessons: 2,391 to 4,764
+  output tokens, finish stop, 35 to 62 s, so the 300 s provider read timeout
+  needs no change. Step activities, homework and teacher notes keep
+  their line breaks: one paragraph per line.
+- **Lesson setting C (run b of the lesson depth runs)** (owner,
+  2026-12-02). After four test settings
+  (team report), lessons run on today's model with high reasoning
+  (`REASONING = {"effort": "high"}`, sent as the request's
+  `extra_body.reasoning`, by the lesson call only: a guard test). The
+  output cap is 20,000 (run b's longest reply was 15,850, on the
+  180-minute lesson) and `CALL_HEADROOM["generate_lesson"]` is 20,500 (the
+  cap plus the 428 to 445 input gap), so a normal request shows 24 credits
+  (14 before). Other AI features keep their model, reasoning and headroom.
+  The headroom digest moves; CALL_HEADROOM_SINCE does not.
+- **Lesson prompt 3** (owner, 2026-12-02). Samples on prompt 2 had no LaTeX
+  in some math lessons (math in words), while assignment generation gets
+  good LaTeX from the same model. LESSON_GENERATION_PROMPT_3 is prompt 2
+  with section 3 of ASSIGNMENT_GENERATION_PROMPT_6 (the escaping law,
+  inline and display math, the reference, the Unicode ban, forbidden
+  patterns, every field, the checks, a worked example) adapted: no HTML
+  (display math is $$...$$ on its own line), the lesson's field names,
+  spoken lines and answer keys as examples, plain-text years and timing
+  cues, and the money and no-quotes rules kept. About 3,300 tokens more,
+  counted by the estimate: a normal request shows 27 credits at the
+  20,000 cap (24 with prompt 2).
+- **Lesson setting, final** (owner, 2026-12-03). Setting C for all lessons,
+  prompt 3 kept, a normal request shows 27 credits. Advanced math may still
+  come out in words: the prompt 3 calculus sample had 6 formulas, the
+  equations sample 124. Prompts 1 and 2 moved to
+  `ai_processor/prompts_archive/`.
+
+- **Lesson math and node names** (owner, 2026-12-02, round 2). The generator
+  wrote bulletList, listItem and bold; the converter and the export use
+  bullet_list, list_item and strong, so PDF and Word lost bullets and bold.
+  It now writes the house names, and the export reads both (`house_names`),
+  so lessons already saved need no data migration.
+  Math is LaTeX in $...$ or $$...$$; editor math nodes (attrs.latex) are kept
+  in PDF, Word and the search text. A lesson saved before this with a math
+  node gets it into the search text at its next save. Money stays text: a "$"
+  opens math only when the text up to the next "$" can be a formula, and in
+  the PDF page every other "$" sits in its own element, so the shared KaTeX
+  renderer (unchanged) cannot pair it. The prompt writes money in words.
+  Word equations: `latex2mathml` 3.81.1 (MIT, pure Python, no dependencies,
+  77 KB, no advisories) reads the LaTeX, and `lessons/latex_math.py` writes
+  the Office Math. The MathML-to-Office-Math packages were not used: all come
+  from one 2019 library and its copies, with one release or one new author.
+  A formula it cannot convert keeps its LaTeX text.
+  The math and line rules are also said in the user message, after the
+  teacher data (MATH_FORMAT, LINE_FORMAT in `lessons/generation.py`). Even so,
+  grok-4.3 as set today often writes math in plain words: 2 of 7 trial runs
+  had any LaTeX. That is the model, not the export.
 
 - **No DEPARTMENT_LIBRARY_ENABLED flag** (S7). Plan §3 named two flags,
   `LESSONS_ENABLED` and `DEPARTMENT_LIBRARY_ENABLED`. Only the first was

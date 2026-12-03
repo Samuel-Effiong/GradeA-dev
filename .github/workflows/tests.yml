@@ -49,8 +49,12 @@ jobs:
     #
     # 2026-10-17: the suite grew to 8060 tests (test step 26.6 min) and run
     # 39022068364 on e65d1ae6 was cut off at 30 min inside mypy, with every
-    # test passing. 45 gives the job room until the test-speed work lands.
-    timeout-minutes: 45
+    # test passing. 45 gave the job room until the test-speed work landed.
+    #
+    # 2026-12-03: at 12,093 tests, run 46962047727 was cut off at 45 min
+    # during the tests, and run 46953265728 passed in 44m54s. 60 until the
+    # test-speed work brings the job down.
+    timeout-minutes: 60
 
     services:
       postgres:

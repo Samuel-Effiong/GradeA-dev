@@ -1626,8 +1626,9 @@ class SubscriptionManagementViewSet(viewsets.GenericViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        # Refunded charges are credits given back, not used (owner 2026-12-02).
         logs = CreditUsageLog.objects.filter(
-            wallet=wallet, created_at__range=[start, end]
+            wallet=wallet, created_at__range=[start, end], is_refunded=False
         )
         total_consumed = logs.aggregate(total=Sum("amount"))["total"] or 0
 
@@ -1766,8 +1767,10 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         return get_teacher_beta_profiles()
 
     def get_cohort_usage_logs(self):
+        # Refunded charges are credits given back, not used (owner 2026-12-02).
         return CreditUsageLog.objects.filter(
-            wallet__user_id__in=self.get_queryset().values("user_id")
+            wallet__user_id__in=self.get_queryset().values("user_id"),
+            is_refunded=False,
         )
 
     @extend_schema(exclude=True)
@@ -2025,7 +2028,7 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
 
             # Aggregate spend for this group
             group_usage = CreditUsageLog.objects.filter(
-                wallet__user_id__in=user_ids
+                wallet__user_id__in=user_ids, is_refunded=False
             ).aggregate(
                 grading=Sum("amount", filter=Q(feature__in=grading_cats)),
                 feedback=Sum("amount", filter=Q(feature__in=feedback_cats)),
@@ -2818,7 +2821,9 @@ class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
         sixty_days_ago = timezone.now().date() - timedelta(days=60)
         raw_usage = (
             CreditUsageLog.objects.filter(
-                wallet__user_id=user_id, created_at__date__gte=sixty_days_ago
+                wallet__user_id=user_id,
+                created_at__date__gte=sixty_days_ago,
+                is_refunded=False,
             )
             .annotate(day=TruncDay("created_at"))
             .values("day")

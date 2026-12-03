@@ -1,5 +1,7 @@
 """The plain text of a ProseMirror document (search, retrieval, limits)."""
 
+from . import latex_math
+
 #: Nodes whose text ends a line: each starts on a new line in the result.
 _BLOCKS = frozenset(
     {
@@ -43,6 +45,16 @@ def document_text(document):
             return
         if kind in _BREAKS:
             end_line()
+            return
+        kind = latex_math.NODE_ALIASES.get(str(kind), kind)
+        if kind in latex_math.NODES:
+            latex = latex_math.node_latex(node)
+            if latex and kind == latex_math.DISPLAY:
+                end_line()
+                current.append(f"$${latex}$$")
+                end_line()
+            elif latex:
+                current.append(f"${latex}$")
             return
         if kind in _BLOCKS:
             end_line()
