@@ -287,7 +287,7 @@ class ReasonCode(models.TextChoices):
         "REGRADE_AWAITING_APPROVAL",
         "Re-grade waiting for approval",
     )
-    # Owner 4B (2026-12-03): update-grade's own refusals. Labels: DRAFT.
+    # Owner 4B (2026-12-03): update-grade's own refusals. Labels owner-approved (2026-12-03).
     GRADE_EDIT_INVALID = "GRADE_EDIT_INVALID", "Grade edit invalid"
     GRADE_EDIT_NEEDS_REGRADE = (
         "GRADE_EDIT_NEEDS_REGRADE",
