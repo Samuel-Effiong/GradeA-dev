@@ -10,6 +10,12 @@ headings the teacher wrote.
 - Word goes through mammoth (>= 1.11.0: CVE-2025-11849 let older versions
   read server files through an external image link). Our image handler never
   reads image bytes; it only counts pictures.
+- Word equations (Office Math) are read before mammoth, which has none:
+  each becomes LaTeX in the text the way AI lessons store math, $...$
+  inline and $$...$$ display (lessons/omml.py; owner 2026-12-02, SM ruling
+  A 2026-12-03). One the converter does not know keeps its own characters,
+  and a math problem never fails the upload. A file with no equations
+  reaches mammoth byte for byte as it was uploaded.
 - PDF goes through PyMuPDF. A PDF has no headings or lists, only positioned
   text, so they are inferred: text clearly larger than the body is a
   heading, lines starting with a bullet or "1." are list items, ruled tables
@@ -28,18 +34,25 @@ from __future__ import annotations
 
 import html
 import io
+import logging
 import math
 import re
+import secrets
 import zipfile
 from collections import Counter
 from dataclasses import dataclass
 
 import fitz
 import mammoth
+from lxml import etree
 
 from assignments.prosemirror_converter import html_to_prosemirror_json
 from AutoGrader.reason_codes import LESSON_VARIANT, NO_REMEDIATION, CodedError
 from AutoGrader.uploads import max_upload_size_bytes
+
+from . import latex_math, omml
+
+logger = logging.getLogger(__name__)
 
 #: Same page limit as the assignment PDF reader (ai_processor PDFService).
 MAX_PDF_PAGES = 300
@@ -51,6 +64,7 @@ MAX_ZIP_ENTRIES = 5000
 _PDF_MAGIC = b"%PDF-"
 _ZIP_MAGIC = b"PK\x03\x04"
 _DOCX_BODY = "word/document.xml"
+_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 #: Text at least this much larger than the body text is a heading.
 _HEADING_RATIO = 1.25
@@ -165,6 +179,7 @@ def _read_docx(file_name: str, data: bytes) -> tuple[str, str, int]:
             sum(entry.file_size for entry in entries) > MAX_UNZIPPED_BYTES
         ):
             raise _unreadable(file_name)
+    data, equations = _equations_as_text(data)
     counter = _PictureCounter()
     try:
         result = mammoth.convert_to_html(
@@ -173,7 +188,106 @@ def _read_docx(file_name: str, data: bytes) -> tuple[str, str, int]:
         raw_text = mammoth.extract_raw_text(io.BytesIO(data)).value
     except Exception as exc:  # any parser failure is "we couldn't read it"
         raise _unreadable(file_name) from exc
-    return result.value, raw_text, counter.count
+    body = result.value
+    for token, value in equations.items():
+        body = body.replace(token, html.escape(value, quote=False))
+        raw_text = raw_text.replace(token, value)
+    return body, raw_text, counter.count
+
+
+def _equations_as_text(data: bytes) -> tuple[bytes, dict[str, str]]:
+    """`data` with each Word equation replaced by a placeholder run, and
+    the text each placeholder stands for. No equations: `data` unchanged.
+    Anything wrong here leaves the file as uploaded (equations then drop, as
+    before), so the upload never fails over math."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            body = archive.read(_DOCX_BODY)
+            if b"oMath" not in body:
+                return data, {}
+            parser = etree.XMLParser(
+                resolve_entities=False,
+                no_network=True,
+                load_dtd=False,
+                huge_tree=False,
+            )
+            root = etree.fromstring(body, parser)
+            equations = _replace_equations(root)
+            if not equations:
+                return data, {}
+            # The root alone: no DOCTYPE goes on, and no entity is left.
+            new_body = etree.tostring(
+                root, xml_declaration=True, encoding="UTF-8", standalone=True
+            )
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+                for entry in archive.infolist():
+                    payload = (
+                        new_body
+                        if entry.filename == _DOCX_BODY
+                        else archive.read(entry)
+                    )
+                    target.writestr(entry, payload)
+    except Exception as exc:
+        logger.info("Lesson upload: equations not read: %s", type(exc).__name__)
+        return data, {}
+    return out.getvalue(), equations
+
+
+def _replace_equations(root) -> dict[str, str]:
+    for entity in list(root.iter(etree.Entity)):
+        _remove_keeping_tail(entity)
+    nonce = secrets.token_hex(8)
+    found: dict[str, str] = {}
+    math_para = f"{{{omml.M}}}oMathPara"
+    targets = [
+        element
+        for element in root.iter(math_para, f"{{{omml.M}}}oMath")
+        if element.tag == math_para or element.getparent().tag != math_para
+    ]
+    for index, element in enumerate(targets):
+        token = f"GAPEQ{nonce}X{index}Y"
+        if element.tag == math_para:
+            parts = [c for c in element if c.tag == f"{{{omml.M}}}oMath"]
+            value = " ".join(_formula_text(part, display=True) for part in parts)
+        else:
+            value = _formula_text(element, display=False)
+        found[token] = value
+        run = etree.Element(f"{{{_W}}}r")
+        text = etree.SubElement(run, f"{{{_W}}}t")
+        text.text = token
+        run.tail = element.tail
+        element.getparent().replace(element, run)
+    return found
+
+
+def _formula_text(element, display: bool) -> str:
+    """The text one equation becomes: math the lesson reads back as math,
+    or the equation's own characters."""
+    try:
+        latex = omml.equation_latex(element)
+        if latex:
+            if display:
+                if latex_math.segments(f"$${latex}$$") == [("display", latex)]:
+                    return f"$${latex}$$"
+            else:
+                for candidate in (latex, "{}" + latex):
+                    if latex_math.segments(f"${candidate}$") == [("inline", candidate)]:
+                        return f"${candidate}$"
+    except Exception as exc:  # whatever is wrong, the characters stay
+        logger.info("Lesson upload: an equation stays text: %s", type(exc).__name__)
+    return omml.equation_text(element)
+
+
+def _remove_keeping_tail(node) -> None:
+    parent = node.getparent()
+    if node.tail:
+        previous = node.getprevious()
+        if previous is not None:
+            previous.tail = (previous.tail or "") + node.tail
+        else:
+            parent.text = (parent.text or "") + node.tail
+    parent.remove(node)
 
 
 # ---------------------------------------------------------------------------
