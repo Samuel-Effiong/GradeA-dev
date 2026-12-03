@@ -1,0 +1,151 @@
+{
+ "_note": "QA beta 2026-12-03, task e8fafa00: the teacher's typed text (raw_input of assignment 4227cf21) and the reply x-ai/grok-4.3 gave for it locally (ASSIGNMENT_EXTRACTION_PROMPT_4_PROSE:8f591b7e). The save refused it: ESSAY over mixed question types.",
+ "raw_input": "{\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"textAlign\":\"center\",\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null,\"level\":1},\"content\":[{\"type\":\"text\",\"marks\":[{\"type\":\"textStyle\",\"attrs\":{\"color\":\"#2563eb\"}}],\"text\":\"Creative Hello Assignment\"}]},{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null}},{\"type\":\"heading\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null,\"level\":2},\"content\":[{\"type\":\"text\",\"marks\":[{\"type\":\"textStyle\",\"attrs\":{\"color\":\"#2563eb\"}}],\"text\":\"Writing Prompt\"}]},{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"Write a short story that begins with the line: \\\"The door had been locked for years, but today it stood wide open...\\\"\"}]},{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null}},{\"type\":\"heading\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null,\"level\":2},\"content\":[{\"type\":\"text\",\"marks\":[{\"type\":\"textStyle\",\"attrs\":{\"color\":\"#2563eb\"}}],\"text\":\"Requirements\"}]},{\"type\":\"bulletList\",\"attrs\":{\"backgroundColor\":null},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"500-1000 words\"}]}]},{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"Include vivid descriptions and sensory details\"}]}]},{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"Develop at least one well-rounded character\"}]}]},{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"Create a clear beginning, middle, and end\"}]}]},{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"Use dialogue to reveal character or advance the plot\"}]}]}]},{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null}},{\"type\":\"heading\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null,\"level\":2},\"content\":[{\"type\":\"text\",\"marks\":[{\"type\":\"textStyle\",\"attrs\":{\"color\":\"#2563eb\"}}],\"text\":\"Reflection Questions\"}]},{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"After completing your story, answer the following:\"}]},{\"type\":\"orderedList\",\"attrs\":{\"backgroundColor\":null,\"start\":1,\"type\":null},\"content\":[{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"What inspired your story direction?\"}]}]},{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"What was the most challenging part of writing this story?\"}]}]},{\"type\":\"listItem\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null},\"content\":[{\"type\":\"text\",\"text\":\"If you could revise one element, what would it be and why?\"}]}]}]},{\"type\":\"paragraph\",\"attrs\":{\"textAlign\":null,\"nodeTextAlign\":null,\"nodeVerticalAlign\":null,\"backgroundColor\":null}}]}",
+ "reply": {
+  "title": "<h1><span style=\"color:#2563eb\">Creative Hello Assignment</span></h1>",
+  "instructions": "<h2><span style=\"color:#2563eb\">Writing Prompt</span></h2><p>Write a short story that begins with the line: \"The door had been locked for years, but today it stood wide open...\"</p><h2><span style=\"color:#2563eb\">Requirements</span></h2><ul><li>500-1000 words</li><li>Include vivid descriptions and sensory details</li><li>Develop at least one well-rounded character</li><li>Create a clear beginning, middle, and end</li><li>Use dialogue to reveal character or advance the plot</li></ul><h2><span style=\"color:#2563eb\">Reflection Questions</span></h2><p>After completing your story, answer the following:</p>",
+  "total_points": 80,
+  "question_count": 4,
+  "assignment_type": "ESSAY",
+  "questions": [
+   {
+    "question_number": 1,
+    "question_text": "<p>Write a short story that begins with the line: \"The door had been locked for years, but today it stood wide open...\"</p>",
+    "question_type": "ESSAY",
+    "question_image": "",
+    "points": 50,
+    "blooms_level": "Create",
+    "options": [],
+    "additional_notes": "<p>Requirements: 500-1000 words; Include vivid descriptions and sensory details; Develop at least one well-rounded character; Create a clear beginning, middle, and end; Use dialogue to reveal character or advance the plot</p>",
+    "rubric": [
+     {
+      "level": "excellent",
+      "points": 50,
+      "description": "<p>Story meets all requirements with exceptional creativity, vivid sensory details, well-developed character(s), clear structure, and effective use of dialogue; word count within range</p>"
+     },
+     {
+      "level": "good",
+      "points": 40,
+      "description": "<p>Story meets most requirements with solid creativity and details, adequate character development and structure, some effective dialogue; minor issues with word count or completeness</p>"
+     },
+     {
+      "level": "fair",
+      "points": 25,
+      "description": "<p>Story addresses basic requirements but lacks depth in details, character, or structure; dialogue is limited or ineffective; word count may be off</p>"
+     },
+     {
+      "level": "poor",
+      "points": 0,
+      "description": "<p>Story fails to meet requirements, lacks creativity or structure, incomplete or off-topic</p>"
+     }
+    ],
+    "model_answer": "<p>Sample opening: The door had been locked for years, but today it stood wide open, revealing a forgotten room filled with dust and memories...</p>"
+   },
+   {
+    "question_number": 2,
+    "question_text": "<p>What inspired your story direction?</p>",
+    "question_type": "SHORT-ANSWER",
+    "question_image": "",
+    "points": 10,
+    "blooms_level": "Evaluate",
+    "options": [],
+    "additional_notes": "",
+    "rubric": [
+     {
+      "level": "excellent",
+      "points": 10,
+      "description": "<p>Clear, thoughtful response with specific personal or creative inspiration explained in detail</p>"
+     },
+     {
+      "level": "good",
+      "points": 7,
+      "description": "<p>Reasonable explanation of inspiration with adequate detail</p>"
+     },
+     {
+      "level": "fair",
+      "points": 4,
+      "description": "<p>Basic response with limited explanation or detail</p>"
+     },
+     {
+      "level": "poor",
+      "points": 0,
+      "description": "<p>Vague, incomplete, or irrelevant response</p>"
+     }
+    ],
+    "model_answer": ""
+   },
+   {
+    "question_number": 3,
+    "question_text": "<p>What was the most challenging part of writing this story?</p>",
+    "question_type": "SHORT-ANSWER",
+    "question_image": "",
+    "points": 10,
+    "blooms_level": "Evaluate",
+    "options": [],
+    "additional_notes": "",
+    "rubric": [
+     {
+      "level": "excellent",
+      "points": 10,
+      "description": "<p>Specific, reflective identification of challenge with explanation of how it was addressed</p>"
+     },
+     {
+      "level": "good",
+      "points": 7,
+      "description": "<p>Clear identification of challenge with some reflection</p>"
+     },
+     {
+      "level": "fair",
+      "points": 4,
+      "description": "<p>General mention of challenge with minimal reflection</p>"
+     },
+     {
+      "level": "poor",
+      "points": 0,
+      "description": "<p>Vague or no meaningful response</p>"
+     }
+    ],
+    "model_answer": ""
+   },
+   {
+    "question_number": 4,
+    "question_text": "<p>If you could revise one element, what would it be and why?</p>",
+    "question_type": "SHORT-ANSWER",
+    "question_image": "",
+    "points": 10,
+    "blooms_level": "Evaluate",
+    "options": [],
+    "additional_notes": "",
+    "rubric": [
+     {
+      "level": "excellent",
+      "points": 10,
+      "description": "<p>Specific element identified with thoughtful reasoning and clear justification for revision</p>"
+     },
+     {
+      "level": "good",
+      "points": 7,
+      "description": "<p>Element identified with reasonable explanation</p>"
+     },
+     {
+      "level": "fair",
+      "points": 4,
+      "description": "<p>Basic identification with limited reasoning</p>"
+     },
+     {
+      "level": "poor",
+      "points": 0,
+      "description": "<p>Vague or missing response</p>"
+     }
+    ],
+    "model_answer": ""
+   }
+  ],
+  "extraction_confidence": 75,
+  "potential_issues": [
+   "No point values or rubrics present in original document",
+   "Generated rubrics and assigned reasonable point values based on assignment scope"
+  ],
+  "self_assessment": "RUBRIC GENERATION NOTICE: Rubrics were automatically generated for 4 questions (Question numbers: 1,2,3,4) as the ProseMirror document did not contain explicit grading criteria for these essay/short answer questions. Generated rubrics follow educational best practices and are based on each question's cognitive level, point value, and expected response format. Teachers should review and customize these rubrics as needed to match their specific expectations and course standards. ProseMirror document was well-structured with clear headings and lists; all content converted to HTML preserving formatting. No math or complex nodes present. Point values were inferred as none were specified. Assignment is creative writing focused with reflection component."
+ }
+}
