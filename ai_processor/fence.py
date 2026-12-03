@@ -6,29 +6,36 @@ prompts").
 Lesson generation fences the teacher's material between
 `<<<TEACHER DATA START>>>` and `<<<TEACHER DATA END>>>`; assignment
 generation fences the teacher's instruction between `>>> USER PROMPT START`
-and `>>> USER PROMPT END`, and (E4) a reference lesson between
-`<<<LESSON DATA START>>>` and `<<<LESSON DATA END>>>`. Text that carries one
-of those markers could close its fence early and have what follows read as
-instructions. `neutralize_markers` runs on every piece of teacher- or
-lesson-supplied text before it goes into a message, so no such text can
+and `>>> USER PROMPT END`, (E4) a reference lesson between
+`<<<LESSON DATA START>>>` and `<<<LESSON DATA END>>>`, and a fetched web page
+inside `<untrusted_external_content>` tags. Text that carries one of those
+markers could close its fence early and have what follows read as
+instructions. `neutralize_markers` runs on every piece of teacher-, lesson-
+or page-supplied text before it goes into a message, so no such text can
 rebuild a marker:
 
-1. Any run of three or more `<` or `>` becomes `‹` / `›` (one for one), so
-   no marker's brackets survive, whatever its words.
+1. Any run of three or more brackets becomes "(" / ")" (one for one), so no
+   marker's brackets survive, whatever its words. A bracket is `<` or `>`,
+   anything NFKC folds to one (full-width), or an angle quote or angle
+   bracket the model reads like one: ‹ › « » ≪ ≫ 〈 〉 ⟨ ⟩ ❮ ❯ ˂ ˃ (SM S2,
+   2026-12-03). The parentheses are outside that set, so the output never
+   holds a run itself, and a second pass changes nothing.
 2. The marker words (TEACHER DATA, LESSON DATA, USER PROMPT, then START or
-   END), in any case, with any spaces, line breaks, underscores, hyphens,
-   dots or colons between them (or none), become NEUTRAL.
+   END), and the fetched-page wrapper's tag name (untrusted_external_content,
+   SM S3), in any case, with any spaces, line breaks, underscores, hyphens,
+   dots or colons between them (or none), become NEUTRAL. A letter or digit
+   right next to them stops the match; an underscore does not.
 3. Matching runs on a detection copy of the text: each character in its
-   NFKC form (so full-width or look-alike brackets and letters match) and
-   format characters (zero-width spaces and joiners) left out. Only the
-   matched spans of the original are replaced; everything else is sent as
-   the teacher wrote it, so NFKC never changes a lesson ("x²" stays "x²").
+   NFKC form (so full-width brackets and letters match), common Cyrillic and
+   Greek letters that look like Latin ones read as those (SM S2: "TЕACHER"
+   with a Cyrillic Е matches), and format characters (zero-width spaces and
+   joiners) left out. Only the matched spans of the original are replaced;
+   everything else is sent as written, so neither NFKC nor the look-alike
+   fold ever changes a lesson ("x²" stays "x²"; Russian and Greek text stay
+   as they are).
 
-Look-alike letters NFKC does not fold (a Cyrillic "Е" in "TЕACHER") are
-not word-matched; that is accepted, because rule 1 still breaks the
-brackets, and a marker is only read as one with them.
-
-Ordinary text has none of these and passes through unchanged. NEUTRAL is
+Ordinary text has none of these and passes through unchanged. The fence
+changes only what the model reads, never what is saved (SM S1). NEUTRAL is
 read by the model only; it is not user-facing wording.
 """
 
@@ -39,19 +46,34 @@ NEUTRAL = "[marker removed]"
 
 _SEP = r"[\s_\-.:]*"
 _WORDS = re.compile(
-    r"\b(?:TEACHER"
-    + _SEP
-    + r"DATA|LESSON"
-    + _SEP
-    + r"DATA|USER"
-    + _SEP
-    + r"PROMPT)"
-    + _SEP
-    + r"(?:START|END)\b",
+    r"(?<![A-Za-z0-9])(?:"
+    rf"(?:TEACHER{_SEP}DATA|LESSON{_SEP}DATA|USER{_SEP}PROMPT){_SEP}(?:START|END)"
+    rf"|UNTRUSTED{_SEP}EXTERNAL{_SEP}CONTENT"
+    r")(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _BRACKETS = re.compile(r"[<>]{3,}")
-_SWAP = {"<": "‹", ">": "›"}
+#: Angle quotes and brackets read like < or > (the detection view only).
+_ANGLES: dict[str, str] = {
+    **dict.fromkeys("‹«≪〈⟨❮˂ᐸ❬", "<"),
+    **dict.fromkeys("›»≫〉⟩❯˃ᐳ❭", ">"),
+}
+#: Cyrillic and Greek letters that look like Latin ones (the detection view
+#: only): Cyrillic capitals and small letters, then Greek ones.
+_LOOKALIKES: dict[str, str] = dict(
+    zip(
+        "АВЕЅІЈКМНОРСТХУ" "аеѕіјкорсхт" "ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ" "αεικνορτυχ",
+        "ABESIJKMHOPCTXY" "aesijkopcxt" "ABEZHIKMNOPTYX" "aeikvoptux",
+        strict=True,
+    )
+)
+_SWAP: dict[str, str] = {"<": "(", ">": ")"}
+
+
+def _detected(character):
+    """`character` as matching sees it (one or more characters)."""
+    seen = (_ANGLES.get(c, c) for c in unicodedata.normalize("NFKC", character))
+    return "".join(_LOOKALIKES.get(c, c) for c in seen)
 
 
 def _detection_view(text):
@@ -61,8 +83,8 @@ def _detection_view(text):
     for index, character in enumerate(text):
         if unicodedata.category(character) == "Cf":
             continue
-        for normal in unicodedata.normalize("NFKC", character):
-            chars.append(normal)
+        for seen in _detected(character):
+            chars.append(seen)
             owners.append(index)
     return "".join(chars), owners
 
@@ -90,8 +112,8 @@ def _spans(view, owners):
 def _bracket_swap(original):
     out = []
     for character in original:
-        normal = unicodedata.normalize("NFKC", character)
-        out.append(_SWAP.get(normal, character) if len(normal) == 1 else character)
+        seen = _detected(character)
+        out.append(_SWAP.get(seen, character) if len(seen) == 1 else character)
     return "".join(out)
 
 
@@ -112,6 +134,6 @@ def neutralize_markers(text):
         cursor = end
     pieces.append(text[cursor:])
     result = "".join(pieces)
-    # A swap or a removal can leave a new run next to its neighbors (for
-    # example "<<" + "<" split by a zero-width space); run again until stable.
+    # A removal can leave a new run next to its neighbors (for example "<<"
+    # and "<" either side of a removed word); run again until stable.
     return result if result == text else neutralize_markers(result)

@@ -216,7 +216,7 @@ def _fields_text(form):
     """The form fields with their W22 labels (also the overview's lines)."""
     lines = [f"Grade level: {_grade_label(form['grade_level'])}"]
     if form.get("subject"):
-        lines.append(f"Subject: {neutralize_markers(form['subject'])}")
+        lines.append(f"Subject: {form['subject']}")
     lines.append(f"Lesson length (minutes): {form.get('duration_minutes') or 45}")
     return lines
 
@@ -246,11 +246,13 @@ def build_messages(user, data):
     # §3.8 (a): every piece of teacher- or lesson-supplied text is
     # neutralized, so none can fake DATA_START or DATA_END. The form fields
     # sit outside the fence by design but must not fake a marker either.
+    # _fields_text also builds the saved lesson's summary, which keeps the
+    # teacher's own text (SM S1): the subject is neutralized here only.
     safe = neutralize_markers
     lines = [
         "Plan one lesson from these form fields.",
         f"Topic: {safe(form['topic'])}",
-        *_fields_text(form),
+        *_fields_text(_Clean(form, subject=safe(form.get("subject")))),
     ]
     if form.get("objectives"):
         lines.append(f"What students should learn: {safe(form['objectives'])}")

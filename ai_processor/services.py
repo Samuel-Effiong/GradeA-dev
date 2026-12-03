@@ -982,6 +982,11 @@ FETCHED_CONTENT_SECURITY_NOTE = (
 
 
 def _wrap_fetched_content_as_untrusted(url: str, text: str) -> str:
+    # SM S3 (2026-12-03): the page text cannot close or reopen its wrapper,
+    # or fake a prompt marker (ai_processor.fence); the model-chosen URL
+    # cannot break out of the attribute.
+    text = neutralize_markers(text)
+    url = escape_html(neutralize_markers(url), quote=True)
     return (
         f"{FETCHED_CONTENT_SECURITY_NOTE}\n\n"
         # Deliberate literal double-quotes, not Python repr: this is an
