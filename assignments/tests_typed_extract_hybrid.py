@@ -244,6 +244,37 @@ class SettleTypeAndPoints(SimpleTestCase):
         )
         self.assertEqual(r["total_points"], 8)
 
+    def test_a_question_with_no_type_does_not_count(self):
+        for missing in (None, ""):
+            with self.subTest(question_type=missing):
+                r = self.settle(
+                    reply(
+                        "ESSAY",
+                        question(1, "SHORT-ANSWER", 5),
+                        question(2, missing, 5),
+                    )
+                )
+                self.assertEqual(r["assignment_type"], "SHORT-ANSWER")
+
+    def test_no_question_types_at_all_leave_the_stated_type(self):
+        r = self.settle(reply("ESSAY", question(1, None, 5), question(2, None, 5)))
+        self.assertEqual(r["assignment_type"], "ESSAY")
+
+    def test_points_on_only_some_questions_keep_the_stated_total(self):
+        partial = question(2, "ESSAY", 5)
+        del partial["points"]
+        for missing in (partial, question(2, "ESSAY", None)):
+            with self.subTest(points=missing.get("points", "absent")):
+                r = self.settle(
+                    reply(
+                        "ESSAY",
+                        question(1, "ESSAY", 10),
+                        copy.deepcopy(missing),
+                        total_points=20,
+                    )
+                )
+                self.assertEqual(r["total_points"], 20)
+
     def test_no_questions_is_left_alone(self):
         r = {"title": "T", "assignment_type": "ESSAY", "total_points": 5}
         self.assertEqual(self.settle(dict(r)), r)

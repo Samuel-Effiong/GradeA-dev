@@ -436,17 +436,23 @@ def settle_type_and_points(assignment_questions):
     types; the serializer refuses that, and the save failed after the paid
     call (QA, beta tasks e8fafa00 and f005e5c1). Mixed types make the
     assignment HYBRID; one type that differs from the stated one replaces
-    it. total_points is the sum of the question points (the model proposes
-    points when the document gives none, and the teacher can edit them),
-    unless that sum is not a whole number, which the integer field cannot
-    hold. Called right after ai_assignment_content_only."""
+    it; a question with no question_type does not count. total_points is
+    the sum of the question points (the model proposes points when the
+    document gives none, and the teacher can edit them) when every question
+    has numeric points and the sum is a whole number, which the integer
+    field needs; otherwise the stated total is kept. Called right after
+    ai_assignment_content_only."""
     questions = assignment_questions.get("questions")
     if not isinstance(questions, list) or not questions:
         return assignment_questions
 
-    types = {q.get("question_type") for q in questions if isinstance(q, dict)}
+    types = {
+        q.get("question_type")
+        for q in questions
+        if isinstance(q, dict) and q.get("question_type")
+    }
     stated = assignment_questions.get("assignment_type")
-    if stated != "HYBRID" and types != {stated}:
+    if types and stated != "HYBRID" and types != {stated}:
         assignment_questions["assignment_type"] = (
             "HYBRID" if len(types) > 1 else next(iter(types))
         )
@@ -459,7 +465,9 @@ def settle_type_and_points(assignment_questions):
         and not isinstance(q.get("points"), bool)
     ]
     total = sum(points)
-    if points and total > 0 and total == int(total):
+    # Only a full set of question points replaces the stated total: a sum
+    # over some of the questions is not the assignment's total.
+    if len(points) == len(questions) and total > 0 and total == int(total):
         assignment_questions["total_points"] = int(total)
     assignment_questions["question_count"] = len(questions)
     return assignment_questions
