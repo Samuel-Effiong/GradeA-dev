@@ -225,7 +225,7 @@ class UpdateGradeValidationTest(GradingFixtureMixin, APITestCase):
         self.assertIn("score", str(response.data).lower())
 
     @patch("students.views.launch_processing_task")
-    def test_valid_patch_updates_grade_and_tracks_formatting_task(self, mock_launch):
+    def test_valid_patch_updates_grade_and_runs_no_formatting_task(self, mock_launch):
         response = self.client.patch(self.url, data={"score": 5}, format="json")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
@@ -234,10 +234,10 @@ class UpdateGradeValidationTest(GradingFixtureMixin, APITestCase):
         self.assertEqual(float(self.submission.score_percentage), 50.0)
         self.assertTrue(self.submission.was_regraded)
 
-        # The formatted-grade regeneration is a tracked processing task,
-        # not an untrackable bare .delay().
-        self.assertEqual(mock_launch.call_count, 1)
-        self.assertTrue(
+        # Owner 2026-12-02: a hand edit words nothing again (the teacher
+        # asks with refresh-feedback, tests_hand_edit_no_ai_rerun).
+        self.assertEqual(mock_launch.call_count, 0)
+        self.assertFalse(
             BackgroundProcessingTask.objects.filter(
                 submission=self.submission,
                 task_type=BackgroundTaskType.FORMATTED_GRADE,

@@ -542,8 +542,8 @@ def _after_promotion(row, actor, tell):
 
 def refresh_student_summary(row, actor):
     """The AI student summary, refreshed once per approval of a held
-    re-grade (publish or publish-all) and once per successful hand edit
-    (H-279). Called after the change has committed; a dispatch failure is
+    re-grade (publish or publish-all; H-279). A hand edit does not refresh
+    it (owner, 2026-12-02). Called after the change has committed; a dispatch failure is
     logged, never raised: the grade is already saved."""
     try:
         student_summary_async.delay(

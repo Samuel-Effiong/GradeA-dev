@@ -10,6 +10,9 @@ approved by the owner on 2026-12-02 (students/question_scores.py).
 from drf_spectacular.utils import OpenApiExample, OpenApiResponse
 from rest_framework import serializers
 
+from audit.enums import ReasonCode
+from AutoGrader.reason_codes import NO_REMEDIATION, CodedError, coded_body
+
 from . import question_scores as qs
 
 UPDATE_GRADE_SUMMARY = (
@@ -65,21 +68,27 @@ question-by-question grade cannot be edited), the response is 400 and
 
 On success, in the same save:
 
-- the written feedback the student reads is cleared and **one** background
-  task is queued to write it again from the new grade (until it finishes the
-  student reads the scores and no written feedback);
+- **no AI runs, and no credits are needed or spent**. The written feedback the student
+  reads keeps the AI's words; the numbers in it (the score sentence and each
+  question's score and maximum) are updated to the new grade. A submission
+  with no written feedback stays without it;
+- `feedback_out_of_date` in the reply becomes **true** when there is written
+  feedback: its words may still be about the old score. To have the AI write
+  it again, call POST `submissions/{id}/refresh-feedback/`;
 - a pending review flag on the submission is cleared and recorded as
   resolved by this change;
 - a re-grade held for the teacher's approval is released, and your change is
   applied on top of it;
-- the teacher's AI summary is refreshed once;
+- the teacher's AI summary of the student is **not** refreshed. It is shown
+  as out of date instead (`summary_out_of_date`,
+  `ai_student_summary_out_of_date`);
 - the stored answer document is rebuilt with the new score;
 - if the grade is already published, the student is sent a notice that it
   was updated.
 
 The reply is the teacher's submission detail. Students are never sent
-`manual_override`, `ai_score_awarded`, `overridden_by_teacher`,
-`overridden_by` or `overridden_at`; they read the new scores and the
+`manual_override`, `feedback_out_of_date`, `ai_score_awarded`,
+`overridden_by_teacher`, `overridden_by` or `overridden_at`; they read the new scores and the
 recalculated arithmetic note (`individual_scores`, `manual_sum`).
 
 Each refusal's text is in `error` of the standard error body; the examples
@@ -94,23 +103,14 @@ class ErrorBodySerializer(serializers.Serializer):
     message = serializers.CharField(help_text="The text to show the teacher.")
     error = serializers.DictField(
         help_text="Details: `field_errors` holds the same text under the "
-        "field it concerns (`error`, `detail` or the field's name); a credit "
+        "field it concerns (`error`, `detail` or the field's name); a coded "
         "refusal also carries `reason_code`, `error_class`, `remediation`, "
         "`retryable`, `params` and `reference`."
     )
 
 
-def _refusal(text):
-    """The standard error body for a 400 whose message is `text`."""
-    return {
-        "success": False,
-        "message": text,
-        "error": {"field_errors": {"error": text}},
-    }
-
-
-#: Refusals whose body is not the route's own {"error": text} shape: the
-#: serializer's field error and the JSON parser's.
+#: Refusals the route does not give itself, so not coded: the serializer's
+#: field error and the JSON parser's.
 _OTHER_BODIES = {
     "Total with more than 2 decimal places": {
         "success": False,
@@ -120,11 +120,6 @@ _OTHER_BODIES = {
                 "score": ["Ensure that there are no more than 2 decimal places."]
             }
         },
-    },
-    "Not graded yet": {
-        "success": False,
-        "message": "Submission has not been graded yet.",
-        "error": {},
     },
     "Not a number (NaN or Infinity)": {
         "success": False,
@@ -140,74 +135,102 @@ _OTHER_BODIES = {
 }
 
 
+#: Stands for the request's own reference in the examples.
+EXAMPLE_REFERENCE = "7e1c0a52-0000-4000-8000-0000000000aa"
+
+
+def coded_example(error):
+    """The whole body the coded refusal `error` renders as (owner 4B: the
+    route's own refusals are coded)."""
+    remediation = (
+        NO_REMEDIATION if error._remediation == NO_REMEDIATION else error.remediation
+    )
+    body = coded_body(error.reason_code, error.params, str(error), remediation)
+    body["reference"] = EXAMPLE_REFERENCE
+    return {"success": False, "message": str(error), "error": {"field_errors": body}}
+
+
+# name -> (the request that gives it, the coded refusal). Checked by the docs
+# test, which makes each request on a fixture built for it.
+_CODED = {
+    "Nothing sent": ({}, qs.refused()),
+    "Empty question_scores": (
+        {"question_scores": {}},
+        qs.refused("empty_question_scores"),
+    ),
+    "Unknown question": (
+        {"question_scores": {"9": 1}},
+        qs.refused("unknown_question", question="9"),
+    ),
+    "Score above the question's maximum": (
+        {"question_scores": {"3": 6}},
+        qs.refused("question_out_of_range", question="3", max=5),
+    ),
+    "Not a number": (
+        {"question_scores": {"3": "8"}},
+        qs.refused("question_not_a_number", question="3"),
+    ),
+    "More than 2 decimal places": (
+        {"question_scores": {"3": 4.125}},
+        qs.refused("too_many_decimals", question="3"),
+    ),
+    "The same question twice": (
+        {"question_scores": {"3": 4, "03": 5}},
+        qs.refused("duplicate_question", question="03"),
+    ),
+    "Score does not match the questions": (
+        {"score": 20, "question_scores": {"3": 4}},
+        qs.refused("total_disagrees", sent=20, total=14),
+    ),
+    "Total above the assignment's maximum": (
+        {"question_scores": {"1": 10, "2": 10, "3": 5}},
+        qs.refused("total_over_maximum", total=25, max=20),
+    ),
+    "Question grade cannot be edited (old submission)": (
+        {"question_scores": {"3": 4}},
+        qs.unreadable(),
+    ),
+    "Total only, outside 0 to the maximum": (
+        {"score": 26},
+        qs.refused("score_out_of_range", max=25),
+    ),
+    "Not graded yet": (
+        {"score": 20},
+        CodedError(
+            ReasonCode.SUBMISSION_NOT_GRADED,
+            variant="update_grade",
+            remediation=NO_REMEDIATION,
+        ),
+    ),
+}
+
+
 def refusal_body(name):
     """The whole body of the refusal example `name`."""
     if name in _OTHER_BODIES:
         return _OTHER_BODIES[name]
-    return _refusal(REFUSALS[name][1])
+    return coded_example(_CODED[name][1])
 
 
-# name -> (the request that gives it, the refusal text). Checked by the docs
-# test, which makes each request on a fixture built for it.
+# name -> (the request that gives it, the refusal text), in the examples'
+# order.
 REFUSALS = {
-    "Nothing sent": ({}, qs.NOTHING_TO_UPDATE),
-    "Empty question_scores": (
-        {"question_scores": {}},
-        qs.EMPTY_QUESTION_SCORES,
-    ),
-    "Unknown question": (
-        {"question_scores": {"9": 1}},
-        qs.UNKNOWN_QUESTION.format(n="9"),
-    ),
-    "Score above the question's maximum": (
-        {"question_scores": {"3": 6}},
-        qs.OUT_OF_RANGE.format(n="3", max="5"),
-    ),
-    "Not a number": (
-        {"question_scores": {"3": "8"}},
-        qs.NOT_A_NUMBER.format(n="3"),
-    ),
-    "More than 2 decimal places": (
-        {"question_scores": {"3": 4.125}},
-        qs.TOO_MANY_DECIMALS.format(n="3"),
-    ),
-    "The same question twice": (
-        {"question_scores": {"3": 4, "03": 5}},
-        qs.DUPLICATE_QUESTION.format(n="03"),
-    ),
-    "Score does not match the questions": (
-        {"score": 20, "question_scores": {"3": 4}},
-        qs.TOTAL_DISAGREES.format(sent="20", total="14"),
-    ),
-    "Total above the assignment's maximum": (
-        {"question_scores": {"1": 10, "2": 10, "3": 5}},
-        qs.TOTAL_OVER_MAXIMUM.format(total="25", max="20"),
-    ),
-    "Question grade cannot be edited (old submission)": (
-        {"question_scores": {"3": 4}},
-        qs.UNREADABLE_BREAKDOWN,
-    ),
-    "Total only, outside 0 to the maximum": (
-        {"score": 26},
-        "Score must be between 0 and 25 for this assignment.",
-    ),
+    **{
+        name: (request, str(error))
+        for name, (request, error) in _CODED.items()
+        if name != "Not graded yet"
+    },
     "Total with more than 2 decimal places": (
         {"score": 20.125},
         "Score: Ensure that there are no more than 2 decimal places.",
     ),
-    "Not graded yet": (
-        {"score": 20},
-        "Submission has not been graded yet.",
-    ),
+    "Not graded yet": (_CODED["Not graded yet"][0], str(_CODED["Not graded yet"][1])),
 }
 
 #: What the route answers for the errors that are not its own.
 UNAUTHENTICATED = "Please sign in to continue."
 NOT_A_TEACHER = "You must be a teacher to access this endpoint."
 NOT_FOUND = "We couldn't find that submission. It may have been deleted."
-NO_CREDITS = (
-    "There aren't enough AI credits to do this. Top up your credits, then try again."
-)
 
 REQUEST_EXAMPLES = [
     OpenApiExample(
@@ -260,7 +283,7 @@ REPLY_EXAMPLE = {
         "is_published": True,
         "submission_date": "2026-12-02T10:35:28.660795Z",
         "raw_input": "(the answer document, rebuilt with the new score)",
-        "formatted_grade": None,
+        "formatted_grade": "(the written feedback: the AI's words, the new numbers)",
         "answers": [
             {"answer_html": "An answer.", "question_number": 1, "review_flag": None}
         ],
@@ -282,6 +305,7 @@ REPLY_EXAMPLE = {
             "at": "2026-12-02T10:35:28.954857+00:00",
             "reconciled": True,
         },
+        "feedback_out_of_date": True,
         "scheduled_grading_at": None,
         "grading_task_name": None,
         "is_grading_scheduled": False,
@@ -382,11 +406,6 @@ def update_grade_responses(detail_serializer):
                 )
             ],
         ),
-        402: OpenApiResponse(
-            response=ErrorBodySerializer,
-            description="The teacher has no AI credits left (this route needs "
-            "a balance even though changing a grade by hand spends nothing).",
-        ),
         403: OpenApiResponse(
             response=ErrorBodySerializer,
             description="Not a teacher.",
@@ -434,7 +453,112 @@ whole question-by-question breakdown.
   (`total_score`) and `reconciled`: true when that total was worked out from
   the question scores, false when only a total was set, so the questions may
   not add up to it.
+- `feedback_out_of_date`: true when the grade was changed by hand after the
+  AI last wrote the feedback (`formatted_grade`): its numbers are up to date,
+  its words may be about the old score. POST `refresh-feedback` writes it
+  again, and the flag is false once the new feedback is saved. False when
+  nobody changed the grade by hand or there is no written feedback.
 
-Students are never sent `manual_override` or any of the per-question
+Students are never sent `manual_override`, `feedback_out_of_date` or any of the per-question
 override fields.
 """
+
+
+# --- POST submissions/{id}/refresh-feedback/ (owner, 2026-12-02) ---
+
+# Both refusals answer in the house coded envelope (SM review 2026-12-03).
+# The 409's texts are the spec of REGRADE_AWAITING_APPROVAL (owner-approved
+# D1); the 400 is SUBMISSION_NOT_GRADED's "refresh_feedback" variant.
+REFRESH_FEEDBACK_NOT_GRADED_NEXT = "Grade it first, then refresh the feedback."
+
+
+def coded_refusal_example(code, variant=None, remediation=None):
+    """The whole body a coded refusal of this route renders as."""
+    return coded_example(CodedError(code, variant=variant, remediation=remediation))
+
+
+REFRESH_FEEDBACK_STARTED = "Refreshing the feedback"
+
+REFRESH_FEEDBACK_SUMMARY = "Write a submission's feedback again with AI"
+
+REFRESH_FEEDBACK_DESCRIPTION = """\
+Asks the AI to write the feedback (`formatted_grade`) of a graded submission
+again, from the grade as it is now. Use it after changing a grade by hand,
+when `feedback_out_of_date` is true. The scores do not change.
+
+- For the course's teacher only. It **spends AI credits**, so it needs a
+  credit balance.
+- The request has no body. The reply is 202 with a `task_id`; follow the task
+  as any other background task.
+- The current feedback stays in place until the new one is saved. If the task
+  fails, the current feedback stays.
+- If the grade changes again while the AI is writing, the new feedback is not
+  saved and `feedback_out_of_date` stays true. Ask again.
+- A submission with a re-grade waiting for your approval is refused (409).
+"""
+
+
+def refresh_feedback_responses(task_serializer):
+    """The responses of refresh-feedback."""
+
+    def refused(description, name, body):
+        return OpenApiResponse(
+            response=ErrorBodySerializer,
+            description=description,
+            examples=[OpenApiExample(name, value=body, response_only=True)],
+        )
+
+    def detail(text):
+        return {
+            "success": False,
+            "message": text,
+            "error": {"field_errors": {"detail": text}},
+        }
+
+    return {
+        202: OpenApiResponse(
+            response=task_serializer,
+            description="The AI is writing the feedback again.",
+            examples=[
+                OpenApiExample(
+                    "Started",
+                    value={
+                        "success": True,
+                        "message": REFRESH_FEEDBACK_STARTED,
+                        "data": {
+                            "submission_id": "0b9f3e0e-2c0a-4a55-9c7e-7e8c1d6d1a11",
+                            "task_id": "5d0c2f7a-0000-4000-8000-00000000c001",
+                            "message": REFRESH_FEEDBACK_STARTED,
+                        },
+                    },
+                    response_only=True,
+                )
+            ],
+        ),
+        400: refused(
+            "Not graded yet.",
+            "Not graded yet",
+            coded_refusal_example(
+                ReasonCode.SUBMISSION_NOT_GRADED,
+                variant="refresh_feedback",
+                remediation=REFRESH_FEEDBACK_NOT_GRADED_NEXT,
+            ),
+        ),
+        401: refused("Not signed in.", "Not signed in", detail(UNAUTHENTICATED)),
+        402: OpenApiResponse(
+            response=ErrorBodySerializer,
+            description="The teacher has no AI credits left.",
+        ),
+        403: refused("Not a teacher.", "Not a teacher", detail(NOT_A_TEACHER)),
+        404: refused(
+            "No such submission, or it is not one of this teacher's.",
+            "Not found",
+            detail(NOT_FOUND),
+        ),
+        409: refused(
+            "A re-grade of this submission is waiting for the teacher's "
+            "approval. Nothing was started.",
+            "Re-grade waiting for approval",
+            coded_refusal_example(ReasonCode.REGRADE_AWAITING_APPROVAL),
+        ),
+    }

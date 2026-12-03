@@ -69,6 +69,7 @@ from classrooms.models import (
     teacher_sessions,
 )
 from classrooms.permissions import IsSchoolAdmin, IsStudent, IsSuperAdmin, IsTeacher
+from classrooms.summary_freshness import grades_changed_since
 from dashboard.models import SchoolAtRiskSnapshot
 from dashboard.query_params import QueryParamError
 from dashboard.question_difficulty import (
@@ -3867,6 +3868,13 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                         "grade_trend": trend,
                         "assignment_history": assignment_history,
                         "ai_student_summary": enrollment.ai_summary,
+                        "ai_student_summary_out_of_date": grades_changed_since(
+                            enrollment.ai_summary_generated_at,
+                            (
+                                (s.graded_at, s.regraded_at)
+                                for s in student_course_submissions
+                            ),
+                        ),
                         "at_risk": at_risk,
                     }
                 )

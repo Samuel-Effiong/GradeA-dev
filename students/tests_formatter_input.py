@@ -8,7 +8,7 @@ result:
   * the automatic follow-up after a grading (students/services.py);
   * the teacher's "teacher feedback" route, when no formatted grade exists
     yet (students/views.py);
-  * the teacher's "update grade" route (students/views.py).
+  * the teacher's "refresh feedback" route (students/views.py).
 
 Each one placed the whole saved result in the prompt. The second-opinion
 block in it is the second grader's marks and reasons and, when the second
@@ -207,7 +207,7 @@ class TeacherRoutesFormatterPromptTest(APITestCase):
         )
 
     @patch("students.views.formatted_grade_async")
-    def test_the_prompt_dispatched_by_update_grade(self, mock_formatted):
+    def test_the_prompt_dispatched_by_refresh_feedback(self, mock_formatted):
         mock_formatted.delay.return_value.id = "fake-task-id"
         response = self.client.patch(
             reverse(
@@ -218,6 +218,14 @@ class TeacherRoutesFormatterPromptTest(APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_formatted.delay.assert_not_called()  # a hand edit runs no AI
+        response = self.client.post(
+            reverse(
+                "student-submission-refresh-feedback",
+                kwargs={"pk": self.submission.pk},
+            )
+        )
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         self.submission.refresh_from_db()
         self.assertIn("second_opinion", self.submission.feedback)
         assert_prompt_has_the_result_without_the_second_opinion(

@@ -65,7 +65,11 @@ from AutoGrader.uploads import (
     validate_upload_size,
 )
 from billing.access_control import AIFeatureNotAvailableError
-from billing.errors import InsufficientCreditsError
+from billing.errors import (
+    EmptyWalletError,
+    InsufficientCreditsError,
+    is_individual_teacher,
+)
 from billing.job_ref import ai_job_schema, settled_job_id, tracking, with_ai_job_id
 from billing.refusals import log_refusal, refusal_response
 from classrooms.models import (
@@ -94,6 +98,7 @@ from users.models import UserTypes
 from users.permissions import HasCreditBalance
 
 from . import category_fields
+from .duplicates import save_new_assignment
 from .file_uploads import sha256_of_uploaded_file, upload_assignment_file
 from .models import (  # Rubric
     Assignment,
@@ -281,6 +286,19 @@ def typed_extraction_content(raw_input):
             400: OpenApiResponse(
                 description="Invalid input. Missing required fields or invalid data format"
             ),
+            409: OpenApiResponse(
+                description=(
+                    "ASSIGNMENT_ALREADY_EXISTS: the course already has an "
+                    "assignment with this title and text. Nothing was "
+                    "processed or charged."
+                )
+            ),
+            502: OpenApiResponse(
+                description=(
+                    "ASSIGNMENT_EXTRACTION_FAILED: the AI could not turn the "
+                    "text into an assignment. Retryable."
+                )
+            ),
         },
     ),
     retrieve=extend_schema(
@@ -349,6 +367,12 @@ def typed_extraction_content(raw_input):
             # 401: OpenApiResponse(description="Authentication credentials were not provided"),
             # 403: OpenApiResponse(description="You do not have permission to perform this action"),
             404: OpenApiResponse(description="Assignment not found"),
+            502: OpenApiResponse(
+                description=(
+                    "ASSIGNMENT_EXTRACTION_FAILED: the AI could not turn the "
+                    "text into an assignment. Retryable."
+                )
+            ),
         },
     ),
     destroy=extend_schema(
@@ -519,7 +543,8 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         )
         # Q3 = A2: PUBLISHED waits for the processing that follows.
         set_status(assignment, assignment_status, processing_follows=True)
-        assignment.save()
+        # Bug 2 (owner 2026-12-03): a duplicate is a coded 409, not a 500.
+        save_new_assignment(assignment)
 
         emit(
             AuditAction.ASSIGNMENT_CREATE,
@@ -556,6 +581,13 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             ),
             400: OpenApiResponse(
                 description="Invalid input. Missing required fields or invalid data format"
+            ),
+            409: OpenApiResponse(
+                description=(
+                    "ASSIGNMENT_ALREADY_EXISTS: the course already has an "
+                    "assignment with this title and text. Nothing was "
+                    "processed or charged."
+                )
             ),
             500: OpenApiResponse(description="Internal server error"),
         },
@@ -597,7 +629,8 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         )
         # Q3 = A2: PUBLISHED waits for the processing that follows.
         set_status(assignment, assignment_status, processing_follows=True)
-        assignment.save()
+        # Bug 2 (owner 2026-12-03): a duplicate is a coded 409, not a 500.
+        save_new_assignment(assignment)
 
         emit(
             AuditAction.ASSIGNMENT_CREATE,
@@ -692,9 +725,13 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             if picked:
                 category_fields.apply(instance, picked)
                 instance.save(update_fields=[*picked, "updated_at"])
+            # The permission raises the coded refusal itself; a False (no
+            # signed-in user) is answered with the same refusal (owner
+            # 2026-12-03, "proper format").
             if not HasCreditBalance().has_permission(request, self):
-                raise PermissionDenied(
-                    "Insufficient credits to re-process this assignment edit."
+                raise EmptyWalletError(
+                    "Credit wallet is empty",
+                    individual=is_individual_teacher(request.user),
                 )
 
             content = typed_extraction_content(raw_input)

@@ -32,6 +32,7 @@ from ai_processor.tools import (
     encode_image,
 )
 from assignments.exceptions import (
+    AssignmentExtractionFailedError,
     FileNotAPdfError,
     FileTooLargeError,
     FileTypeUnsupportedError,
@@ -421,6 +422,84 @@ def ai_assignment_content_only(ai_output):
         for key, value in ai_output.items()
         if key in AI_ASSIGNMENT_CONTENT_FIELDS
     }
+
+
+def raise_typed_extraction_failure(exc, *, upload):
+    """For typed text, turn an unclassified extraction fault into
+    ASSIGNMENT_EXTRACTION_FAILED (owner 2026-12-03, "proper format"). A
+    refusal that already has its own answer (a coded error, credits, plan,
+    a cancelled task, an API error) and every upload fault are left as they
+    are; the caller re-raises them."""
+    from rest_framework.exceptions import APIException
+
+    from AutoGrader.reason_codes import CodedError
+    from billing.access_control import AIFeatureNotAvailableError
+    from billing.errors import InsufficientCreditsError
+    from students.exceptions import TaskCancelledError
+
+    if upload or isinstance(
+        exc,
+        (
+            CodedError,
+            InsufficientCreditsError,
+            AIFeatureNotAvailableError,
+            TaskCancelledError,
+            APIException,
+        ),
+    ):
+        return
+    logger.warning("Typed extraction failed: %s", type(exc).__name__)
+    raise AssignmentExtractionFailedError() from exc
+
+
+TYPE_AND_POINTS_SETTLED = (
+    "Assignment type and points settled: user=%s type=%s->%s total=%s->%s"
+)
+
+
+def settle_type_and_points(assignment_questions):
+    """Make an extraction reply's assignment_type, total_points and
+    question_count agree with its questions (owner 2026-12-03, ruling 2A).
+
+    The model sometimes states ESSAY or OBJECTIVE over questions of mixed
+    types; the serializer refuses that, and the save failed after the paid
+    call (QA, beta tasks e8fafa00 and f005e5c1). Mixed types make the
+    assignment HYBRID; one type that differs from the stated one replaces
+    it; a question with no question_type does not count. total_points is
+    the sum of the question points (the model proposes points when the
+    document gives none, and the teacher can edit them) when every question
+    has numeric points and the sum is a whole number, which the integer
+    field needs; otherwise the stated total is kept. Called right after
+    ai_assignment_content_only."""
+    questions = assignment_questions.get("questions")
+    if not isinstance(questions, list) or not questions:
+        return assignment_questions
+
+    types = {
+        q.get("question_type")
+        for q in questions
+        if isinstance(q, dict) and q.get("question_type")
+    }
+    stated = assignment_questions.get("assignment_type")
+    if types and stated != "HYBRID" and types != {stated}:
+        assignment_questions["assignment_type"] = (
+            "HYBRID" if len(types) > 1 else next(iter(types))
+        )
+
+    points: list[float] = [
+        q["points"]
+        for q in questions
+        if isinstance(q, dict)
+        and isinstance(q.get("points"), (int, float))
+        and not isinstance(q.get("points"), bool)
+    ]
+    total = sum(points)
+    # Only a full set of question points replaces the stated total: a sum
+    # over some of the questions is not the assignment's total.
+    if len(points) == len(questions) and total > 0 and total == int(total):
+        assignment_questions["total_points"] = int(total)
+    assignment_questions["question_count"] = len(questions)
+    return assignment_questions
 
 
 # H-158. Grading pairs a question with the student's answer BY its
@@ -1065,16 +1144,37 @@ class AssignmentProcessingService:
 
         ensure_task_not_cancelled(processing_task_id)
         extraction_started_at = timezone.now()
-        assignment_questions = ai_assignment_content_only(
-            ai_processor.extract_assignment_with_retry(
+        try:
+            ai_output = ai_processor.extract_assignment_with_retry(
                 user,
                 content,
                 max_retries=3,
                 upload=upload,
                 processing_task_id=processing_task_id,
             )
-        )
+        except Exception as exc:
+            raise_typed_extraction_failure(exc, upload=upload)
+            raise
+        assignment_questions = ai_assignment_content_only(ai_output)
         extraction_completed_at = timezone.now()
+        stated = (
+            assignment_questions.get("assignment_type"),
+            assignment_questions.get("total_points"),
+        )
+        settle_type_and_points(assignment_questions)
+        settled = (
+            assignment_questions.get("assignment_type"),
+            assignment_questions.get("total_points"),
+        )
+        if settled != stated:
+            logger.info(
+                TYPE_AND_POINTS_SETTLED,
+                getattr(user, "id", None),
+                stated[0],
+                settled[0],
+                stated[1],
+                settled[1],
+            )
 
         # H-158: before the stored AI copy below, the document and the
         # serializer read the numbers.
@@ -1177,6 +1277,15 @@ class AssignmentProcessingService:
             serializer = AssignmentSerializer(
                 assignment, data=assignment_data, partial=True
             )
+            if not serializer.is_valid() and not upload:
+                # What the AI returned cannot be saved: for typed text that
+                # is a failed extraction (owner 2026-12-03). The field
+                # errors are AI output and stay in the log only as names.
+                logger.warning(
+                    "Typed extraction refused by the save: fields=%s",
+                    sorted(serializer.errors),
+                )
+                raise AssignmentExtractionFailedError()
             serializer.is_valid(raise_exception=True)
             serializer.save()
             apply_requested_status(assignment)

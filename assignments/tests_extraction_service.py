@@ -429,15 +429,16 @@ class UpdateAssignmentFromExtractionTest(TestCase):
         """
         The model can return something the serializer rejects. When it
         does, the assignment must be left exactly as it was rather than
-        half-written.
+        half-written. For typed text the refusal is the coded
+        ASSIGNMENT_EXTRACTION_FAILED (owner 2026-12-03).
         """
-        from rest_framework.exceptions import ValidationError
+        from assignments.exceptions import AssignmentExtractionFailedError
 
         mock_ai.return_value = extraction_payload(
             questions=[{"question_number": 1, "question_text": "<p>no type</p>"}]
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(AssignmentExtractionFailedError):
             AssignmentProcessingService.update_assignment_from_extraction(
                 self.teacher, self.assignment, self.content
             )

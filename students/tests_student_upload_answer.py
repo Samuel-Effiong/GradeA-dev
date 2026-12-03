@@ -101,12 +101,13 @@ KEYS = [
     "pending_graded_at",
 ]
 
-#: The teacher's page (the staff detail serializer) carries one more key than
-#: a student's answer: the staff-only manual_override from question scores
-#: (owner, 2026-12-02), right after question_breakdown. A student never sees it.
+#: The teacher's page (the staff detail serializer) carries two more keys than
+#: a student's answer: the staff-only manual_override and
+#: feedback_out_of_date (owner, 2026-12-02), right after question_breakdown.
+#: A student never sees them.
 TEACHER_KEYS = (
     KEYS[: KEYS.index("question_breakdown") + 1]
-    + ["manual_override"]
+    + ["manual_override", "feedback_out_of_date"]
     + KEYS[KEYS.index("question_breakdown") + 1 :]
 )
 
@@ -199,6 +200,7 @@ class AFirstUploadTest(UploadAnswerBase):
         answer = self.upload()
         self.assertEqual(list(answer), KEYS)
         self.assertNotIn("manual_override", answer)
+        self.assertNotIn("feedback_out_of_date", answer)
 
     def test_the_students_own_facts_keep_their_values(self):
         answer = self.upload()

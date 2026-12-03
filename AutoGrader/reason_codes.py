@@ -49,6 +49,7 @@ from billing.errors import (
 from departments import wording as dept_wording
 from lessons import wording as lesson_wording
 from library import wording as library_wording
+from students import grade_edit_wording
 from tags import wording as tag_wording
 
 #: The keys a coded body adds next to "error". The renderer hides them from
@@ -678,6 +679,59 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "This submission hasn't been graded yet, so it can't be published.",
         "Grade it first, then publish.",
         retryable=False,
+        # POST submissions/{id}/refresh-feedback (SM review 2026-12-03) and
+        # PATCH update-grade (owner 4B): each route's existing sentence.
+        # update-grade answers with no remediation (NO_REMEDIATION).
+        alternative_messages={
+            "refresh_feedback": grade_edit_wording.NOT_GRADED,
+            "update_grade": grade_edit_wording.NOT_GRADED,
+        },
+        alternative_remediations=("Grade it first, then refresh the feedback.",),
+    ),
+    # POST submissions/{id}/refresh-feedback with a re-grade waiting for the
+    # teacher's approval (owner-approved D1, 2026-12-03, word for word: the
+    # sentence, then what to do).
+    ReasonCode.REGRADE_AWAITING_APPROVAL: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        "This submission has a re-grade waiting for your approval.",
+        "Publish it or change the grade, then refresh the feedback.",
+        retryable=False,
+    ),
+    # PATCH submissions/{id}/update-grade (owner 4B, 2026-12-03): each
+    # refusal the route gives itself, its existing sentence word for word
+    # (students/grade_edit_wording.py). No remediation: each sentence says
+    # what to send. A number param reads in the sentence as :g.
+    ReasonCode.GRADE_EDIT_INVALID: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_400_BAD_REQUEST,
+        grade_edit_wording.NOTHING_TO_UPDATE,
+        "",
+        retryable=False,
+        params=frozenset({"question", "max", "total", "sent"}),
+        alternative_messages={
+            "score_not_a_number": grade_edit_wording.SCORE_NOT_A_NUMBER,
+            "score_out_of_range": grade_edit_wording.SCORE_OUT_OF_RANGE,
+            "empty_question_scores": grade_edit_wording.EMPTY_QUESTION_SCORES,
+            "duplicate_question": grade_edit_wording.DUPLICATE_QUESTION,
+            "question_not_a_number": grade_edit_wording.NOT_A_NUMBER,
+            "too_many_decimals": grade_edit_wording.TOO_MANY_DECIMALS,
+            "unknown_question": grade_edit_wording.UNKNOWN_QUESTION,
+            "question_out_of_range": grade_edit_wording.OUT_OF_RANGE,
+            "total_over_maximum": grade_edit_wording.TOTAL_OVER_MAXIMUM,
+            "total_disagrees": grade_edit_wording.TOTAL_DISAGREES,
+        },
+    ),
+    # The grade on record cannot take a hand edit until it is graded again
+    # (no question breakdown to edit, or no maximum to work a percentage
+    # from). Each sentence already says to re-grade.
+    ReasonCode.GRADE_EDIT_NEEDS_REGRADE: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_400_BAD_REQUEST,
+        grade_edit_wording.UNREADABLE_BREAKDOWN,
+        "",
+        retryable=False,
+        alternative_messages={"no_maximum": grade_edit_wording.NO_RECORDED_MAXIMUM},
     ),
     # Owner 2026-12-02 (Q3 = A2): publishing an assignment that has no
     # questions yet (assignments.publishing). Text approved by the owner.
@@ -687,6 +741,26 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "This assignment hasn't been processed yet, so it can't be published.",
         "Save it again to retry.",
         retryable=False,
+    ),
+    # Owner 2026-12-03, approved word for word: a typed create with the
+    # course, title and text of an existing assignment (the database's
+    # unique_assignment_per_course), refused before anything is processed.
+    ReasonCode.ASSIGNMENT_ALREADY_EXISTS: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        "This course already has an assignment with this title and text.",
+        "Open that assignment, or change the title.",
+        retryable=False,
+    ),
+    # Owner 2026-12-03, approved word for word: the AI could not turn a
+    # teacher's typed text into an assignment, or the save refused what it
+    # returned. Typed paths only; uploads keep their own codes.
+    ReasonCode.ASSIGNMENT_EXTRACTION_FAILED: ReasonSpec(
+        ErrorClass.PROVIDER,
+        status.HTTP_502_BAD_GATEWAY,
+        "We couldn't turn this text into an assignment.",
+        "Try again. If it keeps happening, contact support and quote the " "reference.",
+        retryable=True,
     ),
     # Epic C1 tags (plan 11 D6). No remediation: each message already says
     # what to do (SM ruling 3). TAG_NAME_TAKEN names the existing tag's type

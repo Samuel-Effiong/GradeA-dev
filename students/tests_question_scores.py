@@ -94,6 +94,8 @@ NEVER_FOR_A_STUDENT = (
     "overridden_by",
     "overridden_at",
     "manual_override",
+    "feedback_out_of_date",
+    "formatted_at",
 )
 
 
@@ -139,7 +141,7 @@ class ScoresBase(StudentFeedbackRoutesBase):
         """The PATCH, with what runs after it replaced and counted."""
         with (
             patch("students.views.formatted_grade_async") as task,
-            patch("students.views.refresh_student_summary") as summary,
+            patch("students.services.student_summary_async") as summary,
             patch("students.views.notify_student_of_graded_submission") as notice,
             self.captureOnCommitCallbacks(execute=True),
         ):
@@ -175,7 +177,7 @@ class ScoresBase(StudentFeedbackRoutesBase):
         )
         self.assertEqual(after.formatted_grade, before.formatted_grade)
         self.task.delay.assert_not_called()
-        self.summary.assert_not_called()
+        self.summary.delay.assert_not_called()
         self.notice.assert_not_called()
         return response
 
@@ -469,12 +471,14 @@ class WhatUpdateGradeAlreadyDoes(ScoresBase):
         self.assertEqual(row.review_reasons[-1]["resolved"], "overridden")
         self.assertEqual(row.review_reasons[-1]["by"], str(self.teacher.id))
         self.assertIs(row.was_regraded, True)
-        self.assertIsNone(row.formatted_grade)
+        # Owner 2026-12-02: kept, not cleared (tests_hand_edit_no_ai_rerun).
+        self.assertEqual(row.formatted_grade, "OLD FORMATTED GRADE")
 
-    def test_one_formatting_task_one_summary_refresh_one_notice_per_save(self):
+    def test_one_notice_and_no_ai_per_save(self):
+        # Owner 2026-12-02: no formatting task and no summary refresh.
         self.patch_grade({"question_scores": {"1": 7, "2": 5}})
-        self.task.delay.assert_called_once()
-        self.summary.assert_called_once()
+        self.task.delay.assert_not_called()
+        self.summary.delay.assert_not_called()
         self.notice.assert_called_once()
         self.assertIs(self.notice.call_args.kwargs["is_update"], True)
 
@@ -484,12 +488,7 @@ class WhatUpdateGradeAlreadyDoes(ScoresBase):
         )
         self.patch_grade({"question_scores": {"1": 7}})
         self.notice.assert_not_called()
-        self.task.delay.assert_called_once()
-
-    def test_the_formatter_is_sent_the_new_scores(self):
-        self.patch_grade({"question_scores": {"1": 7}})
-        sent = self.task.delay.call_args.args[1]
-        self.assertIn('"score_awarded": 7', sent.replace("'", '"'))
+        self.task.delay.assert_not_called()
 
     def test_the_answer_document_is_rebuilt(self):
         with patch(
@@ -575,7 +574,7 @@ class TwoTeachersAtOnce(APITransactionTestCase):
                 barrier.wait(timeout=10)
                 with (
                     patch("students.views.formatted_grade_async") as task,
-                    patch("students.views.refresh_student_summary"),
+                    patch("students.services.student_summary_async"),
                     patch("students.views.notify_student_of_graded_submission"),
                 ):
                     task.delay.return_value.id = f"t-{uuid.uuid4()}"
@@ -685,10 +684,7 @@ class NeverForAStudent(ScoresBase):
 
     def test_the_formatter_is_not_sent_them_either(self):
         self.patch_grade({"question_scores": {"1": 9}})
-        sent = self.task.delay.call_args.args[1]
-        for name in NEVER_FOR_A_STUDENT:
-            self.assertNotIn(name, sent)
-        # And the function itself, on a result that has them all.
+        # What refresh-feedback sends (tests_hand_edit_no_ai_rerun.py posts it).
         edited = self.row().feedback
         projected = grading_result_for_formatter(edited)
         for name in NEVER_FOR_A_STUDENT:

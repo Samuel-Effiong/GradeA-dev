@@ -55,6 +55,7 @@ from students.exceptions import (
     SubmissionLimitReachedError,
     TaskCancelledError,
 )
+from students.formatted_feedback import stamp_formatted_at
 from students.grading_gates import rubric_missing
 from students.kept_uploads import KeptFileLost, is_kept, open_upload
 from students.models import (
@@ -325,8 +326,10 @@ def extract_assignment_background_task(
                 "assignment_id": assignment_id,
             },
             fallback_message=(
-                "We couldn't extract the assignment content from your file. "
-                "Please check the file and try again, or contact support if "
+                # Typed text (owner 2026-12-03, approved): this task runs
+                # for create-async only, never for an upload.
+                "We couldn't extract the assignment content from your text. "
+                "Please check the text and try again, or contact support if "
                 "this continues."
             ),
         )
@@ -983,8 +986,8 @@ def format_grade(self, submission_id, prompt, processing_task_id=None):
         update_processing_task(
             processing_task_id, meta={"step": "Saving formatted grade"}
         )
-        submission.formatted_grade = _reconcile_formatted_grade_numbers(
-            formatted_grade, submission
+        submission.formatted_grade = stamp_formatted_at(
+            _reconcile_formatted_grade_numbers(formatted_grade, submission)
         )
         # Only its own field (BE-I-04): this row was read before a slow AI
         # call. A whole-row save would write the score and the label it
@@ -1286,8 +1289,10 @@ def formatted_grade_async(
             )
             if for_held:
                 submission.pending_result = row.pending_result
-                worded = _reconcile_formatted_grade_numbers(
-                    formatted_grade, held_view(submission)
+                worded = stamp_formatted_at(
+                    _reconcile_formatted_grade_numbers(
+                        formatted_grade, held_view(submission)
+                    )
                 )
                 row.pending_result = {
                     **row.pending_result,
@@ -1300,8 +1305,8 @@ def formatted_grade_async(
                 submission.refresh_from_db(
                     fields=["score", "score_percentage", "max_points", "feedback"]
                 )
-                submission.formatted_grade = _reconcile_formatted_grade_numbers(
-                    formatted_grade, submission
+                submission.formatted_grade = stamp_formatted_at(
+                    _reconcile_formatted_grade_numbers(formatted_grade, submission)
                 )
                 submission.save(update_fields=["formatted_grade"])
 

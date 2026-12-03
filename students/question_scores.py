@@ -30,34 +30,49 @@ from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from ai_processor.services import AIProcessor
+from audit.enums import ReasonCode
+from AutoGrader.reason_codes import NO_REMEDIATION, CodedError
 
 TWO_PLACES = Decimal("0.01")
 
-# Owner-approved wording (2026-12-02): every refusal below, as written.
-# {n} is the question number as the teacher sent it.
-NOTHING_TO_UPDATE = "Send a 'score', a 'question_scores' value, or both."
-EMPTY_QUESTION_SCORES = "Send at least one question in 'question_scores'."
-DUPLICATE_QUESTION = "Question {n} appears more than once in 'question_scores'."
-NOT_A_NUMBER = "The score for question {n} must be a number."
-TOO_MANY_DECIMALS = "The score for question {n} can have at most 2 decimal places."
-UNKNOWN_QUESTION = "Question {n} is not part of this submission."
-OUT_OF_RANGE = "The score for question {n} must be between 0 and {max}."
-UNREADABLE_BREAKDOWN = (
-    "This submission's question-by-question grade can't be edited. Re-grade "
-    "the submission first."
-)
-TOTAL_OVER_MAXIMUM = (
-    "The question scores add up to {total}, which is more than the {max} "
-    "points this assignment is worth."
-)
-TOTAL_DISAGREES = (
-    "The score you sent ({sent}) does not match the question scores, which "
-    "add up to {total}."
-)
+# The refusal sentences (owner-approved 2026-12-02) live in
+# students/grade_edit_wording.py; the reason-code catalogue reads them as
+# GRADE_EDIT_INVALID's and GRADE_EDIT_NEEDS_REGRADE's messages.
 
 
-class QuestionScoreError(Exception):
-    """A refusal; its text is the 400's message."""
+class QuestionScoreError(CodedError):
+    """A refusal (owner 4B, 2026-12-03): a coded GRADE_EDIT_INVALID, or
+    GRADE_EDIT_NEEDS_REGRADE for a breakdown that cannot be edited. Its
+    text is the 400's message; it has no remediation (the sentence says
+    what to do)."""
+
+    reason_code = ReasonCode.GRADE_EDIT_INVALID
+
+    def __init__(
+        self,
+        reason_code=None,
+        params=None,
+        detail=None,
+        display=None,
+        remediation=NO_REMEDIATION,
+        variant=None,
+    ):
+        super().__init__(reason_code, params, detail, display, remediation, variant)
+
+
+def refused(variant=None, **params):
+    """A GRADE_EDIT_INVALID refusal of message `variant`. A number param
+    reads in the sentence as `:g` (25, 4.5); the body keeps the number."""
+    display = {
+        name: f"{value:g}"
+        for name, value in params.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    }
+    return QuestionScoreError(params=params, display=display, variant=variant)
+
+
+def unreadable():
+    return QuestionScoreError(ReasonCode.GRADE_EDIT_NEEDS_REGRADE)
 
 
 def number(value):
@@ -168,7 +183,7 @@ def plan_question_scores(feedback, raw, *, max_total):
         or not evaluations
         or not all(isinstance(e, dict) for e in evaluations)
     ):
-        raise QuestionScoreError(UNREADABLE_BREAKDOWN)
+        raise unreadable()
     index_of = {}
     stored = []
     for index, evaluation in enumerate(evaluations):
@@ -179,52 +194,46 @@ def plan_question_scores(feedback, raw, *, max_total):
             or key in index_of
             or score is None
         ):
-            raise QuestionScoreError(UNREADABLE_BREAKDOWN)
+            raise unreadable()
         index_of[key] = index
         stored.append(score)
 
     changes = {}
     for key, (label, value) in sent.items():
         if key not in index_of:
-            raise QuestionScoreError(UNKNOWN_QUESTION.format(n=label))
+            raise refused("unknown_question", question=label)
         index = index_of[key]
         maximum = _decimal(evaluations[index].get("max_points"))
         if maximum is None or maximum < 0:
-            raise QuestionScoreError(UNREADABLE_BREAKDOWN)
+            raise unreadable()
         if value < 0 or value > maximum:
-            raise QuestionScoreError(
-                OUT_OF_RANGE.format(n=label, max=f"{number(maximum):g}")
-            )
+            raise refused("question_out_of_range", question=label, max=number(maximum))
         changes[key] = (value, index)
         stored[index] = value
 
     total = round_total(sum(stored, Decimal(0)))
     if total > max_total:
-        raise QuestionScoreError(
-            TOTAL_OVER_MAXIMUM.format(
-                total=f"{number(total):g}", max=f"{number(max_total):g}"
-            )
-        )
+        raise refused("total_over_maximum", total=number(total), max=number(max_total))
     return QuestionScorePlan(total=total, changes=changes)
 
 
 def _parse_sent(raw):
     """key -> (the key as sent, the score as a Decimal), in sent order."""
     if not isinstance(raw, dict) or not raw:
-        raise QuestionScoreError(EMPTY_QUESTION_SCORES)
+        raise refused("empty_question_scores")
     sent = {}
     for label, value in raw.items():
         key = _key(label)
         if key in sent:
-            raise QuestionScoreError(DUPLICATE_QUESTION.format(n=label))
+            raise refused("duplicate_question", question=label)
         score = _decimal(value)
         if score is None:
-            raise QuestionScoreError(NOT_A_NUMBER.format(n=label))
+            raise refused("question_not_a_number", question=label)
         try:
             whole_cents = score == score.quantize(TWO_PLACES)
         except InvalidOperation:
             whole_cents = False
         if not whole_cents:
-            raise QuestionScoreError(TOO_MANY_DECIMALS.format(n=label))
+            raise refused("too_many_decimals", question=label)
         sent[key] = (label, score)
     return sent

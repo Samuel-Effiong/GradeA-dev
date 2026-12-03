@@ -28,6 +28,7 @@ VARYING = {
     "at",
     "overridden_by",
     "overridden_at",
+    "formatted_grade",  # the example shortens it
 }
 
 
@@ -117,7 +118,7 @@ class TheGeneratedSchema(ScoresBase):
 
     def test_every_status_the_route_gives_is_documented(self):
         responses = self.op()["responses"]
-        self.assertEqual(set(responses), {"200", "400", "401", "402", "403", "404"})
+        self.assertEqual(set(responses), {"200", "400", "401", "403", "404"})
         for code, response in responses.items():
             with self.subTest(code=code):
                 self.assertTrue(response["description"])
@@ -199,7 +200,34 @@ class TheExamplesAreWhatTheRouteAnswers(ScoresBase):
                 real = self.patch_grade(request)
                 self.assertEqual(real.status_code, 400, real.content[:300])
                 self.assertEqual(real.json()["message"], text)
-                self.assertEqual(real.json(), docs.refusal_body(name))
+                self.assertEqual(self.reference_masked(real), docs.refusal_body(name))
+
+    def reference_masked(self, response):
+        """The real body, a coded refusal's per-request reference set to the
+        examples' one (owner 4B, 2026-12-03)."""
+        body = response.json()
+        fields = body.get("error", {}).get("field_errors", {})
+        if "reference" in fields:
+            self.assertTrue(fields["reference"])
+            fields["reference"] = docs.EXAMPLE_REFERENCE
+        return body
+
+    def test_the_routes_own_refusals_are_coded_examples(self):
+        # Owner 4B: every refusal the route gives itself is in the house
+        # coded envelope; only the serializer's and the JSON parser's are not.
+        not_the_routes = {
+            "Total with more than 2 decimal places",
+            "Not a number (NaN or Infinity)",
+        }
+        for name in [*docs.REFUSALS, "Not a number (NaN or Infinity)"]:
+            with self.subTest(name):
+                fields = docs.refusal_body(name)["error"]["field_errors"]
+                if name in not_the_routes:
+                    self.assertNotIn("reason_code", fields)
+                else:
+                    self.assertEqual(fields["error_class"], "USER")
+                    self.assertIs(fields["retryable"], False)
+                    self.assertEqual(fields["reference"], docs.EXAMPLE_REFERENCE)
 
     def test_the_nan_example(self):
         real = self.patch_grade(None, raw='{"question_scores": {"1": NaN}}')
@@ -208,7 +236,7 @@ class TheExamplesAreWhatTheRouteAnswers(ScoresBase):
             real.json(), docs.refusal_body("Not a number (NaN or Infinity)")
         )
 
-    def test_401_403_404_and_402(self):
+    def test_401_403_and_404(self):
         url = self.url()
         anon = APIClient()
         self.assertEqual(anon.patch(url, {"score": 1}, format="json").status_code, 401)

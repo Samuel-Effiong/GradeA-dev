@@ -266,6 +266,23 @@ def grading_result_for_formatter(grading):
     return sent
 
 
+def read_formatted_grade(stored):
+    """`StudentSubmission.formatted_grade` as the dictionary it holds, or
+    None for anything that cannot be taken apart: text that is not a Python
+    literal, a literal that is not a dictionary, text over the size limit,
+    text the reader fails on for any reason. Read, never run."""
+    if isinstance(stored, str):
+        if len(stored) > MAX_FORMATTED_GRADE_CHARACTERS:
+            return None
+        try:
+            stored = ast.literal_eval(stored)
+        except Exception:  # noqa: BLE001 - every failure to read is "nothing"
+            return None
+    # Else the dictionary itself, on a row object that has not been saved
+    # and read back yet.
+    return stored if isinstance(stored, dict) else None
+
+
 def student_safe_formatted_grade(stored):
     """What a student is shown of `StudentSubmission.formatted_grade`.
 
@@ -288,18 +305,8 @@ def student_safe_formatted_grade(stored):
     A limit this cannot remove: a sentence written TO the student may
     itself restate a flag or, in a row formatted before H-127, the second
     opinion. The formatter was sent them."""
-    if isinstance(stored, str):
-        if len(stored) > MAX_FORMATTED_GRADE_CHARACTERS:
-            return None
-        try:
-            formatted = ast.literal_eval(stored)
-        except Exception:  # noqa: BLE001 - every failure to read is "nothing"
-            return None
-    else:
-        # The dictionary itself, on a row object that has not been saved
-        # and read back yet.
-        formatted = stored
-    if not isinstance(formatted, dict):
+    formatted = read_formatted_grade(stored)
+    if formatted is None:
         return None
 
     safe: dict = {}
