@@ -30,6 +30,9 @@ ALLOWED = {
     ("lessons/service.py", "count_department_lessons"): "registry count",
     ("lessons/service.py", "move_department_lessons"): "registry move",
     ("lessons/service.py", "delete_department_lessons"): "registry delete",
+    # C3: the registry's delete metadata (`tag_links_removed`), counted for
+    # the department F1 has already checked.
+    ("lessons/service.py", "count_department_lesson_tag_links"): "registry count",
     # The owner check constraint (exactly one owner); a schema rule, not a read.
     ("lessons/models.py", "Meta"): "owner check constraint",
     # The library's lists: the view got the department from

@@ -83,7 +83,10 @@ class AuditRegistryTest(SimpleTestCase):
         self.assertEqual(tags_set().label, "Assignment tags changed")
 
     def test_metadata_allow_lists(self):
-        self.assertEqual(METADATA_ALLOWLIST[AuditAction.TAG_CREATE], {"tag_type"})
+        # C3: a LESSON tag's create records its lesson (an id only).
+        self.assertEqual(
+            METADATA_ALLOWLIST[AuditAction.TAG_CREATE], {"tag_type", "lesson_id"}
+        )
         self.assertEqual(METADATA_ALLOWLIST[AuditAction.TAG_RENAME], {"tag_type"})
         self.assertEqual(
             METADATA_ALLOWLIST[AuditAction.TAG_DELETE], {"tag_type", "affected_count"}
