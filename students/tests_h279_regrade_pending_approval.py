@@ -670,17 +670,13 @@ class AHandEditIsAnApproval(HeldBase):
         self.assertEqual(Decimal(str(new[0].after["score"])), Decimal("4"))
 
 
-class AHandEditApprovalRefreshesTheSummary(HeldBase):
-    """Owner ruling, 2026-11-03 ("hand edit should refresh summary too"):
-    every successful hand edit dispatches the AI student summary once, on
-    commit, whether or not a result was held and whether or not the row is
-    published (the summary is the teacher's StudentCourse.ai_summary). A
-    refused, invalid or rolled-back edit dispatches none."""
-
-    def assert_one_summary(self):
-        self.summary.delay.assert_called_once_with(
-            str(self.student.pk), str(self.teacher.pk), str(self.course.pk)
-        )
+class AHandEditRefreshesNoSummary(HeldBase):
+    """Owner, 2026-12-02 (reverses the ruling of 2026-11-03, "hand edit
+    should refresh summary too"): a hand edit dispatches no AI student
+    summary, whether or not a result was held and whether or not the row is
+    published; the teacher sees summary_out_of_date and refreshes it. A
+    refused, invalid or rolled-back edit dispatches none either. Approval
+    by publish still refreshes it (AHeldResultIsPublished)."""
 
     def patch_grade_after_commit(self, score):
         with (
@@ -690,28 +686,26 @@ class AHandEditApprovalRefreshesTheSummary(HeldBase):
             task.delay.return_value.id = "h279-summary-task"
             return self.patch_grade(score)
 
-    def test_a_hand_edit_of_a_held_row_refreshes_the_summary_once(self):
+    def test_a_hand_edit_of_a_held_row_refreshes_no_summary(self):
         self.regrade(3)
 
         self.hand_edit(4)
 
-        self.summary.delay.assert_called_once_with(
-            str(self.student.pk), str(self.teacher.pk), str(self.course.pk)
-        )
+        self.summary.delay.assert_not_called()
 
-    def test_a_hand_edit_of_a_plain_row_refreshes_the_summary_once(self):
+    def test_a_hand_edit_of_a_plain_row_refreshes_no_summary(self):
         self.hand_edit(4)
 
-        self.assert_one_summary()
+        self.summary.delay.assert_not_called()
 
-    def test_a_hand_edit_of_an_unpublished_row_refreshes_the_summary_once(self):
+    def test_a_hand_edit_of_an_unpublished_row_refreshes_no_summary(self):
         StudentSubmission.objects.filter(pk=self.submission.pk).update(
             is_published=False
         )
 
         self.hand_edit(4)
 
-        self.assert_one_summary()
+        self.summary.delay.assert_not_called()
         self.assertFalse(self.row().is_published)
 
     def test_a_refused_hand_edit_of_a_plain_row_dispatches_none(self):

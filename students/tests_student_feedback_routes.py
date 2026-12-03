@@ -474,6 +474,9 @@ FULL_FORMATTED_GRADE = {
         "follow_up_actions": ["FOLLOW-UP ACTION: schedule a session"],
     },
     "an_unknown_section": "UNCLASSIFIED SECTION TEXT",
+    # When the formatter wrote it (owner, 2026-12-02): for the teacher's
+    # feedback_out_of_date only.
+    "formatted_at": "2026-12-02T10:00:00+00:00-FORMATTED-AT-STAMP",
 }
 
 STUDENT_FORMATTED_GRADE = {
@@ -506,6 +509,9 @@ FORMATTED_TEACHER_ONLY_MARKERS = (
     "FOLLOW-UP ACTION",
     "UNCLASSIFIED",
     "an_unknown",
+    "formatted_at",
+    "FORMATTED-AT-STAMP",
+    "feedback_out_of_date",
 )
 
 

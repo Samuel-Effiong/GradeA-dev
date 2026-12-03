@@ -89,11 +89,12 @@ class SupersededBase(ManualGradeBase):
 
 class AnOlderTaskDoesNotWriteOverAManualGrade(SupersededBase):
     def test_one_that_loaded_the_row_before_the_manual_grade(self):
-        """Way 1. The manual grade clears the text (H-144); the older
-        task must not put text back."""
+        """Way 1. The manual grade keeps the text and restates its score
+        (owner, 2026-12-02); the older task must not word over it."""
         self.run_task(self.stamp_now(), meanwhile=self.override)
 
-        self.assertIsNone(self.stored_formatted())
+        self.assertIn("You scored 9 out of 10 points", self.stored_formatted())
+        self.assertNotIn(WORDED_BY_THIS_RUN, self.stored_formatted())
 
     def test_one_queued_before_and_started_after_the_manual_grade(self):
         """Way 2."""
@@ -102,13 +103,17 @@ class AnOlderTaskDoesNotWriteOverAManualGrade(SupersededBase):
 
         self.run_task(before)
 
-        self.assertIsNone(self.stored_formatted())
+        self.assertIn("You scored 9 out of 10 points", self.stored_formatted())
+        self.assertNotIn(WORDED_BY_THIS_RUN, self.stored_formatted())
 
-    def test_the_manual_grades_own_task_fills_the_text(self):
-        _, queued = self.override()
+    def test_a_task_stamped_with_the_edited_result_words_it(self):
+        """The manual grade queues none (owner, 2026-12-02); one queued
+        afterwards, as refresh-feedback does, writes."""
+        self.override()
 
-        self.assertEqual(queued.kwargs["result_stamp"], self.stamp_now())
-        self.run_the_task(queued, return_value=the_formatters_reply())
+        self.run_task(self.stamp_now())
+
+        self.assertIn(WORDED_BY_THIS_RUN, self.stored_formatted())
         self.assertIn("You scored 9 out of 10 points", self.stored_formatted())
 
     def test_a_task_whose_result_is_still_the_rows_writes(self):
@@ -199,7 +204,11 @@ class HowASupersededTaskEnds(SupersededBase):
 
 class TheTeacherFeedbackRoutePassesTheStamp(SupersededBase):
     def test_the_route_queues_the_task_with_the_rows_stamp(self):
-        self.override()  # leaves no formatted grade, so the route queues
+        self.override()
+        # A row with no formatted grade, so the route queues.
+        StudentSubmission.objects.filter(pk=self.submission.pk).update(
+            formatted_grade=None
+        )
         self.client.force_authenticate(self.teacher)
         with patch("students.views.formatted_grade_async") as task:
             # not the id override() already used: the processing-task table
