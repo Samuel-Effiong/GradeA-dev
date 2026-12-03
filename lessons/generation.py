@@ -58,7 +58,9 @@ from .models import GradeLevel, LessonSource
 
 logger = logging.getLogger(__name__)
 
-PROMPT_FILE = "LESSON_GENERATION_PROMPT_2.txt"
+#: Prompt 3 (owner 2026-12-02): prompt 2 with the assignment prompt's math
+#: rules (section 3 of ASSIGNMENT_GENERATION_PROMPT_6), adapted to lessons.
+PROMPT_FILE = "LESSON_GENERATION_PROMPT_3.txt"
 
 
 def _load():
@@ -72,8 +74,13 @@ LESSON_GENERATION_PROMPT = _load()
 FEATURE = "Lesson Generation"
 TASK_TYPE = "generate_lesson"
 #: Plan §11 (c), research §6: the lesson's output cap (4,000 until the owner
-#: asked for lessons a teacher can teach unchanged, 2026-12-02).
-MAX_OUTPUT_TOKENS = 10_000
+#: asked for lessons a teacher can teach unchanged, then 10,000; 20,000 with
+#: high reasoning, owner 2026-12-02: setting b's longest reply was 15,850,
+#: on the 180-minute lesson).
+MAX_OUTPUT_TOKENS = 20_000
+#: Owner 2026-12-02 (setting b of the lesson depth runs): today's model with
+#: high reasoning, for the lesson call only.
+REASONING = {"effort": "high"}
 #: How much of a reference lesson goes in (about 1,500 tokens; BE-D-05).
 REFERENCE_CHARS = 6_000
 #: Lesson depth (owner, 2026-12-02): the words of step activities the prompt
@@ -563,6 +570,7 @@ def run(processing_task_id):
                 processing_task_id=processing_task_id,
                 prompt_version=LESSON_GENERATION_PROMPT.version,
                 max_tokens=MAX_OUTPUT_TOKENS,
+                reasoning=REASONING,
             )
             answer = parse(response.choices[0].message.content)
             title, document = to_document(answer, form)

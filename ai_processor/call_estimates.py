@@ -42,11 +42,12 @@ CALL_HEADROOM = {
     "formatted_grade": 4_000,
     "student_summary": 3_000,
     # D/F2 S4 (plan §11, research AI_LESSON_CREATION §6): the lesson call's
-    # output is capped at 10,000 tokens (max_tokens; 4,000 until the owner's
-    # lesson depth ruling of 2026-12-02). Billed input ran 435 to 445 over
-    # counted input on the real lesson calls (grok-4.3, to 2026-12-02).
-    # The cap plus that gap, rounded up, keeps the estimate an upper bound.
-    "generate_lesson": 10_500,
+    # output is capped at 20,000 tokens (max_tokens; 4,000 until the owner's
+    # lesson depth ruling of 2026-12-02, then 10,000; 20,000 with high
+    # reasoning, owner 2026-12-02). Billed input ran 428 to 445 over counted
+    # input on the real lesson calls (grok-4.3, to 2026-12-02). The cap plus
+    # that gap, rounded up, keeps the estimate an upper bound.
+    "generate_lesson": 20_500,
 }
 FALLBACK_CALL_HEADROOM = 20_000
 

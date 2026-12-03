@@ -108,6 +108,26 @@
   output tokens, finish stop, 35 to 62 s, so the 300 s provider read timeout
   needs no change. Step activities, homework and teacher notes keep
   their line breaks: one paragraph per line.
+- **Lesson setting b** (owner, 2026-12-02). After four test settings
+  (team report), lessons run on today's model with high reasoning
+  (`REASONING = {"effort": "high"}`, sent as the request's
+  `extra_body.reasoning`, by the lesson call only: a guard test). The
+  output cap is 20,000 (setting b's longest reply was 15,850, on the
+  180-minute lesson) and `CALL_HEADROOM["generate_lesson"]` is 20,500 (the
+  cap plus the 428 to 445 input gap), so a normal request shows 24 credits
+  (14 before). Other AI features keep their model, reasoning and headroom.
+  The headroom digest moves; CALL_HEADROOM_SINCE does not.
+- **Lesson prompt 3** (owner, 2026-12-02). Samples on prompt 2 had no LaTeX
+  in some math lessons (math in words), while assignment generation gets
+  good LaTeX from the same model. LESSON_GENERATION_PROMPT_3 is prompt 2
+  with section 3 of ASSIGNMENT_GENERATION_PROMPT_6 (the escaping law,
+  inline and display math, the reference, the Unicode ban, forbidden
+  patterns, every field, the checks, a worked example) adapted: no HTML
+  (display math is $$...$$ on its own line), the lesson's field names,
+  spoken lines and answer keys as examples, plain-text years and timing
+  cues, and the money and no-quotes rules kept. About 3,300 tokens more,
+  counted by the estimate: a normal request shows 27 credits at the
+  20,000 cap (24 with prompt 2). Prompt 2 stays until the switch.
 
 - **Lesson math and node names** (owner, 2026-12-02, round 2). The generator
   wrote bulletList, listItem and bold; the converter and the export use

@@ -1221,6 +1221,7 @@ class AIProcessor:
         prompt_version=None,
         task_type=None,
         max_tokens=None,
+        reasoning=None,
     ):
         """The one place a provider call leaves the app (S5, FR-A-03 /
         NFR-OBS-04). Every call carries the server trace id as X-Request-ID
@@ -1273,6 +1274,11 @@ class AIProcessor:
             # D/F2 S4 (plan §11 c): an output cap, so the estimate is an upper
             # bound. Only the lesson call passes one (a guard test checks).
             request["max_tokens"] = max_tokens
+        if reasoning:
+            # Lesson setting b (owner, 2026-12-02): only the lesson call asks
+            # for a reasoning effort (a guard test); every other call sends
+            # none and runs at the provider's default, as before.
+            request["extra_body"]["reasoning"] = reasoning
 
         started = time.monotonic()
         outcome = "ok"
@@ -5539,6 +5545,7 @@ Now, respond to the following teacher's instruction using the rules above
         *,
         prompt_version,
         max_tokens=None,
+        reasoning=None,
     ):
         """The only way into the provider call: access control, billing and
         the call itself. `prompt_version` is required (S5, NFR-OBS-04): every
@@ -5683,6 +5690,7 @@ Now, respond to the following teacher's instruction using the rules above
                 prompt_version=prompt_version,
                 task_type=task_type,
                 **({"max_tokens": max_tokens} if max_tokens else {}),
+                **({"reasoning": reasoning} if reasoning else {}),
             )
             return response
 
@@ -5741,6 +5749,7 @@ Now, respond to the following teacher's instruction using the rules above
                 prompt_version=prompt_version,
                 task_type=task_type,
                 **({"max_tokens": max_tokens} if max_tokens else {}),
+                **({"reasoning": reasoning} if reasoning else {}),
             )
             note_if_reply_cut_off(response, task_type)
         except BaseException:
