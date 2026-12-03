@@ -17,7 +17,20 @@ concurrency:
 
 jobs:
   test:
+    # Two jobs side by side (owner 1B, 2026-12-03), each running the apps in
+    # its label file under .github/test-parts/. Every app with tests is in
+    # exactly one part; AutoGrader/tests_ci_test_parts.py fails if one is in
+    # neither or both. The parts are balanced by the 2026-12-03 full timed
+    # local run (12,093 tests, 9,357 s of test time: about 4,650 s in part 1
+    # and 4,700 s in part 2). fail-fast is off so one part's failure does not
+    # cancel the other's report; the run, and so beta, is green only when
+    # both parts pass.
+    name: Tests (part ${{ matrix.part }} of 2)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     # This is that "separate change, measured on its own" the note above
     # used to promise. Measured in an isolated, CI-matching environment
     # (own Postgres 16 + Redis, same fake credentials this workflow uses):
@@ -141,7 +154,9 @@ jobs:
 
       - name: Check for missing migrations
         # Catches a model change committed without its migration, which
-        # otherwise surfaces as a confusing failure on deploy.
+        # otherwise surfaces as a confusing failure on deploy. Once per run:
+        # part 1 only.
+        if: ${{ matrix.part == 1 }}
         run: python manage.py makemigrations --check --dry-run
 
       - name: Run tests
@@ -153,24 +168,33 @@ jobs:
         # connections" stress tests, and a 7.85x wall-clock speedup on its
         # own (see the timeout comment below for the actual numbers this
         # is based on).
-        run: coverage run manage.py test --noinput --parallel 4
+        run: >-
+          coverage run manage.py test
+          $(grep -v '^#' .github/test-parts/${{ matrix.part }}.txt)
+          --noinput --parallel 4
 
       - name: Combine coverage from parallel workers
         # `--parallel` runs tests in forked worker processes, each writing
         # its OWN `.coverage.*` data file (`.coveragerc`'s
         # `concurrency = multiprocessing` is what makes that happen at
-        # all) - `coverage report` below reads ONE combined file, not many
-        # partial ones. Skipping this step would make the coverage
-        # percentage silently collapse to whatever the tiny dispatcher
-        # process itself executed, not what the suite actually covers.
-        run: coverage combine
+        # all). This merges this part's workers into one file, named for
+        # the part, which the coverage job below joins with the other
+        # part's. Skipping it would make the percentage collapse to
+        # whatever the dispatcher process itself executed.
+        if: ${{ !cancelled() }}
+        run: |
+          coverage combine
+          mv .coverage .coverage.part${{ matrix.part }}
 
-      - name: Coverage report
-        # Reported for visibility only - deliberately NOT failing the build
-        # on a coverage threshold. A percentage gate pressures people into
-        # writing assertion-free tests that raise the number without
-        # catching anything.
-        run: coverage report -m
+      - name: Keep this part's coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-part-${{ matrix.part }}
+          path: .coverage.part${{ matrix.part }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 1
 
       - name: Type check (mypy)
         # The pre-commit mypy hook, run here rather than in pre-commit.yml
@@ -178,5 +202,37 @@ jobs:
         # env (see the SKIP there). Running the hook itself keeps one
         # definition of mypy's args. !cancelled() keeps it independent of
         # the test result, as it was when it lived in the other workflow.
-        if: ${{ !cancelled() }}
+        # Once per run: part 1 only.
+        if: ${{ !cancelled() && matrix.part == 1 }}
         run: pre-commit run mypy --all-files
+
+  coverage:
+    # Joins both parts' coverage into one report. Reported for visibility
+    # only - deliberately NOT failing the build on a coverage threshold. A
+    # percentage gate pressures people into writing assertion-free tests
+    # that raise the number without catching anything.
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install coverage
+        # The version requirements-dev.txt pins, without the rest.
+        run: pip install "$(grep '^coverage==' requirements-dev.txt)"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-part-*
+          merge-multiple: true
+
+      - name: Join both parts
+        run: coverage combine
+
+      - name: Coverage report
+        run: coverage report -m

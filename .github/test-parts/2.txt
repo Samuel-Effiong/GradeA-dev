@@ -1,0 +1,12 @@
+# CI test part 2 of 2 (.github/workflows/tests.yml). One test label per
+# line; every app with tests is in exactly one part
+# (AutoGrader/tests_ci_test_parts.py). Balanced by the 2026-12-03 full timed
+# run: about 4,700 s of test time here, 4,650 s in part 1.
+AutoGrader
+assignments
+audit
+dashboard
+departments
+lessons
+students
+tags
