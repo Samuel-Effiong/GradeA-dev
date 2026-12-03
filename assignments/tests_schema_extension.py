@@ -39,6 +39,21 @@ from django.test import TestCase
 from assignments.schema import PolymorphicAssignmentExtension
 
 
+def target_path(target):
+    """
+    target_class as a dotted path, whether it is still the string schema.py
+    sets or the class drf-spectacular put in its place.
+
+    Any SchemaGenerator().get_schema() earlier in the same process resolves
+    every registered extension's target_class to the class itself, and not
+    every schema test restores it, so these assertions must not depend on
+    test order.
+    """
+    if isinstance(target, str):
+        return target
+    return f"{target.__module__}.{target.__qualname__}"
+
+
 class PolymorphicAssignmentExtensionUnitTest(TestCase):
     """The mapping itself, independent of whether it is registered."""
 
@@ -49,7 +64,7 @@ class PolymorphicAssignmentExtensionUnitTest(TestCase):
 
     def test_it_targets_the_assignment_list_serializer(self):
         self.assertEqual(
-            PolymorphicAssignmentExtension.target_class,
+            target_path(PolymorphicAssignmentExtension.target_class),
             "assignments.serializers.AssignmentListSerializer",
         )
 
@@ -90,7 +105,9 @@ class PolymorphicAssignmentExtensionUnitTest(TestCase):
         """
         import assignments.serializers as serializers_module
 
-        attribute = PolymorphicAssignmentExtension.target_class.rsplit(".", 1)[-1]
+        attribute = target_path(PolymorphicAssignmentExtension.target_class).rsplit(
+            ".", 1
+        )[-1]
         self.assertTrue(hasattr(serializers_module, attribute))
 
     def test_both_mapped_serializers_still_exist(self):
