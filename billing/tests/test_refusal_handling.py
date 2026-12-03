@@ -757,12 +757,8 @@ class D11EmptyWalletPermissionTest(RefusalAssertions, APITestCase):
                 reverse("student-submission-teacher-feedback", args=[s]),
                 None,
             ),
-            (
-                teacher,
-                "patch",
-                reverse("student-submission-update-grade", args=[s]),
-                {},
-            ),
+            # Not update-grade: owner 5A (2026-12-03), a teacher's hand edit
+            # needs no credits (tests_hand_edit_no_ai_rerun pins the 200).
             (student, "post", reverse("student-submission-list"), {"assignment": a}),
             (
                 student,
@@ -788,7 +784,7 @@ class D11EmptyWalletPermissionTest(RefusalAssertions, APITestCase):
 
     def test_every_credit_guarded_endpoint_answers_402_with_a_code(self):
         endpoints = self.endpoints()
-        self.assertEqual(len(endpoints), 18)
+        self.assertEqual(len(endpoints), 17)
         for user, method, url, data in endpoints:
             with self.subTest(f"{user.user_type} {method.upper()} {url}"):
                 self.client.force_authenticate(user=user)
