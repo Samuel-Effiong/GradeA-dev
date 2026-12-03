@@ -31,6 +31,7 @@ import re
 
 from django.db import transaction
 
+from ai_processor.fence import neutralize_markers
 from ai_processor.services import PROMPT_DIR, Prompt, ai_processor, prompt_version_of
 from billing.access_control import AIFeatureNotAvailableError
 from billing.errors import InsufficientCreditsError, is_individual_teacher
@@ -215,7 +216,7 @@ def _fields_text(form):
     """The form fields with their W22 labels (also the overview's lines)."""
     lines = [f"Grade level: {_grade_label(form['grade_level'])}"]
     if form.get("subject"):
-        lines.append(f"Subject: {form['subject']}")
+        lines.append(f"Subject: {neutralize_markers(form['subject'])}")
     lines.append(f"Lesson length (minutes): {form.get('duration_minutes') or 45}")
     return lines
 
@@ -242,15 +243,19 @@ def build_messages(user, data):
     """The exact messages the call sends: the prompt file as the system
     message, then one user message (form fields first, then the data)."""
     form = _form(data)
+    # §3.8 (a): every piece of teacher- or lesson-supplied text is
+    # neutralized, so none can fake DATA_START or DATA_END. The form fields
+    # sit outside the fence by design but must not fake a marker either.
+    safe = neutralize_markers
     lines = [
         "Plan one lesson from these form fields.",
-        f"Topic: {form['topic']}",
+        f"Topic: {safe(form['topic'])}",
         *_fields_text(form),
     ]
     if form.get("objectives"):
-        lines.append(f"What students should learn: {form['objectives']}")
+        lines.append(f"What students should learn: {safe(form['objectives'])}")
     if form.get("standards"):
-        lines.append(f"Standards: {form['standards']}")
+        lines.append(f"Standards: {safe(form['standards'])}")
     lines += [
         f"LENGTH TARGET: at least {length_target(form)} words of activities in all.",
         "",
@@ -259,11 +264,11 @@ def build_messages(user, data):
         DATA_START,
     ]
     if form.get("extra_instructions"):
-        lines += ["Teacher's notes:", form["extra_instructions"]]
+        lines += ["Teacher's notes:", safe(form["extra_instructions"])]
     reference = _reference(user, form)
     if reference is not None:
         title, excerpt = reference
-        lines += [f"Earlier lesson to build on: {title}", excerpt]
+        lines += [f"Earlier lesson to build on: {safe(title)}", safe(excerpt)]
     lines += [DATA_END, "", MATH_FORMAT, LINE_FORMAT]
     return [
         {"role": "system", "content": str(LESSON_GENERATION_PROMPT)},

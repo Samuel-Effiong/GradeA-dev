@@ -28,6 +28,7 @@ from pdf2image.exceptions import PDFPageCountError, PDFSyntaxError
 from PIL import Image
 
 from ai_processor.call_estimates import call_headroom
+from ai_processor.fence import neutralize_markers
 from ai_processor.tools import compress_image_for_upload, encode_image, perform_search
 from audit.emitter import resolve_trace_id
 from billing import holds as credit_holds
@@ -5323,7 +5324,19 @@ Do not include any explanatory text before or after the JSON
     def generate_assignment_from_prompt(
         self, user, prompt, chat_history=None, course_context=None
     ):
-        """Generate an assignment based on the given prompt and chat history."""
+        """Generate an assignment based on the given prompt and chat history.
+
+        §3.8 (a) (C3+E4 plan): the prompt, the replayed history and the
+        course context are teacher-supplied text, so each goes through
+        `neutralize_markers` first: none can fake the USER PROMPT markers.
+        The caller's history list is not changed."""
+        prompt = neutralize_markers(prompt)
+        course_context = neutralize_markers(course_context)
+        if chat_history:
+            chat_history = [
+                {**turn, "content": neutralize_markers(turn.get("content"))}
+                for turn in chat_history
+            ]
         system_prompt = GENERATE_ASSIGNMENT_PROMPT
         # Explicitly typed: this list mixes plain string-valued messages
         # with an assistant-with-tool_calls message (nested list/dict

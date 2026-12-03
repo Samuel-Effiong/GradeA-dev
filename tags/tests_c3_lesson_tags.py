@@ -710,12 +710,17 @@ class ReadRuleApiTests(_World):
         for user in (self.editor2, self.admin):
             for method, path, body in routes:
                 with self.subTest(user=user.user_type, method=method, path=path):
-                    client = self.api(user)
-                    url = self.base(user) + path
-                    if body is None:
-                        response = getattr(client, method)(url)
-                    else:
-                        response = getattr(client, method)(url, body, format="json")
+                    # Each route in its own rolled-back savepoint: a route
+                    # that wrongly succeeds (a delete, a merge) cannot make
+                    # the later ones 404 for the wrong reason.
+                    with transaction.atomic():
+                        client = self.api(user)
+                        url = self.base(user) + path
+                        if body is None:
+                            response = getattr(client, method)(url)
+                        else:
+                            response = getattr(client, method)(url, body, format="json")
+                        transaction.set_rollback(True)
                     self.assertEqual(response.status_code, 404, response.content)
         self.assertTrue(Tag.objects.filter(pk=tag).exists())
 
