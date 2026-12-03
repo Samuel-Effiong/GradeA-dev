@@ -496,3 +496,84 @@ class FeedbackOutOfDate(RefreshFeedbackBase):
         self.assertNotIn(
             "formatted_at", str(grading_result_for_formatter(self.row().feedback))
         )
+
+
+BROKER_SAID = "the-broker-said-this"
+
+
+class WhenRefreshFeedbackCannotBeQueued(RefreshFeedbackBase):
+    """SM review 2026-12-03: refresh-feedback is the one route here that
+    queues, so a failure to queue answers in the house format (a clean 503
+    with the approved "temporarily unavailable" sentence, as grade-async),
+    never a bare 500. The feedback and the flag stay as they were, and the
+    log names the submission and the error's class only: no student name,
+    no email, no broker text."""
+
+    def setUp(self):
+        super().setUp()
+        # A named student: with an empty name, "the name is not in the log"
+        # could neither pass nor catch anything. The prompt the route builds
+        # for the task holds this name.
+        self.student.first_name = "Adaeze"
+        self.student.last_name = "Okonkwo"
+        self.student.save(update_fields=["first_name", "last_name"])
+        self.hand_edit({"question_scores": {"3": 5}})
+
+    def refused(self, error):
+        self.client.force_authenticate(self.teacher)
+        with patch("students.views.formatted_grade_async") as task:
+            task.delay.side_effect = error
+            with self.assertLogs(level="ERROR") as logs:
+                response = self.client.post(self.refresh_url())
+        return response, "\n".join(logs.output)
+
+    def assert_a_clean_refusal(self, response):
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        body = response.json()
+        self.assertIs(body["success"], False)
+        self.assertIn("temporarily unavailable", body["message"].lower())
+        self.assertTrue(body["error"])
+        self.assertNotIn(BROKER_SAID, str(body))
+
+    def assert_nothing_changed(self, before):
+        self.assertEqual(self.row().formatted_grade, before)
+        self.client.force_authenticate(self.teacher)
+        cache.clear()
+        detail = self.client.get(
+            reverse("student-submission-detail", kwargs={"pk": self.submission.pk})
+        )
+        self.assertIs(detail.data["feedback_out_of_date"], True)
+        tracked = BackgroundProcessingTask.objects.get(
+            submission=self.submission, task_type=BackgroundTaskType.FORMATTED_GRADE
+        )
+        self.assertEqual(tracked.status, "FAILURE")
+
+    def assert_logged_by_id_only(self, logged, error_class):
+        self.assertIn(str(self.submission.pk), logged)
+        self.assertIn(error_class, logged)
+        self.assertNotIn(BROKER_SAID, logged)
+        # Each value is shown to be something before it is looked for.
+        email, name = self.student.email, self.student.get_full_name()
+        self.assertTrue(email)
+        self.assertEqual(name, "Adaeze Okonkwo")
+        self.assertNotIn(email, logged)
+        self.assertNotIn(name, logged)
+        self.assertNotIn(self.student.last_name, logged)
+
+    def test_an_unreachable_broker(self):
+        from kombu.exceptions import OperationalError
+
+        before = self.row().formatted_grade
+        response, logged = self.refused(OperationalError(BROKER_SAID))
+
+        self.assert_a_clean_refusal(response)
+        self.assert_nothing_changed(before)
+        self.assert_logged_by_id_only(logged, "OperationalError")
+
+    def test_any_other_failure_to_queue(self):
+        before = self.row().formatted_grade
+        response, logged = self.refused(RuntimeError(BROKER_SAID))
+
+        self.assert_a_clean_refusal(response)
+        self.assert_nothing_changed(before)
+        self.assert_logged_by_id_only(logged, "RuntimeError")
