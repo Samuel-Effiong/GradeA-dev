@@ -109,6 +109,27 @@
   needs no change. Step activities, homework and teacher notes keep
   their line breaks: one paragraph per line.
 
+- **Lesson math and node names** (owner, 2026-12-02, round 2). The generator
+  wrote bulletList, listItem and bold; the converter and the export use
+  bullet_list, list_item and strong, so PDF and Word lost bullets and bold.
+  It now writes the house names, and the export reads both (`house_names`),
+  so lessons already saved need no data migration.
+  Math is LaTeX in $...$ or $$...$$; editor math nodes (attrs.latex) are kept
+  in PDF, Word and the search text. A lesson saved before this with a math
+  node gets it into the search text at its next save. Money stays text: a "$"
+  opens math only when the text up to the next "$" can be a formula, and in
+  the PDF page every other "$" sits in its own element, so the shared KaTeX
+  renderer (unchanged) cannot pair it. The prompt writes money in words.
+  Word equations: `latex2mathml` 3.81.1 (MIT, pure Python, no dependencies,
+  77 KB, no advisories) reads the LaTeX, and `lessons/latex_math.py` writes
+  the Office Math. The MathML-to-Office-Math packages were not used: all come
+  from one 2019 library and its copies, with one release or one new author.
+  A formula it cannot convert keeps its LaTeX text.
+  The math and line rules are also said in the user message, after the
+  teacher data (MATH_FORMAT, LINE_FORMAT in `lessons/generation.py`). Even so,
+  grok-4.3 as set today often writes math in plain words: 2 of 7 trial runs
+  had any LaTeX. That is the model, not the export.
+
 - **No DEPARTMENT_LIBRARY_ENABLED flag** (S7). Plan §3 named two flags,
   `LESSONS_ENABLED` and `DEPARTMENT_LIBRARY_ENABLED`. Only the first was
   built: the shared library is gated by `DEPARTMENTS_ENABLED` (it is part of

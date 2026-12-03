@@ -27,6 +27,7 @@ backend writes the W24 headings itself, as plain text nodes.
 
 import json
 import logging
+import re
 
 from django.db import transaction
 
@@ -80,6 +81,19 @@ REFERENCE_CHARS = 6_000
 #: makes 4,500, which leaves room under MAX_OUTPUT_TOKENS for the other
 #: fields and the model's reasoning.
 WORDS_PER_MINUTE = 25
+#: Said again beside the form: with the rule only in the prompt, a real run
+#: wrote "2x plus 3 equals 11" throughout (2026-12-02).
+MATH_FORMAT = (
+    "MATH FORMAT: in every field, every mathematical expression, equation, variable "
+    "and answer is LaTeX between dollar signs. This includes spoken lines: "
+    r'write Say: "Evaluate $\\int_{0}^{1} x^2 \\, dx$, so $x = 4$." and never '
+    "'x equals 4', 'x over 2' or 'the integral from zero to one of x squared'. "
+    "The teacher reads the symbols aloud. Money is in words, such as 5 dollars."
+)
+LINE_FORMAT = (
+    "LINES: in activities, homework and teacher_notes, every script line, question, "
+    "numbered problem, answer, misconception and note starts on a new line."
+)
 DATA_START = "<<<TEACHER DATA START>>>"
 DATA_END = "<<<TEACHER DATA END>>>"
 
@@ -243,7 +257,7 @@ def build_messages(user, data):
     if reference is not None:
         title, excerpt = reference
         lines += [f"Earlier lesson to build on: {title}", excerpt]
-    lines.append(DATA_END)
+    lines += [DATA_END, "", MATH_FORMAT, LINE_FORMAT]
     return [
         {"role": "system", "content": str(LESSON_GENERATION_PROMPT)},
         {"role": "user", "content": "\n".join(lines)},
@@ -342,6 +356,7 @@ def parse(content):
         raise GenerationFailed("the reply is not JSON") from None
     if not isinstance(answer, dict):
         raise GenerationFailed("the reply is not an object")
+    answer = _restored(answer)
     if answer.get("not_a_lesson") is True:
         raise GenerationFailed("the model said this is not a lesson")
     title = answer.get("title")
@@ -386,10 +401,38 @@ def parse(content):
     return checked
 
 
+#: A $$ block that may span lines.
+_DISPLAY_BLOCK = re.compile(r"\$\$.+?\$\$", re.DOTALL)
+#: LaTeX commands whose single backslash JSON read as a control character:
+#: "\frac" as a form feed, "\beta" as a backspace, "\times" as a tab.
+_EATEN = {"\x0c": "\\f", "\x08": "\\b"}
+_EATEN_TAB = re.compile(r"\t(?=(?:imes|ext|frac|heta|an|o|au|riangle)(?![a-z]))")
+
+
+def restore_backslashes(value):
+    for control, command in _EATEN.items():
+        value = value.replace(control, command)
+    return "".join(
+        _EATEN_TAB.sub(r"\\t", part) if index % 2 else part
+        for index, part in enumerate(re.split(r"(\$\$?[^$]+\$\$?)", value))
+    )
+
+
+def _restored(value):
+    """`restore_backslashes` on every string of the reply."""
+    if isinstance(value, str):
+        return restore_backslashes(value)
+    if isinstance(value, list):
+        return [_restored(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _restored(item) for key, item in value.items()}
+    return value
+
+
 def _text(value, bold=False):
     node = {"type": "text", "text": value}
     if bold:
-        node["marks"] = [{"type": "bold"}]
+        node["marks"] = [{"type": "strong"}]
     return node
 
 
@@ -400,15 +443,16 @@ def _paragraph(value, bold=False):
 
 def _paragraphs(value):
     """One paragraph per line of a long field (script lines, questions,
-    answers); blank lines are dropped."""
+    answers); blank lines are dropped. A $$ block is one line, never cut."""
+    value = _DISPLAY_BLOCK.sub(lambda block: " ".join(block[0].split()), value)
     return [_paragraph(line) for line in value.splitlines() if line.strip()]
 
 
 def _bullets(items):
     return {
-        "type": "bulletList",
+        "type": "bullet_list",
         "content": [
-            {"type": "listItem", "content": [_paragraph(item)]} for item in items
+            {"type": "list_item", "content": [_paragraph(item)]} for item in items
         ],
     }
 
