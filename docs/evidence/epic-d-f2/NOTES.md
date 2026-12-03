@@ -98,8 +98,8 @@
   its CALL_HEADROOM_SINCE does not (it filters by task type).
 - **Lesson depth** (owner, 2026-12-02). The first lessons were sound outlines
   but too thin to teach from, so LESSON_GENERATION_PROMPT_2 asks for the
-  content itself inside the same fields and headings; prompt 1 stays until
-  the switch. The output cap is 10,000 (was 4,000) and
+  content itself inside the same fields and headings. The output cap
+  is 10,000 (was 4,000) and
   `CALL_HEADROOM["generate_lesson"]` is 10,500 (was 4,500: the cap plus the
   445 input gap). The headroom digest moves again; CALL_HEADROOM_SINCE does
   not, for the same reason. The user message carries a LENGTH TARGET worked
@@ -108,11 +108,12 @@
   output tokens, finish stop, 35 to 62 s, so the 300 s provider read timeout
   needs no change. Step activities, homework and teacher notes keep
   their line breaks: one paragraph per line.
-- **Lesson setting b** (owner, 2026-12-02). After four test settings
+- **Lesson setting C (run b of the lesson depth runs)** (owner,
+  2026-12-02). After four test settings
   (team report), lessons run on today's model with high reasoning
   (`REASONING = {"effort": "high"}`, sent as the request's
   `extra_body.reasoning`, by the lesson call only: a guard test). The
-  output cap is 20,000 (setting b's longest reply was 15,850, on the
+  output cap is 20,000 (run b's longest reply was 15,850, on the
   180-minute lesson) and `CALL_HEADROOM["generate_lesson"]` is 20,500 (the
   cap plus the 428 to 445 input gap), so a normal request shows 24 credits
   (14 before). Other AI features keep their model, reasoning and headroom.
@@ -127,7 +128,12 @@
   spoken lines and answer keys as examples, plain-text years and timing
   cues, and the money and no-quotes rules kept. About 3,300 tokens more,
   counted by the estimate: a normal request shows 27 credits at the
-  20,000 cap (24 with prompt 2). Prompt 2 stays until the switch.
+  20,000 cap (24 with prompt 2).
+- **Lesson setting, final** (owner, 2026-12-03). Setting C for all lessons,
+  prompt 3 kept, a normal request shows 27 credits. Advanced math may still
+  come out in words: the prompt 3 calculus sample had 6 formulas, the
+  equations sample 124. Prompts 1 and 2 moved to
+  `ai_processor/prompts_archive/`.
 
 - **Lesson math and node names** (owner, 2026-12-02, round 2). The generator
   wrote bulletList, listItem and bold; the converter and the export use

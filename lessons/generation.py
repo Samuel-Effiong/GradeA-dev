@@ -75,11 +75,11 @@ FEATURE = "Lesson Generation"
 TASK_TYPE = "generate_lesson"
 #: Plan §11 (c), research §6: the lesson's output cap (4,000 until the owner
 #: asked for lessons a teacher can teach unchanged, then 10,000; 20,000 with
-#: high reasoning, owner 2026-12-02: setting b's longest reply was 15,850,
-#: on the 180-minute lesson).
+#: high reasoning, owner 2026-12-02: the longest reply of setting C (run b of
+#: the lesson depth runs) was 15,850, on the 180-minute lesson).
 MAX_OUTPUT_TOKENS = 20_000
-#: Owner 2026-12-02 (setting b of the lesson depth runs): today's model with
-#: high reasoning, for the lesson call only.
+#: Owner 2026-12-02 (setting C, run b of the lesson depth runs): today's model
+#: with high reasoning, for the lesson call only.
 REASONING = {"effort": "high"}
 #: How much of a reference lesson goes in (about 1,500 tokens; BE-D-05).
 REFERENCE_CHARS = 6_000

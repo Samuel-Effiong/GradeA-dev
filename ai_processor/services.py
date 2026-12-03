@@ -1275,9 +1275,10 @@ class AIProcessor:
             # bound. Only the lesson call passes one (a guard test checks).
             request["max_tokens"] = max_tokens
         if reasoning:
-            # Lesson setting b (owner, 2026-12-02): only the lesson call asks
-            # for a reasoning effort (a guard test); every other call sends
-            # none and runs at the provider's default, as before.
+            # Lesson setting C (run b of the lesson depth runs; owner,
+            # 2026-12-02): only the lesson call asks for a reasoning effort (a
+            # guard test); every other call sends none and runs at the
+            # provider's default, as before.
             request["extra_body"]["reasoning"] = reasoning
 
         started = time.monotonic()

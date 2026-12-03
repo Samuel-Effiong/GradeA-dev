@@ -32,7 +32,9 @@ Archived only when that returns nothing.
 
 ## Which prompt is live
 
-`ai_processor/services.py` is the single answer. As of this archive:
+`ai_processor/services.py` is the single answer, except for lessons, where it
+is `PROMPT_FILE` in `lessons/generation.py` (`LESSON_GENERATION_PROMPT_1.txt`
+and `_2.txt` are archived here). As of this archive:
 
 | Purpose | Live file |
 |---|---|
@@ -42,6 +44,7 @@ Archived only when that returns nothing.
 | Answer extraction | `ANSWERS_EXTRACTION_PROMPT_HTML_5.txt` |
 | Grading | `GRADING_ASSIGNMENT_PROMPT_5.txt` |
 | Assignment generation | `ASSIGNMENT_GENERATION_PROMPT_6.txt` |
+| Lesson generation | `LESSON_GENERATION_PROMPT_3.txt` |
 | Grade formatting | `GRADE_FORMATTER_2.txt` |
 | Student summary | `STUDENT_SUMMARY_PROMPT.txt` |
 | Weekly course summary | `WEEKLY_COURSE_SUMMARY_PROMPT.txt` |
