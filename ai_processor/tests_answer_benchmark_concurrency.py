@@ -23,6 +23,7 @@ module constant, one value per process. Every thread therefore runs at the
 production size, which is also the only configuration production can be in.
 """
 
+import copy
 import json
 import threading
 from dataclasses import replace
@@ -37,7 +38,6 @@ from ai_processor.benchmark.answers.harness import (
     page_digests,
     rasterize,
     run_content,
-    run_scenario,
 )
 from ai_processor.benchmark.answers.scenarios import _simple
 from ai_processor.services import ANSWERS_EXTRACTION_PAGES_PER_CHUNK
@@ -204,7 +204,20 @@ class DeterminismTest(SimpleTestCase):
                 self.assertEqual(len(builds), 1)
 
     def test_every_scenario_produces_identical_normalised_output(self):
+        # Rasterizing was about 99% of this test's time (owner 1B,
+        # 2026-12-03, test speed). Each scenario is rasterized twice, not
+        # RUNS times: the two page digests must match (rasterizing is
+        # deterministic, for every scenario), and a fresh copy of the first
+        # goes to each of the RUNS pipeline runs, whose normalised output
+        # (page digests included) must match too.
         for scenario in SCENARIOS:
             with self.subTest(scenario=scenario.id):
-                outputs = {normalised(run_scenario(scenario)) for _ in range(self.RUNS)}
+                content = rasterize(scenario)
+                self.assertEqual(
+                    page_digests(rasterize(scenario)), page_digests(content)
+                )
+                outputs = {
+                    normalised(run_content(scenario, copy.deepcopy(content)))
+                    for _ in range(self.RUNS)
+                }
                 self.assertEqual(len(outputs), 1)
