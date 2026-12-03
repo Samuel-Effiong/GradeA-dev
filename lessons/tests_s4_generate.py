@@ -8,7 +8,8 @@ the projected balance; Q13 A: (1) an estimate that does not fit is refused
 before anything runs with the existing credit message (W10), (2) a failure
 charges nothing and makes no lesson (W9), (3) a school admin's own balance
 pays. Plan §11: exactly one provider call under one hold (metered_unit),
-an output cap (max_tokens 10,000) the estimate covers, the teacher's text
+an output cap (max_tokens 20,000) the estimate covers, high reasoning
+(owner, 2026-12-02: setting b of the lesson depth runs), the teacher's text
 marked as data, the prompt's version recorded. BE-I-04: the prompt names no
 model. SM rulings 2026-11-30: no plan-tier gate (A), the admin allowlist,
 SINGLE_ITEM job, existing callers pass no max_tokens.
@@ -271,7 +272,7 @@ class EstimateTests(_World):
         from ai_processor.call_estimates import CALL_HEADROOM
         from ai_processor.services import ai_processor
 
-        self.assertEqual(CALL_HEADROOM["generate_lesson"], 10_500)
+        self.assertEqual(CALL_HEADROOM["generate_lesson"], 20_500)
         messages = generation().build_messages(self.teacher, form())
         self.assertEqual(
             generation().estimate(self.teacher, form()),
@@ -279,6 +280,16 @@ class EstimateTests(_World):
                 None, None, messages, task_type="generate_lesson"
             ),
         )
+
+    def test_a_normal_request_shows_about_27_credits(self):
+        # Owner 2026-12-02: the 20,000 cap, and prompt 3 with the assignment
+        # math rules (about 3,300 tokens more). The counted input of a normal
+        # request is about 5,900, so the estimate is about 26,400 raw (24
+        # shown credits with prompt 2).
+        raw = generation().estimate(self.teacher, form())
+        self.assertGreater(raw, 20_500 + 5_000)
+        self.assertLess(raw, 20_500 + 6_500)
+        self.assertEqual(generation().advise(self.teacher, form())["estimate"], 27)
 
     def test_an_estimate_that_does_not_fit_is_refused_before_anything_runs(self):
         poor = ai_ready_teacher(f"s4-poor-{uuid.uuid4().hex[:8]}@t.test", 1_500)
@@ -595,23 +606,25 @@ class PromptTests(_World):
         prompt = generation().LESSON_GENERATION_PROMPT
         self.assertEqual(messages[0], {"role": "system", "content": str(prompt)})
         self.assertEqual(kwargs["prompt_version"], prompt.version)
-        self.assertTrue(prompt.version.startswith("LESSON_GENERATION_PROMPT_2:"))
+        self.assertTrue(prompt.version.startswith("LESSON_GENERATION_PROMPT_3:"))
         self.assertEqual(kwargs["task_type"], "generate_lesson")
 
     def test_the_prompt_names_no_model_and_stays_small(self):
-        text = (ROOT / "ai_processor" / "LESSON_GENERATION_PROMPT_2.txt").read_text()
+        # Prompt 3 (owner 2026-12-02) carries the assignment prompt's math
+        # rules, about 3,300 tokens more; the estimate counts all of it.
+        text = (ROOT / "ai_processor" / "LESSON_GENERATION_PROMPT_3.txt").read_text()
         for name in ("gpt", "grok", "claude", "gemini", "llama", "openai"):
             self.assertNotIn(name, text.lower())
         import tiktoken
 
-        self.assertLess(len(tiktoken.get_encoding("cl100k_base").encode(text)), 3_000)
+        self.assertLess(len(tiktoken.get_encoding("cl100k_base").encode(text)), 6_000)
 
     def test_the_prompt_asks_for_depth_and_forbids_invented_facts(self):
         """Lesson depth (owner, 2026-12-02): a teacher can teach from it
         unchanged, so the prompt asks for the script, worked examples, the
         practice items with answers and answered checks, and forbids made-up
         quotations, statistics, dates, citations and standard codes."""
-        text = (ROOT / "ai_processor" / "LESSON_GENERATION_PROMPT_2.txt").read_text()
+        text = (ROOT / "ai_processor" / "LESSON_GENERATION_PROMPT_3.txt").read_text()
         lower = text.lower()
         for phrase in (
             "what the teacher says",
@@ -645,6 +658,59 @@ class PromptTests(_World):
             "own line",
         ):
             self.assertIn(phrase, lower)
+
+    def test_the_prompt_carries_the_assignment_math_rules(self):
+        """Prompt 3 (owner 2026-12-02): the assignment prompt's section 3,
+        adapted: the escaping law, inline and display math, the reference,
+        the Unicode ban, forbidden patterns, every field, the checks and a
+        worked example; no HTML; money in words wins; no quotes stays."""
+        text = (ROOT / "ai_processor" / "LESSON_GENERATION_PROMPT_3.txt").read_text()
+        lower = text.lower()
+        for phrase in (
+            "rule zero: the escaping law",
+            "exactly two characters",
+            "never four",
+            "rule 2.5: no unicode math characters",
+            "\\u222b",
+            "∫",
+            "≤",
+            "$\\\\leq$",
+            "rule 3: forbidden patterns",
+            "rule 4: every field",
+            "check before you reply",
+            "never use html",
+            "never use a dollar sign for money",
+            "this rule wins over every other example",
+            "years and dates",
+            "never quote a source word for word",
+            'say: "now subtract $4$ from both sides, so $2x = 16$."',
+            "answer keys and model answers",
+        ):
+            self.assertIn(phrase, lower)
+        self.assertNotIn("<span", lower)
+        self.assertNotIn("math-block", lower)
+        for field in (
+            "summary",
+            "objectives",
+            "vocabulary",
+            "activities",
+            "check_for_understanding",
+            "homework",
+            "teacher_notes",
+        ):
+            self.assertIn(field, text[text.index("Rule 4: every field") :])
+
+    def test_the_prompts_worked_example_survives_the_backslash_repair(self):
+        text = (ROOT / "ai_processor" / "LESSON_GENERATION_PROMPT_3.txt").read_text()
+        example = next(
+            line for line in text.splitlines() if line.startswith('{"title": ')
+        )
+        answer = json.loads(example)
+        self.assertEqual(generation().restore_backslashes(example), example)
+        activities = answer["steps"][0]["activities"]
+        self.assertIn("\\frac{3x}{3}", activities)
+        self.assertNotIn("\\\\", activities)
+        self.assertIn("63 dollars", answer["homework"])
 
     def test_the_length_target_follows_the_minutes_outside_the_data(self):
         for minutes, words in ((30, 750), (90, 2_250), (180, 4_500)):
@@ -693,10 +759,17 @@ class PromptTests(_World):
 
     def test_the_output_is_capped_and_the_reply_is_a_fixed_json_shape(self):
         args, kwargs = self.sent_call()
-        self.assertEqual(kwargs["max_tokens"], 10_000)
+        self.assertEqual(kwargs["max_tokens"], 20_000)
         schema = kwargs.get("response_schema") or args[5]
         self.assertIsNotNone(schema)
         self.assertEqual(schema["name"], "lesson")
+
+    def test_the_lesson_call_asks_for_high_reasoning_on_todays_model(self):
+        # Owner 2026-12-02: setting b, today's model with high reasoning.
+        _, kwargs = self.sent_call()
+        self.assertEqual(kwargs["reasoning"], {"effort": "high"})
+        self.assertIsNone(kwargs.get("override_model"))
+        self.assertIsNone(kwargs.get("sub_models"))
 
     def test_a_reference_lesson_is_a_bounded_excerpt_as_data(self):  # BE-D-05
         mine = service.create_lesson(
@@ -999,3 +1072,53 @@ class GuardTests(TestCase):
         self.assertIsNone(signature.parameters["max_tokens"].default)
         source = inspect.getsource(vars(AIProcessor)["_AIProcessor__ai_model"])
         self.assertIn('request["max_tokens"]', source)
+
+    def test_no_other_caller_passes_reasoning(self):
+        offenders = []
+        for path in _python_files():
+            if (
+                path.name.startswith("tests")
+                or path == ROOT / "lessons" / "generation.py"
+            ):
+                continue
+            try:
+                tree = ast.parse(path.read_text())
+            except (SyntaxError, UnicodeDecodeError):
+                continue
+            for call in _calls(tree, "execute_graded_task"):
+                if any(kw.arg == "reasoning" for kw in call.keywords):
+                    offenders.append(str(path.relative_to(ROOT)))
+        self.assertEqual(offenders, [])
+
+    def test_reasoning_reaches_the_request_only_when_given(self):
+        import inspect
+
+        from ai_processor.tests_provider_block import call
+
+        signature = inspect.signature(AIProcessor.execute_graded_task)
+        self.assertIsNone(signature.parameters["reasoning"].default)
+        sent = call(system_prompt="s", user_prompt="u", reasoning={"effort": "high"})
+        self.assertEqual(sent["extra_body"]["reasoning"], {"effort": "high"})
+        self.assertIn("provider", sent["extra_body"])
+        plain = call(system_prompt="s", user_prompt="u")
+        self.assertNotIn("reasoning", plain["extra_body"])
+        self.assertNotIn("max_tokens", plain)
+
+    def test_other_ai_features_keep_their_headroom(self):
+        from ai_processor import call_estimates
+
+        self.assertEqual(
+            {
+                k: v
+                for k, v in call_estimates.CALL_HEADROOM.items()
+                if k != "generate_lesson"
+            },
+            {
+                "extract_answer": 8_000,
+                "extract_assignment": 12_000,
+                "grade_assignment": 8_000,
+                "formatted_grade": 4_000,
+                "student_summary": 3_000,
+            },
+        )
+        self.assertEqual(call_estimates.FALLBACK_CALL_HEADROOM, 20_000)
