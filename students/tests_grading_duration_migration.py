@@ -34,6 +34,7 @@ from django.utils.dateparse import parse_duration
 from rest_framework.test import APIClient
 
 from assignments.models import Assignment
+from AutoGrader.testing.rewind import OneRestorePerClass
 from classrooms.models import Course, School, Session
 from students.models import StudentSubmission
 from students.services import grade_engine
@@ -67,10 +68,24 @@ def _column_type(table, column):
         return cursor.fetchone()[0]
 
 
-class GradingCompletedAtMigrationTest(TransactionTestCase):
+def restore_students_leaf():
+    """Never leave the database behind the current schema."""
+    executor = MigrationExecutor(connection)
+    executor.migrate(
+        [node for node in executor.loader.graph.leaf_nodes() if node[0] == "students"]
+    )
+
+
+class GradingCompletedAtMigrationTest(OneRestorePerClass, TransactionTestCase):
     """Runs the real migrations backwards and forwards on the test
     database. Leaves the schema at the latest state for every test that
-    follows."""
+    follows. Each test starts by migrating back to BEFORE and reads only
+    rows it made, so the class restores once, at its end
+    (AutoGrader.testing.rewind)."""
+
+    @classmethod
+    def restore_schema(cls):
+        restore_students_leaf()
 
     def _migrate(self, targets):
         targets = _with_other_apps_at_latest(targets)
@@ -78,18 +93,6 @@ class GradingCompletedAtMigrationTest(TransactionTestCase):
         executor.migrate(targets)
         executor.loader.build_graph()
         return executor.loader.project_state(targets).apps
-
-    def tearDown(self):
-        # Never leave the database behind the current schema.
-        executor = MigrationExecutor(connection)
-        executor.migrate(
-            [
-                node
-                for node in executor.loader.graph.leaf_nodes()
-                if node[0] == "students"
-            ]
-        )
-        super().tearDown()
 
     def test_backfill_recovers_historical_rows_and_nulls_never_graded_ones(self):
         old_apps = self._migrate(BEFORE)

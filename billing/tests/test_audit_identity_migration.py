@@ -36,6 +36,8 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 
+from AutoGrader.testing.rewind import OneRestorePerClass
+
 BILLING_FROM = ("billing", "0058_alter_licensebillingrecord_record_type")
 BILLING_TO = ("billing", "0060_backfill_audit_identity")
 
@@ -59,14 +61,67 @@ BILLING_TO = ("billing", "0060_backfill_audit_identity")
 # whose reverse is refused with the flag on by design (that half is pinned by
 # billing.tests.test_holds_schema.ReverseGuardTests
 # .test_reverse_is_refused_with_the_flag_on).
-@override_settings(BILLING_HOLDS_ENABLED=False)
-class AuditIdentityMigrationTests(TransactionTestCase):
+def restore_every_leaf():
+    """Migrate every app to its current leaf (see RestoreTests.tearDown)."""
+    executor = MigrationExecutor(connection)
+    executor.loader.build_graph()
+    executor.migrate(restore_targets(executor.loader))
+
+
+def restore_targets(loader):
+    """The current leaf of EVERY app, so teardown restores rather than
+    rewinds. Rewinding billing also un-applies the later migrations of
+    apps that depend on it (students 0037+, Epic B1a), so restoring only
+    billing and users left them unapplied for every later test in the
+    process. Restoring a leaf that was never rewound is a no-op."""
+    targets = []
+    for app in sorted({label for label, _ in loader.graph.leaf_nodes()}):
+        leaves = list(loader.graph.leaf_nodes(app))
+        if len(leaves) != 1:
+            raise AssertionError(
+                f"expected exactly one leaf migration for `{app}`, got "
+                f"{leaves!r}. A merge migration is probably needed."
+            )
+        targets.append(leaves[0])
+    return targets
+
+
+class MigrationTestBase(TransactionTestCase):
     """
     TransactionTestCase because the migration executor issues DDL, which
     cannot run inside the outer transaction TestCase wraps around tests.
     """
 
     available_apps = None
+
+    def _restore_targets(self, loader):
+        return restore_targets(loader)
+
+    def _targets(self, loader, billing_target):
+        """
+        `billing_target` plus the CURRENT leaf of `users`, read from the
+        migration graph so it can never disagree with what is actually
+        in the repository.
+        """
+        leaves = list(loader.graph.leaf_nodes("users"))
+        if len(leaves) != 1:
+            self.fail(
+                f"expected exactly one leaf migration for `users`, got {leaves!r}. "
+                "A merge migration is probably needed before this test can pin it."
+            )
+        return [billing_target, leaves[0]]
+
+    def _migrate(self, billing_target):
+        executor = MigrationExecutor(connection)
+        executor.loader.build_graph()
+        targets = self._targets(executor.loader, billing_target)
+        executor.migrate(targets)
+        return executor.loader.project_state(targets).apps
+
+
+@override_settings(BILLING_HOLDS_ENABLED=False)
+class RestoreTests(MigrationTestBase):
+    """The restore itself, with its own per-test restore."""
 
     def tearDown(self):
         # Leave the database fully migrated again, or every test that
@@ -85,27 +140,8 @@ class AuditIdentityMigrationTests(TransactionTestCase):
         # for `users`: a migration name written down here cannot stay
         # correct. Reading the leaf from the graph is the only version that
         # cannot go stale.
-        executor = MigrationExecutor(connection)
-        executor.loader.build_graph()
-        executor.migrate(self._restore_targets(executor.loader))
+        restore_every_leaf()
         super().tearDown()
-
-    def _restore_targets(self, loader):
-        """The current leaf of EVERY app, so teardown restores rather than
-        rewinds. Rewinding billing also un-applies the later migrations of
-        apps that depend on it (students 0037+, Epic B1a), so restoring only
-        billing and users left them unapplied for every later test in the
-        process. Restoring a leaf that was never rewound is a no-op."""
-        targets = []
-        for app in sorted({label for label, _ in loader.graph.leaf_nodes()}):
-            leaves = list(loader.graph.leaf_nodes(app))
-            if len(leaves) != 1:
-                self.fail(
-                    f"expected exactly one leaf migration for `{app}`, got "
-                    f"{leaves!r}. A merge migration is probably needed."
-                )
-            targets.append(leaves[0])
-        return targets
 
     def test_the_restore_brings_back_every_apps_leaf(self):
         """SM ruling 2026-11-06 (B1a 3a): after a rewind of billing, the
@@ -122,6 +158,18 @@ class AuditIdentityMigrationTests(TransactionTestCase):
             if (app, name) not in applied
         )
         self.assertEqual(missing, [])
+
+
+@override_settings(BILLING_HOLDS_ENABLED=False)
+class AuditIdentityMigrationTests(OneRestorePerClass, MigrationTestBase):
+    """Each test makes its own rows (its own user, wallet and ledger) and
+    reads only those, so the class restores the schema once, at its end
+    (AutoGrader.testing.rewind), and each test starts by migrating back to
+    BILLING_FROM."""
+
+    @classmethod
+    def restore_schema(cls):
+        restore_every_leaf()
 
     def _insert_user(self, apps, email):
         """
@@ -146,27 +194,6 @@ class AuditIdentityMigrationTests(TransactionTestCase):
             date_joined=timezone.now(),
         )
         return user.id
-
-    def _targets(self, loader, billing_target):
-        """
-        `billing_target` plus the CURRENT leaf of `users`, read from the
-        migration graph so it can never disagree with what is actually
-        in the repository.
-        """
-        leaves = list(loader.graph.leaf_nodes("users"))
-        if len(leaves) != 1:
-            self.fail(
-                f"expected exactly one leaf migration for `users`, got {leaves!r}. "
-                "A merge migration is probably needed before this test can pin it."
-            )
-        return [billing_target, leaves[0]]
-
-    def _migrate(self, billing_target):
-        executor = MigrationExecutor(connection)
-        executor.loader.build_graph()
-        targets = self._targets(executor.loader, billing_target)
-        executor.migrate(targets)
-        return executor.loader.project_state(targets).apps
 
     def test_user_id_survives_and_email_is_backfilled(self):
         old_apps = self._migrate(BILLING_FROM)

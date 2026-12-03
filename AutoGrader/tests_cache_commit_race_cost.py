@@ -4,12 +4,13 @@ The commit-race fix bumps every counter a second time once the transaction
 commits. This measures that second bump against the same workload with the
 fix switched off, on two shapes:
 
-* the worst case: many enrollments in ONE transaction (600 by default,
+* the worst case: many enrollments in ONE transaction (60 by default,
   6,000 in the recorded evidence; see SINGLE_TRANSACTION_STUDENTS). No
   production path does this today, since roster import commits per row,
   but a future bulk path could. Every in-transaction bump queues its own
   callback, so the commit replays all of them back to back.
-* production's shape: `import_roster` with its 2,000-row cap, where every
+* production's shape: `import_roster` (2,000-row cap; 200 rows by default
+  here, see ROSTER_IMPORT_ROWS), where every
   row is its own transaction and pays its second bump at its own commit.
   Its students have signed in before, so each row is one enrollment and
   one bump. A first import of students who never signed in (the common
@@ -28,6 +29,15 @@ Legacy wildcard deletes are disabled, as in the other race tests: they run a
 SCAN per pattern per row and would drown the figure being measured.
 
 Real Redis + real Postgres.
+
+Scale (owner 1B, 2026-12-03, test speed): the defaults are 60 enrollments
+and 200 roster rows, a tenth of the earlier 600 and 2,000. Every assertion
+is per row and exact, so it holds at any size. Full scale is an opt-in:
+
+    RACE_COST_ENROLLMENTS=600 RACE_COST_ROWS=2000 python manage.py test \
+        AutoGrader.tests_cache_commit_race_cost
+
+(6,000 enrollments needs a longer RACE_COST_TIMEOUT too.)
 """
 
 import os
@@ -63,18 +73,19 @@ from users.models import UserTypes
 
 User = get_user_model()
 
-# The single-transaction case runs at 600 enrollments by default. The H-25
+# The single-transaction case runs at 60 enrollments by default. The H-25
 # evidence was measured at 6,000 (docs/evidence/CACHE_COMMIT_RACE_EVIDENCE.md);
 # re-measuring at that scale is an explicit opt-in with
 # RACE_COST_ENROLLMENTS=6000, and it needs a longer RACE_COST_TIMEOUT too. The
 # default is capped because a per-classmate fan-out, which stage 3 had until
 # cc14bb0, turned 6,000 into a 19-hour run that nothing stopped. The
 # per-row assertions hold at any size.
-DEFAULT_SINGLE_TRANSACTION_STUDENTS = 600
+DEFAULT_SINGLE_TRANSACTION_STUDENTS = 60
 SINGLE_TRANSACTION_STUDENTS = int(
     os.environ.get("RACE_COST_ENROLLMENTS", DEFAULT_SINGLE_TRANSACTION_STUDENTS)
 )
-ROSTER_IMPORT_ROWS = int(os.environ.get("RACE_COST_ROWS", 2000))
+DEFAULT_ROSTER_IMPORT_ROWS = 200
+ROSTER_IMPORT_ROWS = int(os.environ.get("RACE_COST_ROWS", DEFAULT_ROSTER_IMPORT_ROWS))
 # Wall-clock budget per test, in seconds. A test over budget fails with
 # the budget in its message instead of hanging the run: a cost regression
 # here shows up as time before it shows up as a wrong count.
@@ -496,7 +507,7 @@ class PerRowRosterImportCostTests(RosterScaleCostBase):
         )
         return sum(fixed.round_trips.values()) / size
 
-    def test_import_roster_at_200_and_2000_rows(self):
+    def test_import_roster_at_a_tenth_and_at_full_scale(self):
         small = self.measure_size(ROSTER_IMPORT_ROWS // 10)
         large = self.measure_size(ROSTER_IMPORT_ROWS)
         # Round trips per row stay flat as the file grows.
@@ -569,12 +580,19 @@ class BudgetIsArmedForCostTests(RosterScaleCostBase):
 
 
 class CappedScaleDefaultTests(SimpleTestCase):
-    def test_the_single_transaction_scale_defaults_to_600_at_most(self):
-        """6,000 is opt-in. It costs little memory (about 244 MB), so a
-        default set back to 6,000 would pass every other assertion here and
-        be caught only by the 900 s budget, 15 minutes into the run."""
-        self.assertLessEqual(DEFAULT_SINGLE_TRANSACTION_STUDENTS, 600)
+    def test_the_single_transaction_scale_defaults_to_60_at_most(self):
+        """600 and 6,000 are opt-in. 6,000 costs little memory (about
+        244 MB), so a default set back to it would pass every other
+        assertion here and be caught only by the 900 s budget, 15 minutes
+        into the run."""
+        self.assertLessEqual(DEFAULT_SINGLE_TRANSACTION_STUDENTS, 60)
         if "RACE_COST_ENROLLMENTS" not in os.environ:
             self.assertEqual(
                 SINGLE_TRANSACTION_STUDENTS, DEFAULT_SINGLE_TRANSACTION_STUDENTS
             )
+
+    def test_the_roster_scale_defaults_to_200_at_most(self):
+        """2,000 rows (the import cap) is opt-in with RACE_COST_ROWS."""
+        self.assertLessEqual(DEFAULT_ROSTER_IMPORT_ROWS, 200)
+        if "RACE_COST_ROWS" not in os.environ:
+            self.assertEqual(ROSTER_IMPORT_ROWS, DEFAULT_ROSTER_IMPORT_ROWS)
