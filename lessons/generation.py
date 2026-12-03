@@ -351,12 +351,11 @@ def parse(content):
     §3): title, summary, objectives, success criteria, steps and the check
     for understanding."""
     try:
-        answer = json.loads(content or "")
+        answer = json.loads(restore_backslashes(content or ""))
     except (TypeError, ValueError):
         raise GenerationFailed("the reply is not JSON") from None
     if not isinstance(answer, dict):
         raise GenerationFailed("the reply is not an object")
-    answer = _restored(answer)
     if answer.get("not_a_lesson") is True:
         raise GenerationFailed("the model said this is not a lesson")
     title = answer.get("title")
@@ -403,30 +402,66 @@ def parse(content):
 
 #: A $$ block that may span lines.
 _DISPLAY_BLOCK = re.compile(r"\$\$.+?\$\$", re.DOTALL)
-#: LaTeX commands whose single backslash JSON read as a control character:
-#: "\frac" as a form feed, "\beta" as a backspace, "\times" as a tab.
-_EATEN = {"\x0c": "\\f", "\x08": "\\b"}
-_EATEN_TAB = re.compile(r"\t(?=(?:imes|ext|frac|heta|an|o|au|riangle)(?![a-z]))")
+#: A JSON string in the raw reply, and a formula inside one. Inline math has no
+#: space inside its dollar signs, and a digit after the closing one means money.
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.DOTALL)
+_RAW_MATH = re.compile(
+    r"(?<!\\)\$\$.+?\$\$|(?<![\\$])\$(?![\s$])[^$]+(?<![\s\\])\$(?![\d$])",
+    re.DOTALL,
+)
+#: One backslash and what it escapes; `word` is the LaTeX command it may start.
+_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|(?=(?P<word>[A-Za-z]*)).)", re.DOTALL)
+#: Commands that start like the JSON escapes for a line break, a return and a
+#: tab. No English word is left when that letter is taken off these.
+_COMMANDS = set(
+    """
+    nabla nearrow neq neqq nexists ngeq ngtr nleftarrow nleq nolimits nonumber
+    notin nrightarrow nsim nsubseteq nsupseteq nwarrow
+    rangle rbrace rbrack rceil rfloor rho right rightarrow rightharpoonup
+    rightleftharpoons rvert
+    tbinom text textbf textit textrm tfrac therefore theta thickapprox tilde
+    times triangle triangleleft triangleq triangleright
+    """.split()
+)
+#: These leave a word or a letter ("u = 3" on the next line).
+_SHORT_COMMANDS = set("ncong ne neg ni nless nmid not nparallel nu".split())
+_SHORT_COMMANDS |= set("rm tan tanh tau to top".split())
 
 
-def restore_backslashes(value):
-    for control, command in _EATEN.items():
-        value = value.replace(control, command)
-    return "".join(
-        _EATEN_TAB.sub(r"\\t", part) if index % 2 else part
-        for index, part in enumerate(re.split(r"(\$\$?[^$]+\$\$?)", value))
-    )
+def _repair_string(string):
+    text = string[0]
+    formulas = [
+        (m.start(), m.end(), m[0][:2] == "$$") for m in _RAW_MATH.finditer(text)
+    ]
+
+    def fix(escape):
+        found, word = escape[0], escape["word"]
+        if found[1] in '"\\/' or len(found) > 2:
+            return found
+        if found[1] in "nrt":
+            at = escape.start()
+            display = [block for start, end, block in formulas if start < at < end]
+            if not display:
+                return found
+            if word not in _COMMANDS:
+                if word not in _SHORT_COMMANDS:
+                    return found
+                after = text[escape.start() + 1 + len(word)]
+                # A $$ block may have real line breaks: "x = 4\nu = 2".
+                if display[0] and text[at - 1] != " " and after not in "$})":
+                    return found
+        return "\\" + found
+
+    return _ESCAPE.sub(fix, text)
 
 
-def _restored(value):
-    """`restore_backslashes` on every string of the reply."""
-    if isinstance(value, str):
-        return restore_backslashes(value)
-    if isinstance(value, list):
-        return [_restored(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _restored(item) for key, item in value.items()}
-    return value
+def restore_backslashes(content):
+    """The raw JSON reply with each LaTeX command's lost backslash put back.
+
+    A model that writes "\\sqrt" with one backslash makes the whole reply
+    invalid JSON, and "\\neq" or "\\frac" would be read as a line break or a
+    form feed. A correct reply comes back unchanged."""
+    return _JSON_STRING.sub(_repair_string, content)
 
 
 def _text(value, bold=False):
