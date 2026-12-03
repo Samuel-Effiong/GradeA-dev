@@ -8,7 +8,7 @@ the projected balance; Q13 A: (1) an estimate that does not fit is refused
 before anything runs with the existing credit message (W10), (2) a failure
 charges nothing and makes no lesson (W9), (3) a school admin's own balance
 pays. Plan §11: exactly one provider call under one hold (metered_unit),
-an output cap (max_tokens 4,000) the estimate covers, the teacher's text
+an output cap (max_tokens 10,000) the estimate covers, the teacher's text
 marked as data, the prompt's version recorded. BE-I-04: the prompt names no
 model. SM rulings 2026-11-30: no plan-tier gate (A), the admin allowlist,
 SINGLE_ITEM job, existing callers pass no max_tokens.
@@ -564,7 +564,7 @@ class DocumentTests(_World):
         walk(lesson.content)
         self.assertLessEqual(
             types,
-            {"doc", "heading", "paragraph", "text", "bulletList", "listItem"},
+            {"doc", "heading", "paragraph", "text", "bullet_list", "list_item"},
         )
         self.assertIn("<script>", lesson.content_text)  # kept as text, never HTML
 
@@ -628,6 +628,23 @@ class PromptTests(_World):
         ):
             self.assertIn(phrase, lower)
         self.assertNotIn('or "none"', lower)
+        # Round 2 (owner 2026-12-02): no word-for-word quotes, LaTeX math,
+        # money in words, nothing the plan does not contain.
+        for phrase in (
+            "never quote a source word for word",
+            "published copy",
+            "$...$",
+            "$$...$$",
+            "two characters",
+            "never use a dollar sign for money",
+            "does not contain",
+            "setup",
+            "class time",
+            "agree with each other",
+            "follows the advice",
+            "own line",
+        ):
+            self.assertIn(phrase, lower)
 
     def test_the_length_target_follows_the_minutes_outside_the_data(self):
         for minutes, words in ((30, 750), (90, 2_250), (180, 4_500)):
@@ -640,6 +657,13 @@ class PromptTests(_World):
                     f"LENGTH TARGET: at least {words} words of activities in all.",
                     before,
                 )
+
+    def test_the_math_and_line_format_are_said_outside_the_data(self):
+        messages = generation().build_messages(self.teacher, form())
+        _, after = messages[1]["content"].split(generation().DATA_END)
+        self.assertIn("This includes spoken lines", after)
+        self.assertIn("starts on a new line", after)
+        self.assertIn(r"$\\int_{0}^{1} x^2 \\, dx$", after)
 
     def test_the_first_prompt_is_kept_until_the_switch(self):
         self.assertTrue(
