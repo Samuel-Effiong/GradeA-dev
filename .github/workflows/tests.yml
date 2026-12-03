@@ -76,6 +76,14 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres  # pragma: allowlist secret
           POSTGRES_DB: gradeaplus_ci
+        # Throwaway test data, so no crash safety (owner 1B, 2026-12-03,
+        # test speed): the image's entrypoint turns these arguments into
+        # "postgres -c ...". The step "Check Postgres durability is off"
+        # proves they took effect.
+        command: >-
+          -c fsync=off
+          -c synchronous_commit=off
+          -c full_page_writes=off
         ports:
           - 5432:5432
         # Without this the job races the container and fails on connect.
@@ -158,6 +166,15 @@ jobs:
         # part 1 only.
         if: ${{ matrix.part == 1 }}
         run: python manage.py makemigrations --check --dry-run
+
+      - name: Check Postgres durability is off
+        # Fails the job if the service ignored its command above.
+        run: |
+          for s in fsync synchronous_commit full_page_writes; do
+            v=$(docker exec ${{ job.services.postgres.id }} psql -U postgres -tAc "SHOW $s")
+            echo "$s=$v"
+            test "$v" = off
+          done
 
       - name: Run tests
         # --parallel 4, not "auto": auto picks this runner's CPU count,
