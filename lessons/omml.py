@@ -262,7 +262,9 @@ def _run(node, aligned):
     text = "".join(t.text or "" for t in node.iter(f"{{{M}}}t"))
     properties = _child(node, "rPr")
     if properties is not None and _child(properties, "nor") is not None:
-        if text.strip():
+        # LibreOffice writes operators ("+", "=") as normal text too; a run
+        # with no letter is plain math, a worded one stays text.
+        if any(char.isalpha() for char in text):
             plain = "".join(c if c not in "{}\\$%#&_^~" else "" for c in text)
             return r"\text{" + plain + "}"
     out = []
