@@ -52,6 +52,22 @@ DELETE_REFUSED = OpenApiResponse(
     "LESSON_DELETE_NOT_ALLOWED (a department lesson is deleted by the teacher "
     "who added it or the school admin).",
 )
+EXPECTED_TAG_COUNT = OpenApiParameter(
+    "expected_tag_count",
+    OpenApiTypes.INT,
+    location=OpenApiParameter.QUERY,
+    required=False,
+    description="C3: the affected_count of an earlier LESSON_IN_USE reply. "
+    "Confirms a delete that also removes the lesson's Lesson tags from that "
+    "many items (the items stay). A count that no longer matches is "
+    "TAG_CHANGED_SINCE_CHECK (409).",
+)
+IN_USE = OpenApiResponse(
+    ERROR_BODY,
+    description="LESSON_IN_USE: the lesson is the Lesson tag on items "
+    "(params.affected_count, a number only); send the delete again with "
+    "expected_tag_count. Or TAG_CHANGED_SINCE_CHECK: the count changed.",
+)
 DEPARTMENT_NOTE = (
     " A department lesson is reachable here by the department's live members "
     "(a draft by its author only)."
@@ -101,9 +117,12 @@ LESSON_VIEWS = {
     "destroy": extend_schema(
         tags=[TEACHER_TAG],
         summary="Delete a lesson (teacher)",
-        description="Deletes the lesson and its tag links; never a tag."
-        + DEPARTMENT_NOTE,
-        responses={204: None, 403: DELETE_REFUSED, 404: NOT_FOUND},
+        description="Deletes the lesson and its tag links; never a Subject or "
+        "Unit tag. While the lesson is a Lesson tag on items (in any teacher's "
+        "work), the first delete is 409 LESSON_IN_USE with the count; the "
+        "delete with expected_tag_count removes those tags too." + DEPARTMENT_NOTE,
+        parameters=[EXPECTED_TAG_COUNT],
+        responses={204: None, 403: DELETE_REFUSED, 404: NOT_FOUND, 409: IN_USE},
     ),
     "copy": extend_schema(
         tags=[TEACHER_TAG],

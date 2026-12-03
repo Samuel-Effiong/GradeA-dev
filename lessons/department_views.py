@@ -29,6 +29,7 @@ from .views import (
     _VersionListBase,
     _VersionRestoreBase,
     _with_etag,
+    expected_tag_count,
     save_from_request,
 )
 
@@ -211,13 +212,25 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
         summary="Delete a department lesson (school admin)",
         description=(
             "Deletes a department lesson of the admin's own school and its tag "
-            "links; the tags themselves stay. Another author's draft or a "
-            "lesson the admin cannot see: 404."
+            "links; Subject and Unit tags stay. While the lesson is a Lesson tag "
+            "on items, the first delete is 409 LESSON_IN_USE with the count; "
+            "the delete with expected_tag_count removes those tags too. "
+            "Another author's draft or a lesson the admin cannot see: 404."
         ),
-        responses={204: None, 403: docs.FORBIDDEN, 404: docs.NOT_FOUND},
+        parameters=[docs.EXPECTED_TAG_COUNT],
+        responses={
+            204: None,
+            403: docs.FORBIDDEN,
+            404: docs.NOT_FOUND,
+            409: docs.IN_USE,
+        },
     )
     def delete(self, request, department_id, pk):
-        service.delete_lesson(self.lesson(request, department_id, pk), request.user)
+        service.delete_lesson(
+            self.lesson(request, department_id, pk),
+            request.user,
+            expected_tag_count=expected_tag_count(request),
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

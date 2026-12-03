@@ -83,8 +83,11 @@ def _etag(entry):
     return '"%d"' % entry.version
 
 
-def _with_etag(entry, response_status=status.HTTP_200_OK):
-    response = Response(LibraryEntrySerializer(entry).data, status=response_status)
+def _with_etag(entry, viewer, response_status=status.HTTP_200_OK):
+    response = Response(
+        LibraryEntrySerializer(entry, context={"viewer": viewer}).data,
+        status=response_status,
+    )
     response["ETag"] = _etag(entry)
     return response
 
@@ -124,13 +127,16 @@ class _ListAndAdd(DarkUntilDepartments, GenericAPIView):
         department = self.department(request, department_id)
         params = LibrarySearchQuerySerializer(data=request.query_params)
         params.is_valid(raise_exception=True)
-        rows = search_entries(department, **params.validated_data)
+        rows = search_entries(department, viewer=request.user, **params.validated_data)
+        context = {"viewer": request.user}
         page = self.paginate_queryset(rows)
         if page is not None:
             return self.get_paginated_response(
-                LibraryEntryListSerializer(page, many=True).data
+                LibraryEntryListSerializer(page, many=True, context=context).data
             )
-        return Response(LibraryEntryListSerializer(rows, many=True).data)
+        return Response(
+            LibraryEntryListSerializer(rows, many=True, context=context).data
+        )
 
     def post(self, request, department_id):
         department = self.department(request, department_id)
@@ -141,7 +147,7 @@ class _ListAndAdd(DarkUntilDepartments, GenericAPIView):
         entry = service.create_entry(
             request.user, department, title=title, fields=fields, request=request
         )
-        return _with_etag(entry, status.HTTP_201_CREATED)
+        return _with_etag(entry, request.user, status.HTTP_201_CREATED)
 
 
 class _Entry(DarkUntilDepartments, APIView):
@@ -154,7 +160,7 @@ class _Entry(DarkUntilDepartments, APIView):
         return access.entry_in(self.department(request, department_id), entry_id)
 
     def get(self, request, department_id, entry_id):
-        return _with_etag(self.entry(request, department_id, entry_id))
+        return _with_etag(self.entry(request, department_id, entry_id), request.user)
 
     def delete(self, request, department_id, entry_id):
         entry = self.entry(request, department_id, entry_id)
@@ -265,7 +271,7 @@ class MemberEntryView(_Entry):
             fields=dict(body.validated_data),
             request=request,
         )
-        return _with_etag(saved)
+        return _with_etag(saved, request.user)
 
     @extend_schema(
         tags=[MEMBER_TAG], summary="Remove a library assignment (member)", **_DELETE_DOC

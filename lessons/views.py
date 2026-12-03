@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.http import Http404
 from drf_spectacular.utils import extend_schema_view
-from rest_framework import mixins, status, viewsets
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
@@ -58,6 +58,19 @@ class DarkUntilEnabled(_ViewBase):
 
 def _etag(lesson):
     return '"%d"' % lesson.version
+
+
+class DeleteQuerySerializer(serializers.Serializer):
+    """C3 (FR-C-03): the LESSON_IN_USE count the deleter was shown, to
+    confirm a delete that removes the lesson's Lesson tags."""
+
+    expected_tag_count = serializers.IntegerField(min_value=0, required=False)
+
+
+def expected_tag_count(request):
+    query = DeleteQuerySerializer(data=request.query_params)
+    query.is_valid(raise_exception=True)
+    return query.validated_data.get("expected_tag_count")
 
 
 def _expected_version(request):
@@ -118,7 +131,10 @@ class LessonViewSet(
         return save_from_request(request, access.editable_lesson(request.user, pk))
 
     def destroy(self, request, pk=None):
-        service.delete_lesson(access.editable_lesson(request.user, pk), request.user)
+        lesson = access.editable_lesson(request.user, pk)
+        service.delete_lesson(
+            lesson, request.user, expected_tag_count=expected_tag_count(request)
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"])

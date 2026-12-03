@@ -45,7 +45,12 @@ from departments.views import DepartmentAdminPermission
 
 from . import docs, services
 from .models import OwnerType, Tag, TagType
-from .normalize import MAX_NAME_LENGTH, normalize_tag_name
+from .normalize import (
+    MAX_LESSON_NAME_LENGTH,
+    MAX_NAME_LENGTH,
+    clean_lesson_tag_name,
+    normalize_tag_name,
+)
 from .serializers import (
     AssignmentTagsSerializer,
     DeleteQuerySerializer,
@@ -78,7 +83,8 @@ TAG_BODY = inline_serializer(
     "TagBody",
     {
         "tag_type": serializers.ChoiceField(choices=TagType.choices),
-        "name": serializers.CharField(),
+        "name": serializers.CharField(required=False),
+        "lesson_id": serializers.UUIDField(required=False),
     },
 )
 TAG_RENAME_BODY = inline_serializer("TagRenameBody", {"name": serializers.CharField()})
@@ -104,9 +110,15 @@ def filter_tag_list(queryset, params):
         try:
             prefix = normalize_tag_name(typed)
         except CodedError:
-            prefix = None
-        if prefix is None or len(prefix) > MAX_NAME_LENGTH:
+            # C3: a LESSON tag's name runs to 255, so a longer prefix may
+            # still find one (the same rule, without the 100 limit).
+            prefix = clean_lesson_tag_name(typed, "")[1]
+            if prefix == "lesson-":  # nothing left once cleaned
+                prefix = None
+        if prefix is None or len(prefix) > MAX_LESSON_NAME_LENGTH:
             return queryset.none()
+        if len(prefix) > MAX_NAME_LENGTH:
+            queryset = queryset.filter(tag_type=TagType.LESSON)
         queryset = queryset.filter(normalized_name__startswith=prefix)
     # FE-C-03: most-used first, then by name; id breaks ties for paging.
     return services.with_usage_count(queryset).order_by(
@@ -162,6 +174,15 @@ class TagViewSet(
     def create(self, request, *args, **kwargs):
         body = TagCreateSerializer(data=request.data)
         body.is_valid(raise_exception=True)
+        if body.validated_data["tag_type"] == TagType.LESSON:
+            # C3: the teacher's tag for a lesson they can read (else 404).
+            tag, created = services.get_or_create_lesson_tag(
+                request.user, request.user, body.validated_data["lesson_id"]
+            )
+            return Response(
+                TagSerializer(tag).data,
+                status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+            )
         name = request.data.get("name") if hasattr(request.data, "get") else None
         tag, created = services.get_or_create_tag(
             request.user, body.validated_data["tag_type"], name
@@ -298,13 +319,21 @@ class _DepartmentTagBase(DepartmentTagsDark, GenericAPIView):
     def may_edit(self, request, department):
         raise NotImplementedError
 
-    def tags_of(self, department):
-        return Tag.objects.filter(
-            owner_type=OwnerType.DEPARTMENT, department=department
+    def tags_of(self, request, department):
+        """The one queryset behind every department tag route: the
+        department's tags without a LESSON tag whose lesson went back to
+        draft, unless the caller created that lesson (C3 §3.1, recheck
+        point 1). So list, POST, PATCH, DELETE, impact and merge all apply
+        the rule, on the member and the admin side alike."""
+        return services.visible_to(
+            Tag.objects.filter(owner_type=OwnerType.DEPARTMENT, department=department),
+            request.user,
         )
 
-    def tag(self, department, tag_id):
-        return get_object_or_404(self.tags_of(department), pk=_uuid_or_404(tag_id))
+    def tag(self, request, department, tag_id):
+        return get_object_or_404(
+            self.tags_of(request, department), pk=_uuid_or_404(tag_id)
+        )
 
     def check_edit(self, request, department):
         if not self.may_edit(request, department):
@@ -316,7 +345,9 @@ class _DepartmentTagList(_DepartmentTagBase):
 
     def get(self, request, department_id):
         department = self.department(request, department_id)
-        queryset = filter_tag_list(self.tags_of(department), request.query_params)
+        queryset = filter_tag_list(
+            self.tags_of(request, department), request.query_params
+        )
         page = self.paginate_queryset(queryset)
         rows = page if page is not None else queryset
         data = TagListSerializer(rows, many=True).data
@@ -331,9 +362,17 @@ class _DepartmentTagList(_DepartmentTagBase):
         name = request.data.get("name") if hasattr(request.data, "get") else None
         with transaction.atomic():
             self.check_edit(request, department)
-            tag, created = services.get_or_create_department_tag(
-                request.user, department, body.validated_data["tag_type"], name
-            )
+            if body.validated_data["tag_type"] == TagType.LESSON:
+                # C3: a published lesson of this department only (else 404).
+                tag, created = services.get_or_create_lesson_tag(
+                    department, request.user, body.validated_data["lesson_id"]
+                )
+            else:
+                tag, created = services.get_or_create_department_tag(
+                    request.user, department, body.validated_data["tag_type"], name
+                )
+            if not self.tags_of(request, department).filter(pk=tag.pk).exists():
+                raise Http404(services.NOT_FOUND)  # never a hidden tag
         return Response(
             TagSerializer(tag).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
@@ -345,7 +384,7 @@ class _DepartmentTagDetail(_DepartmentTagBase):
 
     def patch(self, request, department_id, tag_id):
         department = self.department(request, department_id)
-        tag = self.tag(department, tag_id)
+        tag = self.tag(request, department, tag_id)
         name = request.data.get("name") if hasattr(request.data, "get") else None
         with transaction.atomic():
             self.check_edit(request, department)
@@ -354,7 +393,7 @@ class _DepartmentTagDetail(_DepartmentTagBase):
 
     def delete(self, request, department_id, tag_id):
         department = self.department(request, department_id)
-        tag = self.tag(department, tag_id)
+        tag = self.tag(request, department, tag_id)
         query = DeleteQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         with transaction.atomic():
@@ -370,7 +409,7 @@ class _DepartmentTagImpact(_DepartmentTagBase):
 
     def get(self, request, department_id, tag_id):
         department = self.department(request, department_id)
-        tag = self.tag(department, tag_id)
+        tag = self.tag(request, department, tag_id)
         return Response({"affected_count": services.tag_impact(tag)})
 
 
@@ -379,11 +418,11 @@ class _DepartmentTagMerge(_DepartmentTagBase):
 
     def post(self, request, department_id, tag_id):
         department = self.department(request, department_id)
-        tag = self.tag(department, tag_id)
+        tag = self.tag(request, department, tag_id)
         with transaction.atomic():
             self.check_edit(request, department)
             return _merge_reply(
-                tag, request.data, request.user, self.tags_of(department)
+                tag, request.data, request.user, self.tags_of(request, department)
             )
 
 

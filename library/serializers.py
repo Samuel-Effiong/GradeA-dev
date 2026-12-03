@@ -5,6 +5,7 @@ response (P0 row 16)."""
 from rest_framework import serializers
 
 from assignments.models import AssignmentTypes
+from tags import services as tag_services
 from tags.serializers import TagSerializer
 
 from .models import LibraryEntry
@@ -35,7 +36,10 @@ class _WithTags(serializers.ModelSerializer):
     tags = serializers.SerializerMethodField()
 
     def get_tags(self, entry) -> list[dict]:
-        return list(TagSerializer(entry.tags(), many=True).data)
+        # C3 §3.1: a department LESSON tag whose lesson went back to draft is
+        # shown to the lesson's creator only (the view passes the viewer).
+        tags = tag_services.visible_to(entry.tags(), self.context.get("viewer"))
+        return list(TagSerializer(tags, many=True).data)
 
 
 class LibraryEntryListSerializer(_WithTags):
