@@ -10,7 +10,15 @@ An event on a department tag also carries the department and its school.
 
 A tag's scope is its owner: one teacher, or one department. Rename, merge
 and the name rules work inside one scope; nothing crosses scopes except
-`resolve_in_scope`, which copies by type and name.
+`resolve_in_scope`, which copies by type and name (by lesson for a LESSON
+tag).
+
+C3 LESSON tags (plan team/PLAN_C3_E4_2026-12-03.md §3.1-§3.4): one per scope
+per lesson, made by `get_or_create_lesson_tag`, named after the lesson
+(`sync_lesson_title`), never renamed by hand, removed with the lesson
+(`unlink_lessons`). A department's points at one of its published lessons
+only, and `visible_to` hides one whose lesson went back to draft from all but
+the lesson's creator.
 
 Races (plan 11 §5.3, Gate 3):
 * Two callers creating the same tag: the database's unique key decides,
@@ -25,7 +33,7 @@ import uuid
 from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, IntegerField, OuterRef, Subquery
+from django.db.models import Count, IntegerField, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404
 
@@ -36,7 +44,7 @@ from AutoGrader.reason_codes import CodedError
 from billing.zero_credit import register_zero_credit_operations, zero_credit_scope
 
 from .models import AssignmentTag, LinkSource, OwnerType, Tag, TagType
-from .normalize import clean_tag_name
+from .normalize import clean_lesson_tag_name, clean_tag_name
 
 #: Django's own wording, which H-296 rewords for the client as "We couldn't
 #: find that item. It may have been deleted." (users/exceptions.py): the same
@@ -55,7 +63,18 @@ register_zero_credit_operations(
     "tag.set_assignment_tags",
     "tag.resolve_in_scope",
     "tag.department_move",
+    "tag.lesson_get_or_create",
+    "tag.lesson_title_sync",
+    "tag.lesson_unlink",
 )
+
+#: C3, Q4 A: the attribute a copy path sets on the item it made, and the
+#: reply and event key: how many LESSON tags it dropped.
+LESSON_TAGS_DROPPED = "lesson_tags_dropped"
+
+#: The tag types a teacher names by typing (C1). LESSON tags are named by
+#: their lesson.
+NAMED_TYPES = (TagType.SUBJECT, TagType.UNIT)
 
 
 # --- the kinds of item a tag is linked to ------------------------------------
@@ -176,7 +195,7 @@ def _audit(action, tag, actor, **fields):
 
 
 def _check_type(tag_type):
-    if tag_type not in TagType.values:
+    if tag_type not in NAMED_TYPES:
         raise ValueError(f"not a C1 tag type: {tag_type!r}")
     return TagType(tag_type)
 
@@ -245,6 +264,167 @@ def get_or_create_department_tag(actor, department, tag_type, name):
     return _get_or_create(department, actor, tag_type, name)
 
 
+# --- LESSON tags (C3) ------------------------------------------------------------
+
+
+def _lessons():
+    # Lazily: lessons import the tag models and this service.
+    from lessons import access as lesson_access
+    from lessons.models import Lesson, LessonOwnerType, LessonStatus
+
+    return lesson_access, Lesson, LessonOwnerType, LessonStatus
+
+
+def _department_may_point_at(department, lesson):
+    """A department's LESSON tag points at a published lesson of that
+    department only, never at a member's draft (§3.1, Fixer point 4)."""
+    _, _, owner_types, statuses = _lessons()
+    return (
+        lesson.owner_type == owner_types.DEPARTMENT
+        and lesson.department_id == department.pk
+        and lesson.status == statuses.PUBLISHED
+    )
+
+
+def _teacher_may_read(teacher, lesson_id):
+    lesson_access, *_ = _lessons()
+    return lesson_access.readable_lessons(teacher).filter(pk=lesson_id).exists()
+
+
+def _lesson_for(owner, actor, lesson_id):
+    """The lesson `owner` may point a new LESSON tag at, else the house 404:
+    for a teacher, a lesson they can read; for a department, one of its own
+    published lessons (the caller has reached the department)."""
+    lesson_access, lessons, _, _ = _lessons()
+    if _is_department(owner):
+        lesson = lessons.objects.filter(pk=lesson_access._parse(lesson_id)).first()
+        if lesson is None or not _department_may_point_at(owner, lesson):
+            raise Http404(NOT_FOUND)
+        return lesson
+    return lesson_access.readable_lesson(owner, lesson_id)
+
+
+def get_or_create_lesson_tag(owner, actor, lesson_id):
+    """Return `(tag, created)`: `owner`'s LESSON tag for the lesson (a
+    teacher or a Department), made if needed. `actor` is who asked (for a
+    department, the caller has checked they may change its tags)."""
+    with zero_credit_scope("tag.lesson_get_or_create"):
+        lesson = _lesson_for(owner, actor, lesson_id)
+        if _is_department(owner):
+            scope = {"owner_type": OwnerType.DEPARTMENT, "department": owner}
+        else:
+            scope = {"owner_type": OwnerType.TEACHER, "teacher": owner}
+        scope.update(tag_type=TagType.LESSON, lesson=lesson)
+        existing = Tag.objects.filter(**scope).first()
+    if existing is not None:
+        return existing, False
+    display, key = clean_lesson_tag_name(lesson.title, lesson.pk)
+    try:
+        with transaction.atomic():
+            with zero_credit_scope("tag.lesson_get_or_create"):
+                tag = Tag.objects.create(
+                    **scope,
+                    name=display,
+                    normalized_name=key,
+                    created_by_id=actor.pk if actor is not None else None,
+                )
+            _audit(
+                AuditAction.TAG_CREATE,
+                tag,
+                actor,
+                metadata={
+                    "tag_type": TagType.LESSON.value,
+                    "lesson_id": str(lesson.pk),
+                },
+            )
+    except IntegrityError:
+        with zero_credit_scope("tag.lesson_get_or_create"):
+            return Tag.objects.get(**scope), False
+    return tag, True
+
+
+def visible_to(queryset, user):
+    """`queryset` of tags without the department LESSON tags `user` may not
+    see: one whose lesson is no longer published, unless `user` created
+    that lesson (§3.1 read rule; the lesson can go back to draft)."""
+    _, _, _, statuses = _lessons()
+    hidden = (
+        Q(owner_type=OwnerType.DEPARTMENT, tag_type=TagType.LESSON)
+        & ~Q(lesson__status=statuses.PUBLISHED)
+        & ~Q(lesson__created_by_id=getattr(user, "pk", None))
+    )
+    return queryset.exclude(hidden)
+
+
+def sync_lesson_title(lesson):
+    """After a lesson's title or status changes (inside its save): the
+    LESSON tags whose owner can read the lesson now take its title; any
+    other keeps the last title its owner saw (§3.1, Q5 note)."""
+    _, _, _, statuses = _lessons()
+    display, key = clean_lesson_tag_name(lesson.title, lesson.pk)
+    with zero_credit_scope("tag.lesson_title_sync"):
+        tags = list(
+            Tag.objects.select_for_update()
+            .filter(lesson_id=lesson.pk)
+            .exclude(name=display, normalized_name=key)
+            .order_by("pk")
+        )
+        changed = []
+        for tag in tags:
+            if tag.owner_type == OwnerType.DEPARTMENT:
+                reads = lesson.status == statuses.PUBLISHED
+            else:
+                reads = _teacher_may_read(tag.teacher, lesson.pk)
+            if reads:
+                changed.append(tag.pk)
+        if changed:
+            course_ids = list(
+                AssignmentTag.objects.filter(tag_id__in=changed)
+                .values_list("assignment__course_id", flat=True)
+                .distinct()
+            )
+            Tag.objects.filter(pk__in=changed).update(name=display, normalized_name=key)
+    if changed:
+        _refresh_assignment_lists(course_ids=course_ids)
+    return len(changed)
+
+
+def lesson_tag_link_count(lesson_ids):
+    """How many items carry a LESSON tag of these lessons, every scope and
+    link table counted, with those tags locked (the delete's count)."""
+    with zero_credit_scope("tag.lesson_unlink"):
+        ids = list(
+            Tag.objects.select_for_update()
+            .filter(lesson_id__in=list(lesson_ids))
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        return sum(
+            kind.model.objects.filter(tag_id__in=ids).count() for kind in _link_kinds()
+        )
+
+
+def unlink_lessons(lesson_ids):
+    """Remove every LESSON tag of these lessons, in every scope, with their
+    links; never an item. Returns how many links went."""
+    with zero_credit_scope("tag.lesson_unlink"):
+        tags = Tag.objects.select_for_update().filter(lesson_id__in=list(lesson_ids))
+        ids = list(tags.order_by("pk").values_list("pk", flat=True))
+        if not ids:
+            return 0
+        count = sum(
+            kind.model.objects.filter(tag_id__in=ids).count() for kind in _link_kinds()
+        )
+        course_ids = list(
+            AssignmentTag.objects.filter(tag_id__in=ids)
+            .values_list("assignment__course_id", flat=True)
+            .distinct()
+        )
+        Tag.objects.filter(pk__in=ids).delete()
+    _refresh_assignment_lists(course_ids=course_ids)
+    return count
+
+
 # --- rename, impact, delete, merge --------------------------------------------
 
 
@@ -273,6 +453,8 @@ def rename_tag(tag, name, *, actor=None):
     """Rename the tag. A name that normalizes to another tag of this type in
     the same scope is refused, never merged (TAG_NAME_TAKEN, or
     DEPARTMENT_TAG_NAME_TAKEN). `actor` defaults to the owning teacher."""
+    if tag.tag_type == TagType.LESSON:
+        raise CodedError("LESSON_TAG_RENAME_NOT_ALLOWED")  # W2
     display, key = clean_tag_name(name)
     with transaction.atomic():
         with zero_credit_scope("tag.rename"):
@@ -432,6 +614,16 @@ def set_assignment_tags(assignment, tag_ids, *, teacher):
                     "tag_id", flat=True
                 )
             )
+            # C3: a LESSON tag being added needs its lesson readable now; a
+            # link already there is kept (Q5 A).
+            for tag_id in ids:
+                tag = found[tag_id]
+                if (
+                    tag.tag_type == TagType.LESSON
+                    and tag_id not in current
+                    and not _teacher_may_read(teacher, tag.lesson_id)
+                ):
+                    raise Http404(NOT_FOUND)
             wanted = set(ids)
             AssignmentTag.objects.filter(
                 assignment_id=assignment.pk, tag_id__in=current - wanted
@@ -461,7 +653,11 @@ def resolve_in_scope(tag, owner, *, actor=None):
     copying (E2, plan 11 §0.3; BE-C-06): the tag itself if it is already
     `owner`'s, else `owner`'s tag of that type and name, made if needed (by
     get_or_create, inside its own scope). `actor` is who made it, for a
-    department; a teacher owner makes their own."""
+    department; a teacher owner makes their own.
+
+    A LESSON tag resolves by lesson, never by name (C3, Q4 A): `owner`'s
+    LESSON tag for the same lesson, if `owner` may point at it; otherwise
+    None, and the caller drops it and counts it (`lesson_tags_dropped`)."""
     with zero_credit_scope("tag.resolve_in_scope"):
         if _is_department(owner):
             if tag.owner_type == OwnerType.DEPARTMENT and tag.department_id == owner.pk:
@@ -469,6 +665,12 @@ def resolve_in_scope(tag, owner, *, actor=None):
         elif tag.owner_type == OwnerType.TEACHER and tag.teacher_id == owner.pk:
             return tag
         tag_type, name = tag.tag_type, tag.name
+    if tag_type == TagType.LESSON:
+        try:
+            resolved, _ = get_or_create_lesson_tag(owner, actor or owner, tag.lesson_id)
+        except Http404:
+            return None
+        return resolved
     if _is_department(owner):
         resolved, _ = get_or_create_department_tag(actor, owner, tag_type, name)
     else:
@@ -490,13 +692,20 @@ def move_department_tags(department, target):
             Tag.objects.select_for_update().filter(department=department).order_by("pk")
         )
         for tag in tags:
+            # C3: a LESSON tag joins only the target's tag for the same
+            # lesson, never one with the same title (Fixer point 2).
+            match: dict = (
+                {"lesson_id": tag.lesson_id}
+                if tag.tag_type == TagType.LESSON
+                else {"normalized_name": tag.normalized_name}
+            )
             same = (
                 Tag.objects.select_for_update()
                 .filter(
                     owner_type=OwnerType.DEPARTMENT,
                     department=target,
                     tag_type=tag.tag_type,
-                    normalized_name=tag.normalized_name,
+                    **match,
                 )
                 .first()
             )

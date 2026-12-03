@@ -8,8 +8,15 @@ never an assignment; deleting an assignment removes its links; deleting a
 teacher removes their tags. A department is never deleted under its tags:
 `department` is PROTECT, and the department delete moves or removes them
 first (tags.services.move_department_tags / delete_department_tags), so no
-content is untagged silently (D/F2 plan §5.1). C3 (lesson tags) widens the
-type CHECK additively.
+content is untagged silently (D/F2 plan §5.1).
+
+C3 (plan team/PLAN_C3_E4_2026-12-03.md §3.1) adds LESSON tags: `lesson` is
+set exactly for them, one per scope per lesson, named after the lesson's
+title (so the name columns hold 255 characters; typed Subject and Unit names
+keep their 100-character rule in tags.normalize). `lesson` is RESTRICT, not
+PROTECT: a teacher account delete cascades to both the teacher's lessons and
+their tags, which PROTECT would block, while every lesson delete path removes
+the lesson's tags first (lessons.service).
 """
 
 import uuid
@@ -22,6 +29,7 @@ from django.db.models import Q
 class TagType(models.TextChoices):
     SUBJECT = "SUBJECT", "Subject"
     UNIT = "UNIT", "Unit"
+    LESSON = "LESSON", "Lesson"  # W3, owner-approved 2026-12-03
 
 
 class OwnerType(models.TextChoices):
@@ -39,9 +47,9 @@ class Tag(models.Model):
     tag_type = models.CharField(max_length=16, choices=TagType.choices)
     #: As the teacher typed it, cleaned (tags.normalize). The first spelling
     #: wins; a later spelling with the same key reuses this tag.
-    name = models.CharField(max_length=100)
-    #: The uniqueness key (tags.normalize, FR-C-08).
-    normalized_name = models.CharField(max_length=100)
+    name = models.CharField(max_length=255)
+    #: The uniqueness key (tags.normalize, FR-C-08); not unique for LESSON.
+    normalized_name = models.CharField(max_length=255)
     owner_type = models.CharField(
         max_length=16, choices=OwnerType.choices, default=OwnerType.TEACHER
     )
@@ -61,6 +69,15 @@ class Tag(models.Model):
         blank=True,
         related_name="tags",
     )
+    #: Set exactly when tag_type is LESSON (C3). RESTRICT: see the module
+    #: docstring.
+    lesson = models.ForeignKey(
+        "lessons.Lesson",
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="lesson_tags",
+    )
     #: Who made it, captured as a value, not a link. Null when the topic
     #: backfill made it.
     created_by_id = models.UUIDField(null=True, blank=True)
@@ -70,13 +87,23 @@ class Tag(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["teacher", "tag_type", "normalized_name"],
-                condition=Q(owner_type="TEACHER"),
-                name="tags_tag_teacher_type_name_uniq",
+                condition=Q(owner_type="TEACHER") & ~Q(tag_type="LESSON"),
+                name="tags_tag_teacher_type_name_v2_uniq",
             ),
             models.UniqueConstraint(
                 fields=["department", "tag_type", "normalized_name"],
-                condition=Q(owner_type="DEPARTMENT"),
-                name="tags_tag_department_type_name_uniq",
+                condition=Q(owner_type="DEPARTMENT") & ~Q(tag_type="LESSON"),
+                name="tags_tag_department_type_name_v2_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=["teacher", "lesson"],
+                condition=Q(owner_type="TEACHER", tag_type="LESSON"),
+                name="tags_tag_teacher_lesson_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=["department", "lesson"],
+                condition=Q(owner_type="DEPARTMENT", tag_type="LESSON"),
+                name="tags_tag_department_lesson_uniq",
             ),
             # Exactly one owner, matching owner_type.
             models.CheckConstraint(
@@ -87,8 +114,13 @@ class Tag(models.Model):
                 name="tags_tag_owner_ck",
             ),
             models.CheckConstraint(
-                condition=Q(tag_type__in=["SUBJECT", "UNIT"]),
-                name="tags_tag_type_ck",
+                condition=Q(tag_type__in=["SUBJECT", "UNIT", "LESSON"]),
+                name="tags_tag_type_v2_ck",
+            ),
+            models.CheckConstraint(
+                condition=Q(tag_type="LESSON", lesson__isnull=False)
+                | (~Q(tag_type="LESSON") & Q(lesson__isnull=True)),
+                name="tags_tag_lesson_ck",
             ),
             models.CheckConstraint(
                 condition=~Q(normalized_name=""),

@@ -34,6 +34,9 @@ ALLOWED_KEYS = frozenset(
     {
         # how many
         "item_count",
+        # C3: links removed with a lesson's LESSON tags; tags a copy dropped
+        "tag_links_removed",
+        "lesson_tags_dropped",
         "succeeded_count",
         "failed_count",
         "skipped_count",
@@ -388,15 +391,22 @@ METADATA_ALLOWLIST = {
     AuditAction.ASSIGNMENT_DELETE: frozenset({"course_id"}),
     # Epic E2: assignment_id is the SOURCE (the target is the copy).
     AuditAction.ASSIGNMENT_COPY: frozenset(
-        {"course_id", "session_id", "source", "item_count", "assignment_id"}
+        {
+            "course_id",
+            "session_id",
+            "source",
+            "item_count",
+            "assignment_id",
+            "lesson_tags_dropped",
+        }
     ),
     AuditAction.LESSON_CREATE: frozenset({"source", "version"}),
     AuditAction.LESSON_UPDATE: frozenset({"version", "fields", "restored_from"}),
-    AuditAction.LESSON_DELETE: frozenset({"version"}),
+    AuditAction.LESSON_DELETE: frozenset({"version", "tag_links_removed"}),
     AuditAction.LESSON_COPY: frozenset({"source_lesson_id"}),
     # Epic C1: ids, counts and the type label only. A tag's name is text a
     # teacher wrote, so neither a create nor a rename records it.
-    AuditAction.TAG_CREATE: frozenset({"tag_type"}),
+    AuditAction.TAG_CREATE: frozenset({"tag_type", "lesson_id"}),
     AuditAction.TAG_RENAME: frozenset({"tag_type"}),
     AuditAction.TAG_DELETE: frozenset({"tag_type", "affected_count"}),
     AuditAction.TAG_MERGE: frozenset({"tag_type", "affected_count", "kept_tag_id"}),
@@ -456,14 +466,19 @@ METADATA_ALLOWLIST = {
             "item_count",
             "delete_choice",
             "target_department_id",
+            "tag_links_removed",
         }
     ),
     AuditAction.DEPARTMENT_MEMBER_ADD: frozenset({"teacher_id", "source"}),
     AuditAction.DEPARTMENT_MEMBER_REMOVE: frozenset({"teacher_id", "source"}),
     # D/F2 S7: ids, the version and changed field names; never a title or text.
-    AuditAction.LIBRARY_ADD: frozenset({"assignment_id", "version"}),
+    AuditAction.LIBRARY_ADD: frozenset(
+        {"assignment_id", "version", "lesson_tags_dropped"}
+    ),
     AuditAction.LIBRARY_EDIT: frozenset({"version", "fields"}),
-    AuditAction.LIBRARY_COPY: frozenset({"direction", "assignment_id", "course_id"}),
+    AuditAction.LIBRARY_COPY: frozenset(
+        {"direction", "assignment_id", "course_id", "lesson_tags_dropped"}
+    ),
     AuditAction.LIBRARY_DELETE: frozenset({"version"}),
     # H-194: plus the summary keys, for the summary an anonymous admin-route
     # flood leaves when the global cap suppresses its refusals.

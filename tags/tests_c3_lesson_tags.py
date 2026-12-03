@@ -164,6 +164,26 @@ class RowTests(_World):
                 lesson=lesson,
             )
 
+    def test_one_lesson_tag_per_department_per_lesson_in_the_database(self):
+        lesson = self.make()
+        lesson_tag(self.dept, self.editor, lesson)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Tag.objects.create(
+                tag_type=LESSON,
+                owner_type=OwnerType.DEPARTMENT,
+                name="Other",
+                normalized_name="other",
+                department=self.dept,
+                lesson=lesson,
+            )
+
+    def test_two_department_lessons_may_share_a_title(self):
+        one, two = self.make(title="Fractions"), self.make(title="Fractions")
+        self.assertNotEqual(
+            lesson_tag(self.dept, self.editor, one).pk,
+            lesson_tag(self.dept, self.editor, two).pk,
+        )
+
     def test_subject_and_unit_names_stay_unique_and_100_long(self):
         services.get_or_create_tag(self.editor, TagType.UNIT, "Cells")
         with self.assertRaises(IntegrityError), transaction.atomic():
@@ -352,6 +372,52 @@ class NameTests(_World):
         mine.refresh_from_db()
         self.assertEqual(department.name, "Ratios")
         self.assertEqual(mine.name, "Ratios and rates")
+
+    def test_a_title_that_grows_when_normalized_stays_within_255(self):  # A1
+        # NFKC and lower() can lengthen text: "\ufb03" is "ffi", and "\u0130"
+        # lower-cases to two characters. Neither the create nor the title
+        # sync on a rename may fail (a lesson rename never fails over a tag).
+        lesson = self.own(self.editor, "\ufb03" * 255)
+        tag = lesson_tag(self.editor, self.editor, lesson)
+        tag.refresh_from_db()
+        self.assertEqual((len(tag.name), len(tag.normalized_name)), (255, 255))
+        self.assertTrue(tag.normalized_name.startswith("ffiffi"))
+        lesson = lesson_service.update_lesson(
+            lesson, self.editor, expected_version=1, title="\u0130" * 255
+        )
+        tag.refresh_from_db()
+        self.assertLessEqual(len(tag.name), 255)
+        self.assertLessEqual(len(tag.normalized_name), 255)
+        self.assertEqual(lesson.title, "\u0130" * 255)
+
+    def test_a_member_s_own_tag_freezes_when_the_lesson_goes_to_draft(self):
+        # A2: editor2 stays a member; the lesson goes back to draft and is
+        # renamed by its creator. editor2 can no longer read it, so their
+        # own tag keeps the published title; the creator's follows.
+        lesson = self.make(title="Fractions")
+        theirs = lesson_tag(self.editor2, self.editor2, lesson)
+        mine = lesson_tag(self.editor, self.editor, lesson)
+        lesson_service.update_lesson(
+            lesson,
+            self.editor,
+            expected_version=2,
+            status=DRAFT,
+            title="Secret draft title",
+        )
+        theirs.refresh_from_db()
+        mine.refresh_from_db()
+        self.assertEqual(theirs.name, "Fractions")
+        self.assertEqual(mine.name, "Secret draft title")
+        self.assertTrue(
+            DepartmentMembership.objects.filter(
+                department=self.dept, teacher=self.editor2
+            ).exists()
+        )
+        listed = APIClient()
+        listed.force_authenticate(self.editor2)
+        body = data(listed.get(f"{API}tags?tag_type=LESSON"))
+        rows = body["results"] if isinstance(body, dict) else body
+        self.assertEqual([row["name"] for row in rows], ["Fractions"])
 
     def test_a_restore_syncs_the_title_too(self):
         lesson = self.own(self.editor, "First")
@@ -547,7 +613,7 @@ class CopyTests(_World):
             ).exists()
         )
         event = AuditEvent.objects.filter(action=AuditAction.LIBRARY_ADD).latest(
-            "created_at"
+            "occurred_at"
         )
         self.assertEqual(event.metadata["lesson_tags_dropped"], 1)
 
@@ -654,8 +720,9 @@ class ReadRuleApiTests(_World):
         self.assertTrue(Tag.objects.filter(pk=tag).exists())
 
     def test_post_never_returns_a_hidden_tag(self):
-        # Published again for the POST's own check, then the read rule is
-        # what hides it: a fresh draft cannot be pointed at at all.
+        # The lesson is a draft now, so the department scope rule (a
+        # published lesson of the department only) refuses it before the
+        # get-or-create could find the hidden tag: the reply is never it.
         for user in (self.editor2, self.admin):
             with self.subTest(user=user.user_type):
                 response = self.api(user).post(
@@ -671,16 +738,38 @@ class ReadRuleApiTests(_World):
         )
         self.assertEqual(response.status_code, 200, response.content)
 
+    def library(self, user):
+        if user == self.admin:
+            return f"{API}school-admin/departments/{self.dept.pk}/library"
+        return f"{API}departments/{self.dept.pk}/library"
+
     def test_a_library_entry_hides_it_from_others(self):
-        entry = self.entry_with(self.tag)
-        for user, seen in ((self.editor, True), (self.editor2, False)):
+        entry = self.entry_with(self.tag, self.unit)
+        for user, seen in (
+            (self.editor, True),
+            (self.editor2, False),
+            (self.admin, False),
+        ):
             with self.subTest(user=user.email):
-                response = self.api(user).get(
-                    f"{API}departments/{self.dept.pk}/library/{entry.pk}"
-                )
-                self.assertEqual(response.status_code, 200, response.content)
-                ids = {t["id"] for t in data(response)["tags"]}
+                detail = self.api(user).get(f"{self.library(user)}/{entry.pk}")
+                self.assertEqual(detail.status_code, 200, detail.content)
+                ids = {t["id"] for t in data(detail)["tags"]}
                 self.assertEqual(str(self.tag.pk) in ids, seen)
+                self.assertIn(str(self.unit.pk), ids)
+                listed = self.api(user).get(self.library(user))
+                self.assertEqual(listed.status_code, 200, listed.content)
+                body = data(listed)
+                rows = body["results"] if isinstance(body, dict) else body
+                ids = {t["id"] for row in rows for t in row["tags"]}
+                self.assertEqual(str(self.tag.pk) in ids, seen)
+                # The tag filter never reveals a hidden tag through its count.
+                filtered = self.api(user).get(
+                    self.library(user), {"tag_ids": [str(self.tag.pk)]}
+                )
+                self.assertEqual(filtered.status_code, 200, filtered.content)
+                body = data(filtered)
+                rows = body["results"] if isinstance(body, dict) else body
+                self.assertEqual(len(rows), 1 if seen else 0)
 
 
 # --- the routes -----------------------------------------------------------------
@@ -758,6 +847,33 @@ class ApiTests(_World):
             envelope(response)["reason_code"], "LESSON_TAG_RENAME_NOT_ALLOWED"
         )
 
+    def test_the_department_side_refuses_a_rename_too(self):
+        tag = lesson_tag(self.dept, self.editor, self.make())
+        response = self.api(self.editor).patch(
+            f"{API}departments/{self.dept.pk}/tags/{tag.pk}",
+            {"name": "Other"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(
+            envelope(response)["reason_code"], "LESSON_TAG_RENAME_NOT_ALLOWED"
+        )
+
+    def test_students_never_see_lesson_tags(self):
+        w = World().build()
+        lesson = self.own(w.teacher)
+        services.set_assignment_tags(
+            w.a1, [lesson_tag(w.teacher, w.teacher, lesson).pk], teacher=w.teacher
+        )
+        student = self.api(w.student)
+        detail = student.get(f"{API}assignments/{w.a1.pk}")
+        self.assertEqual(detail.status_code, 200, detail.content)
+        self.assertNotIn("tags", data(detail))
+        for row in data(student.get(f"{API}assignments"))["results"]:
+            self.assertNotIn("tags", row)
+        self.assertEqual(student.get(f"{API}tags?tag_type=LESSON").status_code, 403)
+        self.assertNotIn(str(lesson.pk), detail.content.decode())
+
     def test_put_assignment_tags_takes_a_lesson_tag(self):
         tag = lesson_tag(self.editor, self.editor, self.own(self.editor))
         response = self.api(self.editor).put(
@@ -831,9 +947,9 @@ class ApiTests(_World):
 class DeleteAttachRaceTest(TransactionTestCase):
     """Never a link to a deleted LESSON tag: either the delete wins (the
     attach answers "not found") or the attach wins (the delete's count no
-    longer matches: TAG_CHANGED_SINCE_CHECK). Real threads, 30 rounds."""
+    longer matches: TAG_CHANGED_SINCE_CHECK). Real threads, 60 rounds."""
 
-    ROUNDS = 30
+    ROUNDS = 60
 
     def test_never_a_link_to_a_deleted_lesson_tag(self):
         w = World().build()
@@ -876,3 +992,6 @@ class DeleteAttachRaceTest(TransactionTestCase):
                 self.assertEqual(links, 0, f"round {round_number}")
                 self.assertFalse(models.Lesson.objects.filter(pk=lesson.pk).exists())
         print(f"\nC3_RACE lesson_delete_attach {outcomes}")
+        # Both orderings must have been seen, or the race was not exercised.
+        self.assertGreater(outcomes["delete_won"], 0, outcomes)
+        self.assertGreater(outcomes["attach_won"], 0, outcomes)

@@ -182,9 +182,12 @@ def _parse_tag_ids(tag_ids):
 
 def _owner_tags(ids, scope):
     """The tags, locked, all in the owner's own scope, or the house 404
-    (another owner's tag is never revealed)."""
+    (another owner's tag is never revealed). Lessons carry Subject and Unit
+    tags only: a LESSON tag id is the house 404 too (C3, Q2 A)."""
     found = list(
-        Tag.objects.select_for_update().filter(pk__in=ids, **scope).order_by("pk")
+        Tag.objects.select_for_update()
+        .filter(pk__in=ids, tag_type__in=tag_services.NAMED_TYPES, **scope)
+        .order_by("pk")
     )
     if len(found) != len(ids):
         raise Http404(tag_services.NOT_FOUND)
@@ -442,6 +445,10 @@ def update_lesson(
                 _keep_version(
                     row, actor, row.last_edited_at, replaceable=restored_from is None
                 )
+            if {"title", "status"} & set(changed):
+                # C3: the LESSON tags of owners who can read it now follow
+                # the title; the others keep the last title they saw.
+                tag_services.sync_lesson_title(row)
         metadata = {"version": row.version, "fields": sorted(changed)}
         if restored_from is not None:
             metadata["restored_from"] = restored_from
@@ -468,10 +475,12 @@ def copy_lesson(lesson, actor, *, owner=None):
     target = owner if owner is not None else actor
     with transaction.atomic():
         source = Lesson.objects.get(pk=lesson.pk)
-        tags = [
+        resolved = [
             tag_services.resolve_in_scope(tag, target, actor=actor)
             for tag in source.tags()
         ]
+        # Lessons carry no LESSON tags (C3), so nothing is ever dropped here.
+        tags = [tag for tag in resolved if tag is not None]
         title = source.title
         room = MAX_TITLE_LENGTH - len(COPY_SUFFIX)
         with zero_credit_scope("lesson.copy"):
@@ -494,19 +503,37 @@ def copy_lesson(lesson, actor, *, owner=None):
     return copy
 
 
-def delete_lesson(lesson, actor):
-    """Delete the lesson and its tag links; never a tag."""
+def delete_lesson(lesson, actor, *, expected_tag_count=None):
+    """Delete the lesson and its tag links; never a Subject or Unit tag.
+
+    C3 (FR-C-03, Q3 A): the LESSON tags pointing at the lesson, in every
+    scope, go with it, with their links (the items stay). While they are on
+    items, the delete needs `expected_tag_count`, the count the deleter was
+    shown: without it, LESSON_IN_USE (409, the count only, W1); with a count
+    that no longer matches, TAG_CHANGED_SINCE_CHECK. Lock order: the lesson
+    row, then its tags (lesson_tag_link_count), as an attach takes the tags
+    after the assignment and never the lesson."""
     with transaction.atomic():
         with zero_credit_scope("lesson.delete"):
             row = Lesson.objects.select_for_update().get(pk=lesson.pk)
             access.check_write(actor, row, delete=True)
+        count = tag_services.lesson_tag_link_count([row.pk])
+        if count and expected_tag_count is None:
+            raise CodedError("LESSON_IN_USE", params={"affected_count": count})
+        if expected_tag_count is not None and count != expected_tag_count:
+            raise CodedError("TAG_CHANGED_SINCE_CHECK")
+        tag_services.unlink_lessons([row.pk])
+        with zero_credit_scope("lesson.delete"):
             version = row.version
             row_for_event = Lesson(
                 pk=row.pk, department_id=row.department_id, version=version
             )
             row_for_event.department = row.department
             row.delete()
-        _audit(AuditAction.LESSON_DELETE, row_for_event, actor, {"version": version})
+        metadata = {"version": version}
+        if count:
+            metadata["tag_links_removed"] = count
+        _audit(AuditAction.LESSON_DELETE, row_for_event, actor, metadata)
 
 
 # --- department delete (BE-F-12, F1's registry) ----------------------------------
@@ -525,7 +552,26 @@ def move_department_lessons(department, target):
 
 
 def delete_department_lessons(department):
-    """The "delete" choice: the lessons and their tag links, never a tag."""
+    """The "delete" choice: the lessons and their tag links, never a Subject
+    or Unit tag. C3: first the LESSON tags pointing at these lessons, in
+    every scope, with their links (Fixer point 3). Here, not in a caller, so
+    the department delete and the school hard delete
+    (departments.service.delete_school_content) are both covered; without
+    it RESTRICT would refuse the lesson delete."""
+    lesson_ids = list(
+        Lesson.objects.filter(department=department).values_list("pk", flat=True)
+    )
+    tag_services.unlink_lessons(lesson_ids)
     with zero_credit_scope("lesson.delete"):
         _, per_model = Lesson.objects.filter(department=department).delete()
     return per_model.get(Lesson._meta.label, 0)
+
+
+def count_department_lesson_tag_links(department):
+    """How many items carry a LESSON tag of the department's lessons: the
+    department delete records it (`tag_links_removed`), counted before the
+    "delete" choice removes them."""
+    lesson_ids = Lesson.objects.filter(department=department).values_list(
+        "pk", flat=True
+    )
+    return tag_services.lesson_tag_link_count(list(lesson_ids))

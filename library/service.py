@@ -204,12 +204,15 @@ def _copy_in_one(actor, department, source_id, request):
     source = copying.reachable_source(actor, source_id)  # row 26
     with transaction.atomic():
         with zero_credit_scope(ADD):
-            tags = [
+            resolved = [
                 tag_services.resolve_in_scope(link.tag, department, actor=actor)
                 for link in AssignmentTag.objects.filter(
                     assignment=source
                 ).select_related("tag")
             ]
+            # C3, Q4 A: a LESSON tag the department may not point at (a
+            # private lesson, another member's draft) is dropped and counted.
+            tags = [tag for tag in resolved if tag is not None]
             entry = _create(
                 actor,
                 department,
@@ -221,10 +224,15 @@ def _copy_in_one(actor, department, source_id, request):
             AuditAction.LIBRARY_ADD,
             entry,
             actor,
-            {"assignment_id": str(source.pk), "version": entry.version},
+            {
+                "assignment_id": str(source.pk),
+                "version": entry.version,
+                "lesson_tags_dropped": len(resolved) - len(tags),
+            },
             department=department,
             request=request,
         )
+    setattr(entry, tag_services.LESSON_TAGS_DROPPED, len(resolved) - len(tags))
     return entry
 
 
@@ -272,6 +280,9 @@ def copy_in(actor, department, assignment_ids, *, request=None):
                     "ok": True,
                     "entry_id": str(entry.pk),
                     "title": entry.title,
+                    "lesson_tags_dropped": getattr(
+                        entry, tag_services.LESSON_TAGS_DROPPED, 0
+                    ),
                 }
             )
     return results
@@ -404,10 +415,14 @@ def _copy_out_one(actor, entry_id, destination, request):
                     due_date=None,
                     auto_grade_on_due_date=False,
                 )
+                dropped = 0
                 for tag in entry.tags():
-                    AssignmentTag.objects.get_or_create(
-                        assignment=new, tag=tag_services.resolve_in_scope(tag, actor)
-                    )
+                    resolved = tag_services.resolve_in_scope(tag, actor)
+                    if resolved is None:
+                        dropped += 1  # C3, Q4 A
+                        continue
+                    AssignmentTag.objects.get_or_create(assignment=new, tag=resolved)
+                setattr(new, tag_services.LESSON_TAGS_DROPPED, dropped)
                 _audit(
                     AuditAction.LIBRARY_COPY,
                     entry,
@@ -416,6 +431,7 @@ def _copy_out_one(actor, entry_id, destination, request):
                         "direction": "OUT",
                         "assignment_id": str(new.pk),
                         "course_id": str(destination.pk),
+                        "lesson_tags_dropped": dropped,
                     },
                     department=entry.department,
                     request=request,
@@ -451,6 +467,9 @@ def copy_out(actor, entry_ids, course_id, *, request=None):
                     "ok": True,
                     "assignment_id": str(new.pk),
                     "title": new.title,
+                    "lesson_tags_dropped": getattr(
+                        new, tag_services.LESSON_TAGS_DROPPED, 0
+                    ),
                 }
             )
     return results
