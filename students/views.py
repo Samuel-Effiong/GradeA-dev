@@ -75,6 +75,7 @@ from AutoGrader.dispatch import ProcessingTemporarilyUnavailable
 from AutoGrader.error_messages import describe_user_error, is_user_facing_error
 from AutoGrader.pagination import StandardPageNumberPagination
 from AutoGrader.reason_codes import (
+    NO_REMEDIATION,
     REQUEST_TOO_LARGE_REMEDIATION,
     CodedError,
     coded_response,
@@ -109,14 +110,9 @@ from .models import (
     BatchUploadType,
     StudentSubmission,
 )
-from .question_scores import (
-    NOTHING_TO_UPDATE,
-    TOTAL_DISAGREES,
-    QuestionScoreError,
-    number,
-)
+from .question_scores import QuestionScoreError, number
 from .question_scores import percentage as percentage_of
-from .question_scores import plan_question_scores
+from .question_scores import plan_question_scores, refused
 from .question_scores_docs import (
     REFRESH_FEEDBACK_DESCRIPTION,
     REFRESH_FEEDBACK_NOT_GRADED_NEXT,
@@ -1256,9 +1252,15 @@ class StudentSubmissionViewSet(
 
             feedback = submission.feedback
 
+            # Owner 4B (2026-12-03): every refusal below is a coded 400 with
+            # its existing sentence (students/grade_edit_wording.py).
             if not feedback:
-                return Response(
-                    "Submission has not been graded yet.", status=HTTP_400_BAD_REQUEST
+                return coded_response(
+                    CodedError(
+                        ReasonCode.SUBMISSION_NOT_GRADED,
+                        variant="update_grade",
+                        remediation=NO_REMEDIATION,
+                    )
                 )
 
             # partial=True makes every serializer field optional, so a PATCH
@@ -1268,20 +1270,14 @@ class StudentSubmissionViewSet(
             has_score = "score" in validated
             has_question_scores = "question_scores" in validated
             if not has_score and not has_question_scores:
-                return Response(
-                    {"error": NOTHING_TO_UPDATE},
-                    status=HTTP_400_BAD_REQUEST,
-                )
+                return coded_response(refused())
 
             score = None
             if has_score:
                 try:
                     score = float(validated["score"])
                 except (TypeError, ValueError):
-                    return Response(
-                        {"error": "Score must be a number."},
-                        status=HTTP_400_BAD_REQUEST,
-                    )
+                    return coded_response(refused("score_not_a_number"))
 
             try:
                 max_total_points = float(
@@ -1291,15 +1287,10 @@ class StudentSubmissionViewSet(
                 max_total_points = float(submission.max_points or 0)
 
             if max_total_points <= 0:
-                return Response(
-                    {
-                        "error": (
-                            "This submission has no recorded maximum points, so "
-                            "a percentage cannot be calculated. Re-grade the "
-                            "submission first."
-                        )
-                    },
-                    status=HTTP_400_BAD_REQUEST,
+                return coded_response(
+                    QuestionScoreError(
+                        ReasonCode.GRADE_EDIT_NEEDS_REGRADE, variant="no_maximum"
+                    )
                 )
 
             now = timezone.now()
@@ -1316,16 +1307,13 @@ class StudentSubmissionViewSet(
                     if has_score and abs(
                         Decimal(str(validated["score"])) - plan.total
                     ) > Decimal("0.01"):
-                        raise QuestionScoreError(
-                            TOTAL_DISAGREES.format(
-                                sent=f"{number(validated['score']):g}",
-                                total=f"{number(plan.total):g}",
-                            )
+                        raise refused(
+                            "total_disagrees",
+                            sent=number(validated["score"]),
+                            total=number(plan.total),
                         )
                 except QuestionScoreError as refusal:
-                    return Response(
-                        {"error": str(refusal)}, status=HTTP_400_BAD_REQUEST
-                    )
+                    return coded_response(refusal)
                 # The changed questions ride on this save's one GRADE_CHANGE
                 # (owner 2026-12-02, Q4 = B): numbers only, never text.
                 question_before, question_after = plan.changed_scores(feedback)
@@ -1345,14 +1333,8 @@ class StudentSubmissionViewSet(
                 # an unclamped PATCH could store 500/10 (and a percentage >=
                 # 1000 crashes at save time on the 5-digit decimal column).
                 if score < 0 or score > max_total_points:
-                    return Response(
-                        {
-                            "error": (
-                                f"Score must be between 0 and "
-                                f"{max_total_points:g} for this assignment."
-                            )
-                        },
-                        status=HTTP_400_BAD_REQUEST,
+                    return coded_response(
+                        refused("score_out_of_range", max=number(max_total_points))
                     )
                 percentage = round((score / max_total_points) * 100, 2)
                 total = None

@@ -287,6 +287,12 @@ class ReasonCode(models.TextChoices):
         "REGRADE_AWAITING_APPROVAL",
         "Re-grade waiting for approval",
     )
+    # Owner 4B (2026-12-03): update-grade's own refusals. Labels: DRAFT.
+    GRADE_EDIT_INVALID = "GRADE_EDIT_INVALID", "Grade edit invalid"
+    GRADE_EDIT_NEEDS_REGRADE = (
+        "GRADE_EDIT_NEEDS_REGRADE",
+        "Grade edit needs a re-grade",
+    )
 
     # Sign-in and session outcomes (audit-only; FR-A-01, Epic A S1).
     ACCOUNT_LOCKED = "ACCOUNT_LOCKED", "Account locked"

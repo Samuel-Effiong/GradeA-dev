@@ -11,7 +11,7 @@ from drf_spectacular.utils import OpenApiExample, OpenApiResponse
 from rest_framework import serializers
 
 from audit.enums import ReasonCode
-from AutoGrader.reason_codes import CodedError, coded_body
+from AutoGrader.reason_codes import NO_REMEDIATION, CodedError, coded_body
 
 from . import question_scores as qs
 
@@ -103,23 +103,14 @@ class ErrorBodySerializer(serializers.Serializer):
     message = serializers.CharField(help_text="The text to show the teacher.")
     error = serializers.DictField(
         help_text="Details: `field_errors` holds the same text under the "
-        "field it concerns (`error`, `detail` or the field's name); a credit "
+        "field it concerns (`error`, `detail` or the field's name); a coded "
         "refusal also carries `reason_code`, `error_class`, `remediation`, "
         "`retryable`, `params` and `reference`."
     )
 
 
-def _refusal(text):
-    """The standard error body for a 400 whose message is `text`."""
-    return {
-        "success": False,
-        "message": text,
-        "error": {"field_errors": {"error": text}},
-    }
-
-
-#: Refusals whose body is not the route's own {"error": text} shape: the
-#: serializer's field error and the JSON parser's.
+#: Refusals the route does not give itself, so not coded: the serializer's
+#: field error and the JSON parser's.
 _OTHER_BODIES = {
     "Total with more than 2 decimal places": {
         "success": False,
@@ -129,11 +120,6 @@ _OTHER_BODIES = {
                 "score": ["Ensure that there are no more than 2 decimal places."]
             }
         },
-    },
-    "Not graded yet": {
-        "success": False,
-        "message": "Submission has not been graded yet.",
-        "error": {},
     },
     "Not a number (NaN or Infinity)": {
         "success": False,
@@ -149,65 +135,96 @@ _OTHER_BODIES = {
 }
 
 
+#: Stands for the request's own reference in the examples.
+EXAMPLE_REFERENCE = "7e1c0a52-0000-4000-8000-0000000000aa"
+
+
+def coded_example(error):
+    """The whole body the coded refusal `error` renders as (owner 4B: the
+    route's own refusals are coded)."""
+    remediation = (
+        NO_REMEDIATION if error._remediation == NO_REMEDIATION else error.remediation
+    )
+    body = coded_body(error.reason_code, error.params, str(error), remediation)
+    body["reference"] = EXAMPLE_REFERENCE
+    return {"success": False, "message": str(error), "error": {"field_errors": body}}
+
+
+# name -> (the request that gives it, the coded refusal). Checked by the docs
+# test, which makes each request on a fixture built for it.
+_CODED = {
+    "Nothing sent": ({}, qs.refused()),
+    "Empty question_scores": (
+        {"question_scores": {}},
+        qs.refused("empty_question_scores"),
+    ),
+    "Unknown question": (
+        {"question_scores": {"9": 1}},
+        qs.refused("unknown_question", question="9"),
+    ),
+    "Score above the question's maximum": (
+        {"question_scores": {"3": 6}},
+        qs.refused("question_out_of_range", question="3", max=5),
+    ),
+    "Not a number": (
+        {"question_scores": {"3": "8"}},
+        qs.refused("question_not_a_number", question="3"),
+    ),
+    "More than 2 decimal places": (
+        {"question_scores": {"3": 4.125}},
+        qs.refused("too_many_decimals", question="3"),
+    ),
+    "The same question twice": (
+        {"question_scores": {"3": 4, "03": 5}},
+        qs.refused("duplicate_question", question="03"),
+    ),
+    "Score does not match the questions": (
+        {"score": 20, "question_scores": {"3": 4}},
+        qs.refused("total_disagrees", sent=20, total=14),
+    ),
+    "Total above the assignment's maximum": (
+        {"question_scores": {"1": 10, "2": 10, "3": 5}},
+        qs.refused("total_over_maximum", total=25, max=20),
+    ),
+    "Question grade cannot be edited (old submission)": (
+        {"question_scores": {"3": 4}},
+        qs.unreadable(),
+    ),
+    "Total only, outside 0 to the maximum": (
+        {"score": 26},
+        qs.refused("score_out_of_range", max=25),
+    ),
+    "Not graded yet": (
+        {"score": 20},
+        CodedError(
+            ReasonCode.SUBMISSION_NOT_GRADED,
+            variant="update_grade",
+            remediation=NO_REMEDIATION,
+        ),
+    ),
+}
+
+
 def refusal_body(name):
     """The whole body of the refusal example `name`."""
     if name in _OTHER_BODIES:
         return _OTHER_BODIES[name]
-    return _refusal(REFUSALS[name][1])
+    return coded_example(_CODED[name][1])
 
 
-# name -> (the request that gives it, the refusal text). Checked by the docs
-# test, which makes each request on a fixture built for it.
+# name -> (the request that gives it, the refusal text), in the examples'
+# order.
 REFUSALS = {
-    "Nothing sent": ({}, qs.NOTHING_TO_UPDATE),
-    "Empty question_scores": (
-        {"question_scores": {}},
-        qs.EMPTY_QUESTION_SCORES,
-    ),
-    "Unknown question": (
-        {"question_scores": {"9": 1}},
-        qs.UNKNOWN_QUESTION.format(n="9"),
-    ),
-    "Score above the question's maximum": (
-        {"question_scores": {"3": 6}},
-        qs.OUT_OF_RANGE.format(n="3", max="5"),
-    ),
-    "Not a number": (
-        {"question_scores": {"3": "8"}},
-        qs.NOT_A_NUMBER.format(n="3"),
-    ),
-    "More than 2 decimal places": (
-        {"question_scores": {"3": 4.125}},
-        qs.TOO_MANY_DECIMALS.format(n="3"),
-    ),
-    "The same question twice": (
-        {"question_scores": {"3": 4, "03": 5}},
-        qs.DUPLICATE_QUESTION.format(n="03"),
-    ),
-    "Score does not match the questions": (
-        {"score": 20, "question_scores": {"3": 4}},
-        qs.TOTAL_DISAGREES.format(sent="20", total="14"),
-    ),
-    "Total above the assignment's maximum": (
-        {"question_scores": {"1": 10, "2": 10, "3": 5}},
-        qs.TOTAL_OVER_MAXIMUM.format(total="25", max="20"),
-    ),
-    "Question grade cannot be edited (old submission)": (
-        {"question_scores": {"3": 4}},
-        qs.UNREADABLE_BREAKDOWN,
-    ),
-    "Total only, outside 0 to the maximum": (
-        {"score": 26},
-        "Score must be between 0 and 25 for this assignment.",
-    ),
+    **{
+        name: (request, str(error))
+        for name, (request, error) in _CODED.items()
+        if name != "Not graded yet"
+    },
     "Total with more than 2 decimal places": (
         {"score": 20.125},
         "Score: Ensure that there are no more than 2 decimal places.",
     ),
-    "Not graded yet": (
-        {"score": 20},
-        "Submission has not been graded yet.",
-    ),
+    "Not graded yet": (_CODED["Not graded yet"][0], str(_CODED["Not graded yet"][1])),
 }
 
 #: What the route answers for the errors that are not its own.
@@ -453,16 +470,11 @@ override fields.
 # The 409's texts are the spec of REGRADE_AWAITING_APPROVAL (owner-approved
 # D1); the 400 is SUBMISSION_NOT_GRADED's "refresh_feedback" variant.
 REFRESH_FEEDBACK_NOT_GRADED_NEXT = "Grade it first, then refresh the feedback."
-#: Stands for the request's own reference in the examples.
-EXAMPLE_REFERENCE = "7e1c0a52-0000-4000-8000-0000000000aa"
 
 
 def coded_refusal_example(code, variant=None, remediation=None):
     """The whole body a coded refusal of this route renders as."""
-    error = CodedError(code, variant=variant, remediation=remediation)
-    body = coded_body(error.reason_code, {}, str(error), remediation)
-    body["reference"] = EXAMPLE_REFERENCE
-    return {"success": False, "message": str(error), "error": {"field_errors": body}}
+    return coded_example(CodedError(code, variant=variant, remediation=remediation))
 
 
 REFRESH_FEEDBACK_STARTED = "Refreshing the feedback"
