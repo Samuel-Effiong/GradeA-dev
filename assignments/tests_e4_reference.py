@@ -284,6 +284,36 @@ class FetchAllowlistTests(_Mocked):
                 # E5: what the teacher typed, not the model's echo.
                 self.assertEqual(self.fetched(), ["https://example.org/unit"])
 
+    def test_a_url_ending_in_its_own_bracket_is_kept_whole(self):
+        # Fixer N1 (SM ruling, 2026-12-04): a trailing ")" is cut only when
+        # the URL's brackets don't balance.
+        wiki = "https://en.wikipedia.org/wiki/Fraction_(mathematics)"
+        self.ask(f"Use {wiki} for the definitions.", [wiki])
+        self.assertEqual(self.fetched(), [wiki])
+
+    def test_a_bracket_around_the_url_is_still_cut(self):
+        cases = {
+            "Use this (see https://x.test/a).": "https://x.test/a",
+            "Read (https://x.test/a)": "https://x.test/a",
+            "See (https://en.wikipedia.org/wiki/Foo_(bar)).": (
+                "https://en.wikipedia.org/wiki/Foo_(bar)"
+            ),
+            "Use https://x.test/a), then go on.": "https://x.test/a",
+        }
+        for prompt, typed in cases.items():
+            with self.subTest(prompt=prompt):
+                self.assertEqual(
+                    list(ai_services.prompt_urls(prompt).values()), [typed]
+                )
+
+    def test_a_url_ending_in_a_bracket_not_in_the_prompt_is_refused(self):
+        reply = self.ask(
+            "Use https://en.wikipedia.org/wiki/Fraction_(mathematics) please.",
+            ["https://en.wikipedia.org/wiki/Fraction_(chemistry)"],
+        )
+        self.assertEqual(self.fetched(), [])
+        self.assertIn("error", json.loads(reply["content"]))
+
     def test_another_path_or_query_is_not_fetched(self):
         for asked in (
             "https://example.org/other",

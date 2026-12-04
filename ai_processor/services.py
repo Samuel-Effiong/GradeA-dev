@@ -1056,6 +1056,27 @@ def _url_key(url):
     return (scheme, host, path, parts.query)
 
 
+_URL_CLOSERS = {")": "(", "]": "[", "}": "{"}
+
+
+def _trim_url_end(found):
+    """Sentence punctuation off the end of a URL found in prose. A closing
+    bracket goes only when the URL has more closers than openers, so
+    .../Foo_(bar) keeps its own ")" and "(see https://x.test/a)" loses the
+    sentence's (Fixer N1)."""
+    while found:
+        last = found[-1]
+        if last in ".,;:!?":
+            found = found[:-1]
+        elif last in _URL_CLOSERS and found.count(last) > found.count(
+            _URL_CLOSERS[last]
+        ):
+            found = found[:-1]
+        else:
+            break
+    return found
+
+
 def prompt_urls(prompt):
     """The URLs written in this turn's prompt, by allowlist key (§3.5: a URL
     in a lesson, the course context or only an earlier turn is never
@@ -1063,7 +1084,7 @@ def prompt_urls(prompt):
     fetched, never the model's echo of it (Fixer E5)."""
     urls: dict = {}
     for found in _PROMPT_URL.findall(prompt or ""):
-        typed = found.rstrip(".,;:!?)]}")
+        typed = _trim_url_end(found)
         key = _url_key(typed)
         if key is not None:
             urls.setdefault(key, typed)
