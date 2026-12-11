@@ -18,9 +18,15 @@ router.register(r"submissions", StudentSubmissionViewSet, basename="student-subm
 urlpatterns = router.urls + [
     # Upload quote: dark until UPLOAD_QUOTES_ENABLED (students/upload_quote_views.py).
     path(
-        "submissions-credit-estimate/",
+        "submissions-credit-estimate",
         UploadQuoteCollection.as_view(),
         name="upload-quotes-collection",
+    ),
+    # The slashed path still answers, for callers that already send it.
+    path(
+        "submissions-credit-estimate/",
+        UploadQuoteCollection.as_view(),
+        name="upload-quotes-collection-slash",
     ),
     path(
         "submissions-credit-estimate/<str:pk>",
