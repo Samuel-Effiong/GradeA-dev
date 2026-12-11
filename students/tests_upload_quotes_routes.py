@@ -1,7 +1,7 @@
 """Upload quote, slice 3 (plan rev 3 section 3, with the owner's change of
 2026-11-20): the routes.
 
-POST /submissions-credit-estimate/ is multipart and does create + files in one request: the
+POST /submissions-credit-estimate is multipart and does create + files in one request: the
 frontend sends every file at once and does no checks of its own, so the server
 does them all (type, empty, 50 MB each, 500 MB the request) and one bad file
 never fails the others. GET one, GET the open list, DELETE (cancel). Confirm is
@@ -805,20 +805,22 @@ class ThePath(Base):
     /api/v1/submissions-credit-estimate/ for both kinds; the old
     /api/v1/upload-quotes/ path is gone, with no alias."""
 
-    NEW = "/api/v1/submissions-credit-estimate/"
+    # The collection has no trailing slash, like its sibling routes and the
+    # router (trailing_slash=False); owner report 2026-12-11.
+    NEW = "/api/v1/submissions-credit-estimate"
     OLD = "/api/v1/upload-quotes/"
 
     def test_the_url_names_resolve_to_the_new_path(self):
         quote_id = "00000000-0000-0000-0000-000000000000"
         self.assertEqual(reverse(LIST_URL), self.NEW)
-        self.assertEqual(reverse(DETAIL_URL, args=[quote_id]), self.NEW + quote_id)
+        self.assertEqual(reverse(DETAIL_URL, args=[quote_id]), f"{self.NEW}/{quote_id}")
         self.assertEqual(
             reverse("upload-quote-files", args=[quote_id]),
-            f"{self.NEW}{quote_id}/files",
+            f"{self.NEW}/{quote_id}/files",
         )
         self.assertEqual(
             reverse("upload-quote-confirm", args=[quote_id]),
-            f"{self.NEW}{quote_id}/confirm",
+            f"{self.NEW}/{quote_id}/confirm",
         )
 
     def test_the_new_path_works_for_both_kinds(self):
@@ -827,7 +829,7 @@ class ThePath(Base):
             self.assertEqual(created.status_code, 201, (kind, created.content))
             quote_id = data_of(created)["id"]
             self.assertEqual(
-                self.client.get(f"{self.NEW}{quote_id}").status_code, 200, kind
+                self.client.get(f"{self.NEW}/{quote_id}").status_code, 200, kind
             )
         listed = self.client.get(self.NEW, {"open": "true"})
         self.assertEqual(listed.status_code, 200)
@@ -856,7 +858,7 @@ class ThePath(Base):
         self.assertEqual(
             sorted(paths),
             [
-                "/api/v1/submissions-credit-estimate/",
+                "/api/v1/submissions-credit-estimate",
                 "/api/v1/submissions-credit-estimate/{id}",
                 "/api/v1/submissions-credit-estimate/{id}/confirm",
                 "/api/v1/submissions-credit-estimate/{id}/files",
@@ -866,3 +868,55 @@ class ThePath(Base):
         for path in paths:
             for operation in schema["paths"][path].values():
                 self.assertEqual(operation["tags"], ["Submissions credit estimates"])
+
+
+class TheCollectionPathSlash(Base):
+    """Owner report 2026-12-11: the frontend POSTs to the collection with no
+    trailing slash and got a 404. The no-slash path is the route; the slashed
+    one still answers, for callers that already send it."""
+
+    NO_SLASH = "/api/v1/submissions-credit-estimate"
+    SLASH = "/api/v1/submissions-credit-estimate/"
+
+    def post_as_teacher(self, path):
+        self.client.force_authenticate(user=self.teacher)
+        body = {
+            "kind": "answer_papers",
+            "assignment_id": str(self.assignment.pk),
+            "files": [pdf()],
+        }
+        with patch(
+            "students.upload_quote_service.enqueue_measures"
+        ), run_the_store(), self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(path, body, format="multipart")
+
+    def test_no_slash_unauthenticated_is_401_not_404(self):
+        response = self.client.post(self.NO_SLASH, {}, format="multipart")
+        self.assertEqual(response.status_code, 401)
+
+    def test_no_slash_creates_a_quote(self):
+        response = self.post_as_teacher(self.NO_SLASH)
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(UploadQuote.objects.count(), 1)
+
+    def test_slash_still_creates_a_quote(self):
+        response = self.post_as_teacher(self.SLASH)
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(UploadQuote.objects.count(), 1)
+
+    def test_slash_unauthenticated_is_401(self):
+        response = self.client.post(self.SLASH, {}, format="multipart")
+        self.assertEqual(response.status_code, 401)
+
+    def test_both_paths_list_open_quotes(self):
+        self.client.force_authenticate(user=self.teacher)
+        for path in (self.NO_SLASH, self.SLASH):
+            response = self.client.get(path, {"open": "true"})
+            self.assertEqual(response.status_code, 200, path)
+
+    def test_the_schema_lists_the_no_slash_path_only(self):
+        from drf_spectacular.generators import SchemaGenerator
+
+        schema = SchemaGenerator().get_schema(request=None, public=True)
+        self.assertIn(self.NO_SLASH, schema["paths"])
+        self.assertNotIn(self.SLASH, schema["paths"])

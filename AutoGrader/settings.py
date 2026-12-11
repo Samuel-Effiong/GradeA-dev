@@ -332,7 +332,7 @@ CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
 CORS_ALLOW_CREDENTIALS = False
 
-# Library defaults plus Idempotency-Key, sent by browsers to POST /api/v1/submissions-credit-estimate/ (upload quote).
+# Library defaults plus Idempotency-Key, sent by browsers to POST /api/v1/submissions-credit-estimate (upload quote).
 CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
 
 # Browsers hide all response headers from cross-origin JS by default except

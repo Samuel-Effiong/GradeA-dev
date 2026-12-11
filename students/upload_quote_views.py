@@ -5,7 +5,7 @@ must get a verdict (BE-B-04). While UPLOAD_QUOTES_ENABLED is off every route
 answers as an unknown URL does, before authentication. Foreign, unknown or
 malformed ids all answer the one house 404.
 
-POST /submissions-credit-estimate/ is multipart and does create + files in one request: the
+POST /submissions-credit-estimate is multipart and does create + files in one request: the
 frontend sends every file at once and does no checks of its own, so the server
 does every check and one bad file never fails the others. A repeat of the same
 `Idempotency-Key` returns the same quote (200) and stores nothing again.
@@ -364,6 +364,12 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
             and not (open_only and service.past_expiry(q))
         ]
         return Response(rows)
+
+
+@extend_schema(exclude=True)
+class UploadQuoteCollectionSlash(UploadQuoteCollection):
+    """The same collection at the old slashed path, kept for callers that
+    already send it; left out of the schema so Swagger shows one path."""
 
 
 @extend_schema(tags=["Submissions credit estimates"])
