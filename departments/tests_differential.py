@@ -250,6 +250,8 @@ PINNED_READ_ROUTES = (
             # Upload quote (owner-only reads; a department changes nothing).
             "upload-quote-detail",
             "upload-quotes-collection",
+            # The slashed alias of upload-quotes-collection (owner 404 fix 2026-12-11).
+            "upload-quotes-collection-slash",
             "user-detail",
             "user-list",
             "user-me",
