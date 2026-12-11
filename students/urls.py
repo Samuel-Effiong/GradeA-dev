@@ -3,6 +3,7 @@ from rest_framework.routers import SimpleRouter
 
 from students.upload_quote_views import (
     UploadQuoteCollection,
+    UploadQuoteCollectionSlash,
     UploadQuoteConfirm,
     UploadQuoteDetail,
     UploadQuoteFiles,
@@ -25,7 +26,7 @@ urlpatterns = router.urls + [
     # The slashed path still answers, for callers that already send it.
     path(
         "submissions-credit-estimate/",
-        UploadQuoteCollection.as_view(),
+        UploadQuoteCollectionSlash.as_view(),
         name="upload-quotes-collection-slash",
     ),
     path(
