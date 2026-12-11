@@ -48,7 +48,8 @@ class SessionsTaskTypeEnumTests(APITestCase):
         self.assertEqual(param["in"], "query")
         self.assertFalse(param.get("required", False))
         self.assertEqual(param["schema"]["type"], "string")
-        self.assertEqual(param["schema"]["enum"], list(BatchUploadType.values))
+        # drf-spectacular lists enum values sorted; the set is the model's.
+        self.assertEqual(param["schema"]["enum"], sorted(BatchUploadType.values))
         self.assertEqual(
             sorted(BatchUploadType.values), ["assignment", "grade", "submission"]
         )

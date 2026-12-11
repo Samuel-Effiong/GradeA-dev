@@ -3066,7 +3066,15 @@ class TaskViewSet(viewsets.ViewSet):
         parameters=[
             OpenApiParameter("resumable", OpenApiTypes.BOOL, required=False),
             OpenApiParameter("assignment_id", OpenApiTypes.UUID, required=False),
-            OpenApiParameter("task_type", OpenApiTypes.STR, required=False),
+            OpenApiParameter(
+                "task_type",
+                OpenApiTypes.STR,
+                required=False,
+                enum=BatchUploadType.values,
+                description=(
+                    "Matched in any case; an unknown value returns an empty list."
+                ),
+            ),
             OpenApiParameter("page", OpenApiTypes.INT, required=False),
             OpenApiParameter("page_size", OpenApiTypes.INT, required=False),
         ],
