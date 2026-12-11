@@ -19,6 +19,7 @@ from pathlib import Path
 
 import dj_database_url
 from celery.schedules import crontab
+from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 from environ import Env
 from kombu import Exchange, Queue
@@ -330,6 +331,9 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
 CORS_ALLOW_CREDENTIALS = False
+
+# Library defaults plus Idempotency-Key, sent by browsers to POST /api/v1/submissions-credit-estimate/ (upload quote).
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
 
 # Browsers hide all response headers from cross-origin JS by default except
 # a small CORS-safelisted set; X-Request-ID isn't in it, so it must be
