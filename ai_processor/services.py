@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -467,6 +468,22 @@ PARTIAL_ANSWER_NOTE = (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _uncharged_if_it_fails(reason):
+    """One try of an AI call as its own metered unit: a try that fails is not
+    charged (owner, 2026-12-13; NFR-CRD-04). A refund that itself failed goes up
+    to the caller's unit, which tries it again if the whole operation fails."""
+    spent = None
+    try:
+        # The caller's unit, if any, holds the task row.
+        with metered_unit(processing_task_id=None, reason=reason) as spent:
+            yield
+    except Exception:
+        for task_id in unreturned_charges(spent):
+            record_billing_task_id(task_id)
+        raise
 
 
 def _current_attempt() -> int:
@@ -6229,14 +6246,15 @@ Now, respond to the following teacher's instruction using the rules above
 
         for attempt in range(max_retries):
             try:
-                return self.custom_ai_prompt(
-                    user,
-                    context,
-                    question,
-                    role,
-                    feature=feature,
-                    task_type=task_type,
-                )
+                with _uncharged_if_it_fails("dashboard assistant try failed"):
+                    return self.custom_ai_prompt(
+                        user,
+                        context,
+                        question,
+                        role,
+                        feature=feature,
+                        task_type=task_type,
+                    )
             except (AIFeatureNotAvailableError, InsufficientCreditsError):
                 raise
             except Exception as e:
