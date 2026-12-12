@@ -36,6 +36,7 @@ from drf_spectacular.utils import (
     extend_schema_view,
     inline_serializer,
 )
+from google.auth import exceptions as google_exceptions
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 from rest_framework import serializers, status, viewsets
@@ -2419,12 +2420,7 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
                 description="Too many requests from this IP (20/hour). Wait for `Retry-After` seconds.",
                 examples=[_THROTTLED_EXAMPLE],
             ),
-            500: OpenApiResponse(
-                description=(
-                    "Internal Server Error, for example when Google's signing "
-                    "keys could not be fetched to verify the ID token"
-                )
-            ),
+            500: OpenApiResponse(description="Internal Server Error"),
         },
     )
     @action(
@@ -2749,7 +2745,18 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
                 status=status.HTTP_200_OK,
             )
 
-        except ValueError as e:
+        except google_exceptions.TransportError as e:
+            # Google's signing keys could not be downloaded, so the token was
+            # never checked: answered like a failed exchange. By class and
+            # frames only, as there.
+            logger.error(
+                "Google ID token could not be checked: %s", describe_error_for_log(e)
+            )
+            self._audit_reason = "GOOGLE_EXCHANGE_FAILED"
+            raise ParseError(GOOGLE_SIGN_IN_FAILED) from e
+        # A bad token: ValueError, except a wrong issuer, for which google-auth
+        # raises its base error.
+        except (ValueError, google_exceptions.GoogleAuthError) as e:
             self._audit_reason = "GOOGLE_TOKEN_INVALID"
             raise ParseError(GOOGLE_NO_SIGN_IN) from e
 
