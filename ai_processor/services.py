@@ -57,7 +57,7 @@ from .answer_completeness import MODE_OFF as ANSWER_MODE_OFF
 from .answer_completeness import MODE_STRICT as ANSWER_MODE_STRICT
 from .answer_completeness import enforce_answer_completeness, infer_answer_status
 from .evidence import MODE_LOG, MODE_STRICT, enforce_evidence
-from .exceptions import provider_failure
+from .exceptions import ReplyWithoutUsageError, provider_failure
 from .extraction_flags import answer_flag, merge_answer_flags, paper_verdict
 from .extraction_schemas import (
     ANSWER_EXTRACTION_RESPONSE_SCHEMA,
@@ -529,6 +529,14 @@ def note_if_reply_cut_off(response, task_type):
         model if isinstance(model, str) else None,
         reason,
     )
+
+
+def tokens_used(response):
+    """The reply's total tokens, which is what the call costs."""
+    total = getattr(getattr(response, "usage", None), "total_tokens", None)
+    if total is None:
+        raise ReplyWithoutUsageError("AI response carries no token usage.")
+    return total
 
 
 class GradingEvidenceError(ValueError):
@@ -5935,10 +5943,17 @@ Now, respond to the following teacher's instruction using the rules above
 
         call_record.note_response(response)
         resolved_course = assignment.course if assignment else course
+        try:
+            actual_cost = tokens_used(response)
+        except ReplyWithoutUsageError:
+            # Nothing to settle: a single call's hold goes back now, not at
+            # the stale-hold sweep (a unit's own exit returns a unit's hold).
+            credit_holds.abandon_call(hold)
+            raise
 
         if hold is not None:
             hold.finish(
-                response.usage.total_tokens,
+                actual_cost,
                 feature=feature,
                 task_type=task_type,
                 course=resolved_course,
@@ -5949,7 +5964,6 @@ Now, respond to the following teacher's instruction using the rules above
 
         with transaction.atomic():
             ensure_task_not_cancelled(processing_task_id)
-            actual_cost = response.usage.total_tokens
             wallet.consume_credits(
                 amount=actual_cost,
                 feature=feature,

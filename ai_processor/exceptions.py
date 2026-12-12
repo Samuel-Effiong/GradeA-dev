@@ -8,6 +8,12 @@ REFUNDED = "The credits were refunded."
 NOT_CHARGED = "No credits were charged."
 
 
+class ReplyWithoutUsageError(AttributeError):
+    """The provider replied but said nothing about the tokens used, so the
+    call can't be charged and fails. An AttributeError, which is what reading
+    `response.usage.total_tokens` raised before (owner, 2026-12-12)."""
+
+
 class ProviderFailureError(CodedError):
     """#9 PROVIDER_FAILURE (503 + Retry-After, retryable): the grading or
     answer-extraction service could not finish the item after its retries.
