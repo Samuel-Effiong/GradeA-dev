@@ -2363,11 +2363,14 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
         tags=["Authentication"],
         summary="Authenticate with Google OAuth2",
         description="""
-        Verifies a Google ID token (credential) sent from the frontend.
+        Signs a user in with Google. The frontend sends the authorization `code`
+        it got from Google. The backend exchanges the code with Google and
+        verifies the ID token that comes back.
 
-        - If the user does not exist: Creates a new user, assigns an unusable
-        password, marks their email as verified, and logs them in.
-        - If the user exists: Authenticates them if their registration method is `GOOGLE`.
+        - If no account has that email: creates an individual teacher account
+        with no usable password, marks its email as verified, and signs it in.
+        - If an account has that email: signs it in, however it was registered.
+        If it never finished email verification, this also completes it.
         - Returns a pair of JWT (JSON Web Tokens) access and refresh tokens, along with user details.
         """,
         request=inline_serializer(
@@ -2397,10 +2400,31 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
                 description="Bad Request. Possible causes:\n"
                 "- Missing code\n"
                 "- Invalid or expired authorization code\n"
+                "- Google could not be reached, or sent back no valid ID token\n"
                 "- Email address has not been verified by Google\n"
-                "- User already registered via standard Email instead of Google"
+                "- No account has this email, and it is not allowed for an "
+                "individual teacher account (for example, a business email)"
             ),
-            500: OpenApiResponse(description="Internal Server Error"),
+            401: OpenApiResponse(
+                description=(
+                    "The account cannot sign in. Show `message`. Possible causes:\n"
+                    "- The account has been deactivated\n"
+                    "- A super admin locked the account: `reason_code` is "
+                    '"ACCOUNT_LOCKED_BY_ADMIN" and `retryable` is false, so do '
+                    "not offer to try again later"
+                )
+            ),
+            429: OpenApiResponse(
+                response=OpenApiTypes.OBJECT,
+                description="Too many requests from this IP (20/hour). Wait for `Retry-After` seconds.",
+                examples=[_THROTTLED_EXAMPLE],
+            ),
+            500: OpenApiResponse(
+                description=(
+                    "Internal Server Error, for example when Google's signing "
+                    "keys could not be fetched to verify the ID token"
+                )
+            ),
         },
     )
     @action(
@@ -3066,7 +3090,15 @@ class TaskViewSet(viewsets.ViewSet):
         parameters=[
             OpenApiParameter("resumable", OpenApiTypes.BOOL, required=False),
             OpenApiParameter("assignment_id", OpenApiTypes.UUID, required=False),
-            OpenApiParameter("task_type", OpenApiTypes.STR, required=False),
+            OpenApiParameter(
+                "task_type",
+                OpenApiTypes.STR,
+                required=False,
+                enum=BatchUploadType.values,
+                description=(
+                    "Matched in any case; an unknown value returns an empty list."
+                ),
+            ),
             OpenApiParameter("page", OpenApiTypes.INT, required=False),
             OpenApiParameter("page_size", OpenApiTypes.INT, required=False),
         ],
