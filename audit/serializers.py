@@ -44,6 +44,7 @@ _TARGET_LABEL = {
     "AssignmentViewSet": "Assignment",
     "AdminCreditManagementViewSet": "Credit management",
     "BillingTimeTravelView": "Billing time travel",
+    "QASetCreditsView": "Test credit adjustment",
     "BillingTransactionViewSet": "Billing transaction",
     "CreditBucketViewSet": "Credit bucket",
     "CreditLedgerViewSet": "Credit ledger",

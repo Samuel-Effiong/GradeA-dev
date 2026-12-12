@@ -324,15 +324,16 @@ class AfterwardsTests(SetCreditsBase):
         )
 
     def test_a_later_renewal_carries_over_only_what_was_left(self):
-        # The plan carries over 25% of its 20,000 raw credits: 5,000 at most.
+        # The plan carries over 25% of what is unused: 5 of the 20 credits
+        # without the removal, a quarter of 4 with it.
         teacher = ai_ready_teacher("renewal@example.com", raw(20))
         wallet = CreditWallet.objects.get(user=teacher)
-        self.set_credits(wallet, 3)
+        self.set_credits(wallet, 4)
         SubscriptionService.process_rollover_and_renewal(
             UserSubscription.objects.get(user=teacher)
         )
         carried = wallet.buckets.get(bucket_type=CreditBucketType.CARRY_OVER)
-        self.assertEqual(carried.total_credits, raw(3))
+        self.assertEqual(carried.total_credits, raw(1))
 
     def test_ai_work_is_refused_after_zero(self):
         teacher = ai_ready_teacher("refused@example.com", raw(500))
