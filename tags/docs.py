@@ -29,7 +29,14 @@ TAG_BODY = inline_serializer(
     "DepartmentTagBody",
     {
         "tag_type": serializers.ChoiceField(choices=TagType.choices),
-        "name": serializers.CharField(),
+        "name": serializers.CharField(
+            required=False, help_text="Subject and Unit tags only."
+        ),
+        "lesson_id": serializers.UUIDField(
+            required=False,
+            help_text="LESSON tags only (required for them): a published lesson "
+            "of this department. The tag's name is the lesson's title.",
+        ),
     },
 )
 RENAME_BODY = inline_serializer(
@@ -62,6 +69,8 @@ COUNT_CHANGED = OpenApiResponse(
 WHO = (
     " Under /departments: a live member of the department. Under "
     "/school-admin/departments: the admin of the department's school."
+    " A LESSON tag whose lesson went back to draft is reached by the lesson's "
+    "creator only; anyone else gets 404, on every route (C3)."
 )
 QUERY = [
     OpenApiParameter("tag_type", OpenApiTypes.STR, enum=TagType.values),
@@ -94,7 +103,8 @@ def _ops(side, tag, audience):
             summary=f"Create or reuse a department tag ({audience})",
             description="Returns the department's tag of this type and name: "
             "201 when made, 200 when it already existed (names match after "
-            "normalization)." + WHO,
+            "normalization). A LESSON tag is found by lesson_id instead, for a "
+            "published lesson of this department only (else 404)." + WHO,
             request=TAG_BODY,
             responses={
                 200: TagSerializer,
@@ -109,7 +119,9 @@ def _ops(side, tag, audience):
             summary=f"Rename a department tag ({audience})",
             description="A name another tag of this type in the department "
             "already has is refused (DEPARTMENT_TAG_NAME_TAKEN); use merge to "
-            "join two tags." + WHO,
+            "join two tags. A LESSON tag is never renamed "
+            "(LESSON_TAG_RENAME_NOT_ALLOWED, 400): its name follows its "
+            "lesson." + WHO,
             request=RENAME_BODY,
             responses={
                 200: TagSerializer,

@@ -8,7 +8,8 @@ plan docs/evidence/epic-e2/STEP0_PLAN.md §5).
   answer key and rubric live inside them), points, question count, type,
   self-assessment, custom AI prompt, relative weight; the category by
   normalized name in the destination, else none (X-6); tags through
-  `tags.services.resolve_in_scope`.
+  `tags.services.resolve_in_scope`. A LESSON tag the destination may not
+  point at is dropped and counted (C3, Q4 A): `new.lesson_tags_dropped`.
 * Never: submissions, grades, feedback, excuses, generation history, the
   PDF cache, upload fingerprints, `topic`, the AI payload.
 * The copy lands as a DRAFT with no due date and auto-grade off (Q6), so no
@@ -37,6 +38,9 @@ BULK_COPY_OPERATION = "assignment.bulk_copy"
 register_zero_credit_operations(COPY_OPERATION, BULK_COPY_OPERATION)
 
 BULK_LIMIT = 50  # Q9
+#: C3, Q4 A: set on the copy, how many LESSON tags it dropped (the same
+#: name as tags.services.LESSON_TAGS_DROPPED; tags import this app's models).
+LESSON_TAGS_DROPPED = "lesson_tags_dropped"
 
 # Owner-approved wording (OWNER_SHEET W7-W10).
 W7_FIRST = "{title} (copy)"
@@ -141,13 +145,18 @@ def _free_title(destination, source):
 
 
 def _copy_tags(source, new, actor):
+    """Carry the tags; returns how many LESSON tags were dropped."""
     from tags.models import AssignmentTag
     from tags.services import resolve_in_scope
 
+    dropped = 0
     for link in AssignmentTag.objects.filter(assignment=source).select_related("tag"):
-        AssignmentTag.objects.get_or_create(
-            assignment=new, tag=resolve_in_scope(link.tag, actor)
-        )
+        tag = resolve_in_scope(link.tag, actor)
+        if tag is None:
+            dropped += 1
+            continue
+        AssignmentTag.objects.get_or_create(assignment=new, tag=tag)
+    return dropped
 
 
 def copy_assignment(source, destination, *, actor, request=None):
@@ -167,7 +176,8 @@ def copy_assignment(source, destination, *, actor, request=None):
                         due_date=None,
                         auto_grade_on_due_date=False,
                     )
-                    _copy_tags(source, new, actor)
+                    dropped = _copy_tags(source, new, actor)
+                    setattr(new, LESSON_TAGS_DROPPED, dropped)
                     emit(
                         AuditAction.ASSIGNMENT_COPY,
                         actor=actor,
@@ -183,6 +193,7 @@ def copy_assignment(source, destination, *, actor, request=None):
                                 if destination.session_id
                                 else None
                             ),
+                            "lesson_tags_dropped": dropped,
                         },
                     )
                     return new
@@ -232,6 +243,7 @@ def bulk_copy(assignment_ids, course_id, *, actor, request=None):
                         "ok": True,
                         "assignment_id": str(new.pk),
                         "title": new.title,
+                        "lesson_tags_dropped": getattr(new, LESSON_TAGS_DROPPED, 0),
                     }
                 )
             except CopyRefused as exc:

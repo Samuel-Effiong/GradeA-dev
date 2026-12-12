@@ -30,6 +30,10 @@ from .search import TEXT_HEAD_CHARS, text_filter
 MAX_LIMIT = 10
 EXCERPT_CHARS = 600
 TOTAL_EXCERPT_CHARS = 3000
+#: The reference lesson's bound, about 1,500 tokens: lesson generation
+#: (BE-D-05) and lesson-grounded assignment generation (E4, BE-E-09) share
+#: it, through `reference_excerpt`.
+REFERENCE_CHARS = 6_000
 
 _SPACE = re.compile(r"\s+")
 _WORD = re.compile(r"\w+")
@@ -49,6 +53,16 @@ def excerpt(text, query=None, size=EXCERPT_CHARS):
             start = max(0, found - size // 4)
             break
     return text[start : start + size].strip()
+
+
+def reference_excerpt(user, lesson_id):
+    """(title, excerpt) of a reference lesson, read as `user` may read it
+    (the house 404 otherwise), the excerpt bounded at REFERENCE_CHARS from
+    the top of the lesson: its overview, objectives and vocabulary. Lesson
+    generation and E4 both call this (BE-E-09: "the same retrieval interface
+    as BE-D-05")."""
+    lesson = access.readable_lesson(user, lesson_id)
+    return lesson.title, excerpt(lesson.content_text, size=REFERENCE_CHARS)
 
 
 @dataclass(frozen=True)

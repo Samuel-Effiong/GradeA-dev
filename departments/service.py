@@ -170,6 +170,13 @@ def delete_department(actor, department, content=None, target_id=None, request=N
             choice = "reassign"
         if content == "delete" and not item_count:
             choice = "delete"
+        extra = {}
+        if choice == "delete":
+            for kind in registry.kinds():
+                if kind.delete_metadata is not None:
+                    extra.update(
+                        {k: v for k, v in kind.delete_metadata(department).items() if v}
+                    )
         # Every kind runs, counted or not: a kind that is never counted (a
         # department's tags, D/F2 C2) must still follow the choice, and a
         # counted kind with nothing to move or delete does nothing.
@@ -191,6 +198,7 @@ def delete_department(actor, department, content=None, target_id=None, request=N
             "member_ids_truncated": len(member_ids) > MEMBER_IDS_CAP,
             "item_count": item_count,
             "delete_choice": choice,
+            **extra,
         }
         if content == "reassign" and target is not None:
             metadata["target_department_id"] = str(target.id)

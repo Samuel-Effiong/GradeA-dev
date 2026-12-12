@@ -31,6 +31,7 @@ import re
 
 from django.db import transaction
 
+from ai_processor.fence import neutralize_markers
 from ai_processor.services import PROMPT_DIR, Prompt, ai_processor, prompt_version_of
 from billing.access_control import AIFeatureNotAvailableError
 from billing.errors import InsufficientCreditsError, is_individual_teacher
@@ -82,7 +83,8 @@ MAX_OUTPUT_TOKENS = 20_000
 #: with high reasoning, for the lesson call only.
 REASONING = {"effort": "high"}
 #: How much of a reference lesson goes in (about 1,500 tokens; BE-D-05).
-REFERENCE_CHARS = 6_000
+#: Re-exported: the bound lives with `retrieval.reference_excerpt` (E4).
+REFERENCE_CHARS = retrieval.REFERENCE_CHARS
 #: Lesson depth (owner, 2026-12-02): the words of step activities the prompt
 #: asks for, from the lesson length. The form's longest lesson (180 minutes)
 #: makes 4,500, which leaves room under MAX_OUTPUT_TOKENS for the other
@@ -229,8 +231,7 @@ def _reference(user, form):
     lesson_id = form.get("reference_lesson_id")
     if not lesson_id:
         return None
-    lesson = access.readable_lesson(user, lesson_id)
-    return lesson.title, retrieval.excerpt(lesson.content_text, size=REFERENCE_CHARS)
+    return retrieval.reference_excerpt(user, lesson_id)
 
 
 def length_target(form):
@@ -242,15 +243,21 @@ def build_messages(user, data):
     """The exact messages the call sends: the prompt file as the system
     message, then one user message (form fields first, then the data)."""
     form = _form(data)
+    # §3.8 (a): every piece of teacher- or lesson-supplied text is
+    # neutralized, so none can fake DATA_START or DATA_END. The form fields
+    # sit outside the fence by design but must not fake a marker either.
+    # _fields_text also builds the saved lesson's summary, which keeps the
+    # teacher's own text (SM S1): the subject is neutralized here only.
+    safe = neutralize_markers
     lines = [
         "Plan one lesson from these form fields.",
-        f"Topic: {form['topic']}",
-        *_fields_text(form),
+        f"Topic: {safe(form['topic'])}",
+        *_fields_text(_Clean(form, subject=safe(form.get("subject")))),
     ]
     if form.get("objectives"):
-        lines.append(f"What students should learn: {form['objectives']}")
+        lines.append(f"What students should learn: {safe(form['objectives'])}")
     if form.get("standards"):
-        lines.append(f"Standards: {form['standards']}")
+        lines.append(f"Standards: {safe(form['standards'])}")
     lines += [
         f"LENGTH TARGET: at least {length_target(form)} words of activities in all.",
         "",
@@ -259,11 +266,11 @@ def build_messages(user, data):
         DATA_START,
     ]
     if form.get("extra_instructions"):
-        lines += ["Teacher's notes:", form["extra_instructions"]]
+        lines += ["Teacher's notes:", safe(form["extra_instructions"])]
     reference = _reference(user, form)
     if reference is not None:
         title, excerpt = reference
-        lines += [f"Earlier lesson to build on: {title}", excerpt]
+        lines += [f"Earlier lesson to build on: {safe(title)}", safe(excerpt)]
     lines += [DATA_END, "", MATH_FORMAT, LINE_FORMAT]
     return [
         {"role": "system", "content": str(LESSON_GENERATION_PROMPT)},

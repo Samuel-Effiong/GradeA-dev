@@ -6,7 +6,10 @@ empty or member-only department just works; the choice flow is built and
 tested against a test-only kind so those epics inherit working behavior.
 
 `count(department)` -> int, `move(department, target)` -> int moved,
-`delete(department)` -> int deleted. All run inside the delete's transaction,
+`delete(department)` -> int deleted. Optional `delete_metadata(department)`
+-> dict: event metadata counted before the "delete" choice runs (C3: the
+lessons kind's `tag_links_removed`), merged into DEPARTMENT_DELETE when not
+zero. All run inside the delete's transaction,
 in key order, whatever the counts: a kind whose count is always 0 is never
 "content" the admin must choose about, but still follows the choice (D/F2 C2
 registers "tags" this way, so a department's tags move or go with it).
@@ -22,6 +25,7 @@ class ContentKind:
     count: Callable
     move: Callable
     delete: Callable
+    delete_metadata: Callable | None = None
 
 
 _KINDS: dict[str, ContentKind] = {}

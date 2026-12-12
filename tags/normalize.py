@@ -69,6 +69,24 @@ def clean_tag_name(typed):
     return display, key
 
 
+#: C3: a LESSON tag's name is its lesson's title (Lesson.title's limit).
+MAX_LESSON_NAME_LENGTH = 255
+
+
+def clean_lesson_tag_name(title, lesson_id):
+    """`(display name, key)` for a LESSON tag named after a lesson's title:
+    the same rule as above (FR-C-08), bounded at 255 characters and never
+    refused. A title the rule empties keys as `lesson-<id>`, so the key is
+    never blank (the lesson service already refuses a blank title)."""
+    text = unicodedata.normalize("NFKC", title if isinstance(title, str) else "")
+    display = " ".join("".join(_keep(c) for c in text).split())
+    display = display[:MAX_LESSON_NAME_LENGTH]
+    key = display.lower()[:MAX_LESSON_NAME_LENGTH]
+    if not key:
+        return (title or "")[:MAX_LESSON_NAME_LENGTH], f"lesson-{lesson_id}"
+    return display, key
+
+
 def normalize_tag_name(typed):
     """The uniqueness key alone (see the module docstring)."""
     return clean_tag_name(typed)[1]

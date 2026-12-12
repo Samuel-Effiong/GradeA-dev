@@ -180,7 +180,12 @@ class MergeApiTests(_MergeWorld):
             data(response),
             {
                 "affected_count": 2,
-                "tag": {"id": str(self.kept.pk), "tag_type": "UNIT", "name": "Cells"},
+                "tag": {
+                    "id": str(self.kept.pk),
+                    "tag_type": "UNIT",
+                    "name": "Cells",
+                    "lesson_id": None,  # C3
+                },
             },
         )
         self.assertEqual(

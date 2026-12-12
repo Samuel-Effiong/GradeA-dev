@@ -781,6 +781,22 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "",
         retryable=True,
     ),
+    # C3 lesson tags, W1 and W2 owner-approved 2026-12-03 (tags/wording.py).
+    ReasonCode.LESSON_IN_USE: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_409_CONFLICT,
+        tag_wording.LESSON_IN_USE,
+        tag_wording.LESSON_IN_USE_REMEDIATION,
+        retryable=True,
+        params=frozenset({"affected_count"}),
+    ),
+    ReasonCode.LESSON_TAG_RENAME_NOT_ALLOWED: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        tag_wording.LESSON_TAG_RENAME_NOT_ALLOWED,
+        tag_wording.LESSON_TAG_RENAME_NOT_ALLOWED_REMEDIATION,
+        retryable=False,
+    ),
     ReasonCode.TAG_NAME_MISSING: ReasonSpec(
         ErrorClass.VALIDATION,
         status.HTTP_400_BAD_REQUEST,

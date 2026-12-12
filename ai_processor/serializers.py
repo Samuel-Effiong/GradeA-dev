@@ -20,6 +20,21 @@ _MIN_PROMPT_WORDS = 3
 class AssignmentGeneratorSerializer(serializers.Serializer):
     prompt = serializers.CharField(required=True, allow_blank=False)
     session_id = serializers.UUIDField(required=False, allow_null=True)
+    # E4 (FR-E-10, BE-E-09): a CharField, so a malformed id is the house 404
+    # like an unknown one, never a 400 that tells them apart.
+    reference_lesson_id = serializers.CharField(
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        max_length=64,
+        help_text=(
+            "Optional. A lesson you can read (your own, or a published lesson "
+            "of your department) to ground the questions in. The session keeps "
+            "it for later turns; send another id to replace it. A lesson you "
+            "can't read is a 404, before anything is saved or charged. "
+            "Only URLs written in this turn's prompt are ever fetched."
+        ),
+    )
 
     def validate_prompt(self, value):
         stripped = value.strip()

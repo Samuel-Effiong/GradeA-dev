@@ -75,10 +75,10 @@ class AssignmentCopyView(DarkUntilCopy, APIView):
                 request.user, request, refusal, source_id=pk, course_id=course_id
             )
             raise NotFound(refusal.message) from None
-        return Response(
-            AssignmentDetailSerializer(new, context={"request": request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        reply = dict(AssignmentDetailSerializer(new, context={"request": request}).data)
+        # C3, Q4 A: LESSON tags the destination could not point at.
+        reply["lesson_tags_dropped"] = getattr(new, copying.LESSON_TAGS_DROPPED, 0)
+        return Response(reply, status=status.HTTP_201_CREATED)
 
 
 @extend_schema(tags=["Assignments"])

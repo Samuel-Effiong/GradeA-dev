@@ -26,5 +26,10 @@ class LessonsConfig(AppConfig):
                 service.count_department_lessons,
                 service.move_department_lessons,
                 service.delete_department_lessons,
+                delete_metadata=lambda department: {
+                    "tag_links_removed": service.count_department_lesson_tag_links(
+                        department
+                    )
+                },
             )
         )

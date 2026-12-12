@@ -163,7 +163,8 @@ class ListTest(_ApiCase):
         self.assertEqual(rows["Genetics"]["usage_count"], 2)
         self.assertEqual(rows["Cells"]["usage_count"], 0)
         self.assertEqual(
-            set(rows["Genetics"]), {"id", "tag_type", "name", "usage_count"}
+            set(rows["Genetics"]),
+            {"id", "tag_type", "name", "usage_count", "lesson_id"},  # C3
         )
 
     def test_filter_by_type(self):
@@ -285,8 +286,19 @@ class AssignmentTagsTest(_ApiCase):
         self.assertEqual(
             sorted(data(response)["tags"], key=lambda t: t["name"]),
             [
-                {"id": str(biology.pk), "tag_type": "SUBJECT", "name": "Biology"},
-                {"id": str(cells.pk), "tag_type": "UNIT", "name": "Cells"},
+                # C3: every tag carries lesson_id (None unless LESSON).
+                {
+                    "id": str(biology.pk),
+                    "tag_type": "SUBJECT",
+                    "name": "Biology",
+                    "lesson_id": None,
+                },
+                {
+                    "id": str(cells.pk),
+                    "tag_type": "UNIT",
+                    "name": "Cells",
+                    "lesson_id": None,
+                },
             ],
         )
 

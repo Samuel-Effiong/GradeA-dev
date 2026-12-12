@@ -334,6 +334,12 @@ class ReasonCode(models.TextChoices):
     # Epic C1 tags (plan 11 D6; owner-approved wording in reason_codes.py).
     TAG_NAME_TAKEN = "TAG_NAME_TAKEN", "Tag name taken"
     TAG_CHANGED_SINCE_CHECK = "TAG_CHANGED_SINCE_CHECK", "Tag changed since check"
+    # C3 lesson tags (W1, W2 owner-approved 2026-12-03).
+    LESSON_IN_USE = "LESSON_IN_USE", "Lesson in use as a Lesson tag"
+    LESSON_TAG_RENAME_NOT_ALLOWED = (
+        "LESSON_TAG_RENAME_NOT_ALLOWED",
+        "Lesson tag rename refused",
+    )
     # NFR-CMP-04 erasure refusals (owner-approved labels, 2026-11-08).
     STUDENT_ERASE_NOT_ONLY_A_STUDENT = (
         "STUDENT_ERASE_NOT_ONLY_A_STUDENT",

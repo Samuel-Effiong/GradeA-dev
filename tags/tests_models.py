@@ -32,7 +32,8 @@ class TagConstraintTest(TestCase):
                 make()
 
     def test_the_c1_types_and_owner(self):
-        self.assertEqual(set(TagType.values), {"SUBJECT", "UNIT"})
+        # C3 added LESSON (tests_c3_lesson_tags).
+        self.assertEqual(set(TagType.values), {"SUBJECT", "UNIT", "LESSON"})
         # D/F2 C2 added DEPARTMENT (tests_c2_department_tags).
         self.assertEqual(set(OwnerType.values), {"TEACHER", "DEPARTMENT"})
         self.assertEqual(set(LinkSource.values), {"USER", "TOPIC_BACKFILL"})

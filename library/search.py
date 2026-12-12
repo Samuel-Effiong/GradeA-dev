@@ -13,6 +13,8 @@ from django.db.models import F, Func, TextField, Value
 from django.db.models.functions import Cast, Left
 
 from lessons.search import text_filter
+from tags import services as tag_services
+from tags.models import Tag
 
 from .models import LibraryEntry
 
@@ -47,11 +49,22 @@ class _JsonPath(TextField):
         return "jsonpath"
 
 
-def search_entries(department, *, q=None, tag_ids=(), edited_from=None, edited_to=None):
+def search_entries(
+    department, *, viewer=None, q=None, tag_ids=(), edited_from=None, edited_to=None
+):
     """The department's entries that match every given filter, best first
     (or most recently edited first without `q`). Only the department's own
-    tags match."""
+    tags match, and (C3 §3.1) only tags `viewer` may see: a hidden LESSON tag
+    matches nothing, so its count is never revealed."""
     entries = LibraryEntry.objects.filter(department_id=department.pk)
+    if tag_ids:
+        visible = set(
+            tag_services.visible_to(
+                Tag.objects.filter(pk__in=list(tag_ids)), viewer
+            ).values_list("pk", flat=True)
+        )
+        if set(tag_ids) - visible:
+            return entries.none()
     for tag_id in tag_ids:
         entries = entries.filter(
             tag_links__tag_id=tag_id, tag_links__tag__department_id=department.pk
