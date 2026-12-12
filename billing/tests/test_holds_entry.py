@@ -364,9 +364,10 @@ class WiringTests(TestCase):
     open metered_unit with their processing_task_id."""
 
     SITES = {
-        "ai_processor/services.py": 1,
+        "ai_processor/services.py": 2,  # grading; a try of assignment generation
         "students/services.py": 3,
         "assignments/file_uploads.py": 1,
+        "assignments/views.py": 1,  # assignment generation, the whole request
     }
 
     def calls_in(self, rel, name):
@@ -378,7 +379,7 @@ class WiringTests(TestCase):
             and getattr(n.func, "attr", getattr(n.func, "id", None)) == name
         ]
 
-    def test_the_five_sites_open_a_metered_unit_with_their_task_id(self):
+    def test_the_sites_open_a_metered_unit_with_their_task_id(self):
         for rel, count in self.SITES.items():
             with self.subTest(site=rel):
                 units = self.calls_in(rel, "metered_unit")

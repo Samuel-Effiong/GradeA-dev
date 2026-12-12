@@ -1755,7 +1755,10 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             # One metered unit for the whole reply: a teacher who gets no
             # assignment isn't charged (owner, 2026-12-12; NFR-CRD-04), here
             # or in a failed try inside it (the retry wrapper).
-            with metered_unit(reason="assignment generation failed") as spent:
+            with metered_unit(
+                processing_task_id=None,  # in-request: no task row
+                reason="assignment generation failed",
+            ) as spent:
                 generated_assignment = (
                     ai_processor.generate_assignment_from_prompt_with_retry(
                         request.user,

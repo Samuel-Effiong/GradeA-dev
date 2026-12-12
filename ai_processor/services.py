@@ -5665,7 +5665,10 @@ Now, respond to the following teacher's instruction using the rules above
         for attempt in range(max_retries):
             spent = None
             try:
-                with metered_unit(reason="assignment generation failed") as spent:
+                with metered_unit(
+                    processing_task_id=None,  # in-request: no task row
+                    reason="assignment generation failed",
+                ) as spent:
                     return self.generate_assignment_from_prompt(
                         user,
                         prompt,
