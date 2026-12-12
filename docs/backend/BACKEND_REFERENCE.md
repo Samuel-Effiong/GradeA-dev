@@ -797,8 +797,16 @@ every non-lockout failure); `401` bad credentials; `429` throttled.
 ```
 
 **Errors:** `402 Payment Required` on `InsufficientCreditsError`; `403` on
-`AIFeatureNotAvailableError`; `404` for a dead generation session; `500` with a plain-language
-message otherwise.
+`AIFeatureNotAvailableError`; `404` for a dead generation session; `502
+ASSIGNMENT_GENERATION_FAILED` when the last try gave no usable assignment (an empty, broken or
+cut-off reply, or too many tool rounds); `500` with a plain-language message otherwise (a timeout,
+a rate limit, a provider fault).
+
+**Charging:** each try is its own metered unit inside one for the request, so a failed try is never
+charged, its tool rounds included, and a request that ends without an assignment charges nothing.
+A clarifying question is a normal reply and is charged. With holds off a failed try is charged and
+refunded; if that refund fails, the answer is the `500`, never "You weren't charged." The calls
+stay in `AICallRecord`, so our own provider cost stays visible.
 
 ### 7.5 Submissions & grading (`students`)
 

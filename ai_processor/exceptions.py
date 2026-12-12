@@ -14,6 +14,19 @@ class ReplyWithoutUsageError(AttributeError):
     `response.usage.total_tokens` raised before (owner, 2026-12-12)."""
 
 
+class UnusableReplyError(Exception):
+    """The AI replied, but with nothing an assignment can be read from."""
+
+
+class AssignmentGenerationFailedError(CodedError):
+    """ASSIGNMENT_GENERATION_FAILED (502, owner 2026-12-12). Its message says
+    the teacher wasn't charged, so the view shows it only once it knows that
+    (billing.refunds.unreturned_charges)."""
+
+    reason_code = ReasonCode.ASSIGNMENT_GENERATION_FAILED
+    status_code = REASON_CODES[ReasonCode.ASSIGNMENT_GENERATION_FAILED].http_status
+
+
 class ProviderFailureError(CodedError):
     """#9 PROVIDER_FAILURE (503 + Retry-After, retryable): the grading or
     answer-extraction service could not finish the item after its retries.

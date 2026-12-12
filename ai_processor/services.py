@@ -42,7 +42,7 @@ from billing.access_control import (
 )
 from billing.errors import InsufficientCreditsError, is_individual_teacher
 from billing.holds import metered_unit
-from billing.refunds import record_billing_task_id
+from billing.refunds import record_billing_task_id, unreturned_charges
 from billing.services import AnalyticsService
 from billing.zero_credit import MODEL_CALL, assert_not_zero_credit
 from classrooms.models import StudentCourse
@@ -57,7 +57,12 @@ from .answer_completeness import MODE_OFF as ANSWER_MODE_OFF
 from .answer_completeness import MODE_STRICT as ANSWER_MODE_STRICT
 from .answer_completeness import enforce_answer_completeness, infer_answer_status
 from .evidence import MODE_LOG, MODE_STRICT, enforce_evidence
-from .exceptions import ReplyWithoutUsageError, provider_failure
+from .exceptions import (
+    AssignmentGenerationFailedError,
+    ReplyWithoutUsageError,
+    UnusableReplyError,
+    provider_failure,
+)
 from .extraction_flags import answer_flag, merge_answer_flags, paper_verdict
 from .extraction_schemas import (
     ANSWER_EXTRACTION_RESPONSE_SCHEMA,
@@ -5570,6 +5575,8 @@ Now, respond to the following teacher's instruction using the rules above
                 response_schema=ASSIGNMENT_GENERATION_RESPONSE_SCHEMA,
             )
 
+            if not response.choices:
+                raise UnusableReplyError("AI response did not include any choices.")
             message = response.choices[0].message
             tool_calls = message.tool_calls
 
@@ -5611,14 +5618,16 @@ Now, respond to the following teacher's instruction using the rules above
                     self._execute_assignment_generation_tool_call(tool, allowed_urls)
                 )
         else:
-            raise Exception(
+            raise UnusableReplyError(
                 f"Assignment generation exceeded the maximum of "
                 f"{MAX_TOOL_CALL_ROUNDS} tool-call round trips without "
                 "producing a final response."
             )
 
         if not content:
-            raise Exception("AI response did not include any content to parse.")
+            raise UnusableReplyError(
+                "AI response did not include any content to parse."
+            )
 
         logger.debug(
             "[AssignmentGeneration] Received response of length %s", len(content)
@@ -5628,7 +5637,7 @@ Now, respond to the following teacher's instruction using the rules above
             json_data = json.loads(content)
         except json.JSONDecodeError as e:
             logger.error(f"Error decoding JSON: {str(e)}")
-            raise Exception(f"Error decoding JSON: {str(e)}") from e
+            raise UnusableReplyError(f"Error decoding JSON: {str(e)}") from e
 
         return json_data
 
@@ -5643,28 +5652,46 @@ Now, respond to the following teacher's instruction using the rules above
     ):
         """
         Retry wrapper for generate_assignment_from_prompt
+
+        Each try is its own metered unit, so a try that fails is not charged,
+        its tool rounds included (owner, 2026-12-12; NFR-CRD-04). When every
+        try failed, the last one decides: a reply with no usable assignment
+        is AssignmentGenerationFailedError, anything else (a timeout, a rate
+        limit, a provider fault) the plain error below.
         """
 
-        last_error = None
+        last_error: Exception | None = None
 
         for attempt in range(max_retries):
+            spent = None
             try:
-                return self.generate_assignment_from_prompt(
-                    user,
-                    prompt,
-                    chat_history=chat_history,
-                    course_context=course_context,
-                    reference=reference,
-                )
-            except (AIFeatureNotAvailableError, InsufficientCreditsError):
-                raise
+                with metered_unit(reason="assignment generation failed") as spent:
+                    return self.generate_assignment_from_prompt(
+                        user,
+                        prompt,
+                        chat_history=chat_history,
+                        course_context=course_context,
+                        reference=reference,
+                    )
             except Exception as e:
+                # A refund that failed goes up to the caller's scope, which
+                # tries it again if the whole request fails.
+                for task_id in unreturned_charges(spent):
+                    record_billing_task_id(task_id)
+                if isinstance(
+                    e, (AIFeatureNotAvailableError, InsufficientCreditsError)
+                ):
+                    raise
                 last_error = e
                 logger.warning(f"Attempt {attempt + 1} failed: {str(e)}")
 
                 if attempt < max_retries - 1:
                     logger.info("Retrying...")
 
+        if isinstance(last_error, (UnusableReplyError, ReplyWithoutUsageError)):
+            raise AssignmentGenerationFailedError(
+                detail=f"All {max_retries} attempts failed. Last error: {last_error}"
+            ) from last_error
         raise Exception(f"All {max_retries} attempts failed. Last error: {last_error}")
 
     def formatted_grade(

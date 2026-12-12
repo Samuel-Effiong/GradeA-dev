@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import logging
@@ -35,6 +36,7 @@ from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from ai_processor.exceptions import AssignmentGenerationFailedError
 from ai_processor.serializers import AssignmentGeneratorSerializer
 from ai_processor.services import ai_processor  # pdf_service
 from assignments.exceptions import FileUnreadableError
@@ -58,6 +60,7 @@ from AutoGrader.reason_codes import (
     REQUEST_TOO_LARGE_REMEDIATION,
     CodedError,
     coded_entry,
+    coded_response,
 )
 from AutoGrader.uploads import (
     PayloadEmpty,
@@ -71,7 +74,9 @@ from billing.errors import (
     InsufficientCreditsError,
     is_individual_teacher,
 )
+from billing.holds import metered_unit
 from billing.job_ref import ai_job_schema, settled_job_id, tracking, with_ai_job_id
+from billing.refunds import unreturned_charges
 from billing.refusals import log_refusal, refusal_response
 from classrooms.models import (
     COURSE_ACCESS_ENROLLMENT_STATUSES,
@@ -104,9 +109,9 @@ from users.permissions import HasCreditBalance
 from . import category_fields
 from .duplicates import save_new_assignment
 from .file_uploads import sha256_of_uploaded_file, upload_assignment_file
-from .models import (  # Rubric
+from .models import AssignmentGenerationMessage  # Rubric
+from .models import (
     Assignment,
-    AssignmentGenerationMessage,
     AssignmentGenerationRole,
     AssignmentGenerationSession,
     AssignmentStatus,
@@ -139,9 +144,9 @@ from .services import (
     ai_assignment_content_only,
     number_questions_in_order,
 )
+from .tasks import _dispatch_tracked_grading  # grade_all_submissions,
 from .tasks import grade_engine_async  # noqa: F401 (tests patch it here)
-from .tasks import (  # grade_all_submissions,
-    _dispatch_tracked_grading,
+from .tasks import (
     extract_assignment_background_task,
     update_assignment_background_task,
     upload_assignment_async,
@@ -157,6 +162,42 @@ def _lessons_on():
 class _ReferenceUnreadable(Exception):
     """E4: the session's reference lesson is no longer readable (the house
     404, not the "session no longer exists" reply)."""
+
+
+@contextlib.contextmanager
+def _reading_the_reply():
+    """A reply that parsed but is no assignment (not an object, or a draft
+    the serializer refuses) is a failed generation, like one that didn't
+    parse. A fault of our own, such as the database's, is left as it is."""
+    try:
+        yield
+    except (
+        ValidationError,
+        AttributeError,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as e:
+        # The type only: a validation error can quote the reply.
+        raise AssignmentGenerationFailedError(
+            detail=f"unusable reply: {type(e).__name__}"
+        ) from e
+
+
+def _generation_error(error=None):
+    """The answer to a generation that failed for any other reason."""
+    return Response(
+        {
+            "error": describe_user_error(
+                error,
+                fallback_message=(
+                    "We couldn't generate an assignment right now. "
+                    "Please try again in a moment."
+                ),
+            )
+        },
+        status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    )
 
 
 def _not_graded_entries(submissions):
@@ -1616,6 +1657,14 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                     "found (or not yours to read)."
                 )
             ),
+            502: OpenApiResponse(
+                description=(
+                    "ASSIGNMENT_GENERATION_FAILED: the AI's reply was empty, "
+                    "broken or cut off, so there is no assignment. The teacher "
+                    "was not charged. `retryable` is false: the prompt has "
+                    "already been tried up to 3 times, so change it first."
+                )
+            ),
         },
     )
     # @require_ai_access
@@ -1654,6 +1703,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             )
             reference_lesson_id = uuid.UUID(str(reference_lesson_id))
 
+        spent = None
         try:
             # Only the DB writes are transactional. The AI call below is an
             # external network round trip (up to 3 retries, each up to 2
@@ -1702,121 +1752,127 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                     content=prompt,
                 )
 
-            generated_assignment = (
-                ai_processor.generate_assignment_from_prompt_with_retry(
-                    request.user,
-                    prompt,
-                    max_retries=3,
-                    chat_history=chat_history,
-                    course_context=course_context,
-                    reference=reference,
+            # One metered unit for the whole reply: a teacher who gets no
+            # assignment isn't charged (owner, 2026-12-12; NFR-CRD-04), here
+            # or in a failed try inside it (the retry wrapper).
+            with metered_unit(reason="assignment generation failed") as spent:
+                generated_assignment = (
+                    ai_processor.generate_assignment_from_prompt_with_retry(
+                        request.user,
+                        prompt,
+                        max_retries=3,
+                        chat_history=chat_history,
+                        course_context=course_context,
+                        reference=reference,
+                    )
                 )
-            )
-            # An id only, never lesson text (§3.5 Records).
-            grounded = (
-                {"reference_lesson_id": str(reference_lesson_id)}
-                if reference is not None
-                else {}
-            )
-
-            # self_assessment now carries much richer, teacher-facing HTML
-            # (clarifying questions / topic suggestions) than the original
-            # reflection-only field this was designed for. Sanitize once
-            # here so every downstream read (both branches below, message
-            # storage, and the API response) is already safe - same
-            # AssignmentProcessingService sanitizer boundary already
-            # applied to title/instructions/question_text.
-            generated_assignment["self_assessment"] = (
-                AssignmentProcessingService.sanitize_ai_html(
-                    generated_assignment.get("self_assessment", "")
+                # An id only, never lesson text (§3.5 Records).
+                grounded = (
+                    {"reference_lesson_id": str(reference_lesson_id)}
+                    if reference is not None
+                    else {}
                 )
-            )
 
-            # Trust the flag when the model sets it - but a real assignment
-            # can never have zero questions (AssignmentSerializer requires
-            # min_length=1 below), so an empty "questions" list is always a
-            # clarification-shaped response even if the model forgot to
-            # also set needs_clarification. Without this OR, that mismatch
-            # used to fall through to draft-building and 500 on
-            # AssignmentSerializer validation instead of returning the
-            # clarification turn it clearly intended.
-            needs_clarification = bool(
-                generated_assignment.get("needs_clarification")
-            ) or not generated_assignment.get("questions")
-
-            if needs_clarification:
-                if not generated_assignment.get("needs_clarification"):
-                    logger.warning(
-                        "Assignment generation returned an empty-questions "
-                        "payload without needs_clarification set - "
-                        "treating as a clarification turn anyway."
+                with _reading_the_reply():
+                    # self_assessment now carries much richer, teacher-facing HTML
+                    # (clarifying questions / topic suggestions) than the original
+                    # reflection-only field this was designed for. Sanitize once
+                    # here so every downstream read (both branches below, message
+                    # storage, and the API response) is already safe - same
+                    # AssignmentProcessingService sanitizer boundary already
+                    # applied to title/instructions/question_text.
+                    generated_assignment["self_assessment"] = (
+                        AssignmentProcessingService.sanitize_ai_html(
+                            generated_assignment.get("self_assessment", "")
+                        )
                     )
 
-                reply = generated_assignment.get("self_assessment") or (
-                    "<p>Could you share a bit more about what you'd like "
-                    "this assignment to cover?</p>"
-                )
+                    # Trust the flag when the model sets it - but a real assignment
+                    # can never have zero questions (AssignmentSerializer requires
+                    # min_length=1 below), so an empty "questions" list is always a
+                    # clarification-shaped response even if the model forgot to
+                    # also set needs_clarification. Without this OR, that mismatch
+                    # used to fall through to draft-building and 500 on
+                    # AssignmentSerializer validation instead of returning the
+                    # clarification turn it clearly intended.
+                    needs_clarification = bool(
+                        generated_assignment.get("needs_clarification")
+                    ) or not generated_assignment.get("questions")
+
+                if needs_clarification:
+                    if not generated_assignment.get("needs_clarification"):
+                        logger.warning(
+                            "Assignment generation returned an empty-questions "
+                            "payload without needs_clarification set - "
+                            "treating as a clarification turn anyway."
+                        )
+
+                    reply = generated_assignment.get("self_assessment") or (
+                        "<p>Could you share a bit more about what you'd like "
+                        "this assignment to cover?</p>"
+                    )
+
+                    with transaction.atomic():
+                        assistant_message = AssignmentGenerationMessage.objects.create(
+                            session=generation_session,
+                            role=AssignmentGenerationRole.ASSISTANT,
+                            content=reply,
+                            assignment_snapshot=None,
+                            metadata={
+                                "source": "generate_assignment_from_prompt",
+                                "user_message_id": str(user_message.id),
+                                "reply": reply,
+                                "draft_status": "NEEDS_CLARIFICATION",
+                                **grounded,
+                            },
+                        )
+
+                    data = {
+                        "content": "",
+                        "reply": reply,
+                        "assignment_id": None,
+                        "session_id": str(generation_session.id),
+                        "message_id": str(assistant_message.id),
+                        "is_draft": False,
+                        "needs_clarification": True,
+                    }
+
+                    return Response(data, status=status.HTTP_201_CREATED)
+
+                with _reading_the_reply():
+                    assignment_data = self._build_generated_assignment_draft(
+                        generated_assignment, course
+                    )
+
+                    draft_serializer = AssignmentSerializer(data=assignment_data)
+                    draft_serializer.is_valid(raise_exception=True)
 
                 with transaction.atomic():
                     assistant_message = AssignmentGenerationMessage.objects.create(
                         session=generation_session,
                         role=AssignmentGenerationRole.ASSISTANT,
-                        content=reply,
-                        assignment_snapshot=None,
+                        content=assignment_data.get("raw_input", ""),
+                        assignment_snapshot=assignment_data,
                         metadata={
                             "source": "generate_assignment_from_prompt",
                             "user_message_id": str(user_message.id),
-                            "reply": reply,
-                            "draft_status": "NEEDS_CLARIFICATION",
+                            "reply": generated_assignment.get("self_assessment", ""),
+                            "draft_status": "AI_DRAFT",
                             **grounded,
                         },
                     )
 
                 data = {
-                    "content": "",
-                    "reply": reply,
+                    "content": assignment_data.get("raw_input", ""),
+                    "reply": generated_assignment.get("self_assessment", ""),
                     "assignment_id": None,
                     "session_id": str(generation_session.id),
                     "message_id": str(assistant_message.id),
-                    "is_draft": False,
-                    "needs_clarification": True,
+                    "is_draft": True,
+                    "needs_clarification": False,
                 }
 
                 return Response(data, status=status.HTTP_201_CREATED)
-
-            assignment_data = self._build_generated_assignment_draft(
-                generated_assignment, course
-            )
-
-            draft_serializer = AssignmentSerializer(data=assignment_data)
-            draft_serializer.is_valid(raise_exception=True)
-
-            with transaction.atomic():
-                assistant_message = AssignmentGenerationMessage.objects.create(
-                    session=generation_session,
-                    role=AssignmentGenerationRole.ASSISTANT,
-                    content=assignment_data.get("raw_input", ""),
-                    assignment_snapshot=assignment_data,
-                    metadata={
-                        "source": "generate_assignment_from_prompt",
-                        "user_message_id": str(user_message.id),
-                        "reply": generated_assignment.get("self_assessment", ""),
-                        "draft_status": "AI_DRAFT",
-                        **grounded,
-                    },
-                )
-
-            data = {
-                "content": assignment_data.get("raw_input", ""),
-                "reply": generated_assignment.get("self_assessment", ""),
-                "assignment_id": None,
-                "session_id": str(generation_session.id),
-                "message_id": str(assistant_message.id),
-                "is_draft": True,
-                "needs_clarification": False,
-            }
-
-            return Response(data, status=status.HTTP_201_CREATED)
         except (InsufficientCreditsError, AIFeatureNotAvailableError) as e:
             # The coded envelope every other refusal sends (FR-A-06): 402 for
             # credits, 403 for the plan, the same sentence as before.
@@ -1834,20 +1890,17 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 },
                 status=status.HTTP_404_NOT_FOUND,
             )
+        except AssignmentGenerationFailedError as e:
+            logger.warning("Assignment generation gave no assignment: %s", e.detail)
+            if not unreturned_charges(spent):
+                return coded_response(e)
+            # "You weren't charged" would be false: a refund failed. The
+            # plain answer instead, which says nothing about credits.
+            logger.error("A failed assignment generation is still charged")
+            return _generation_error()
         except Exception as e:
             logger.error("Failed to generate assignment from prompt", exc_info=e)
-            return Response(
-                {
-                    "error": describe_user_error(
-                        e,
-                        fallback_message=(
-                            "We couldn't generate an assignment right now. "
-                            "Please try again in a moment."
-                        ),
-                    )
-                },
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return _generation_error(e)
 
     @extend_schema(
         tags=["Assignments"],

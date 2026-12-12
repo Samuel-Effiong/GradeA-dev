@@ -59,6 +59,23 @@ def refund_scope_open() -> bool:
     return _active_task_ids.get() is not None
 
 
+def unreturned_charges(spent):
+    """After a failed `metered_unit() as spent`: the billing task_ids whose
+    charge still stands, because the refund itself failed (_refund_all only
+    logs that). Always empty with holds on, where a failed unit is never
+    charged, and when the unit was never opened (None)."""
+    if not isinstance(spent, list) or not spent:
+        return []
+    from billing.models import CreditUsageLog
+
+    standing = set(
+        CreditUsageLog.objects.filter(task_id__in=spent, is_refunded=False).values_list(
+            "task_id", flat=True
+        )
+    )
+    return [task_id for task_id in spent if task_id in standing]
+
+
 @contextlib.contextmanager
 def billing_refund_scope(*, reason="task failed"):
     """
