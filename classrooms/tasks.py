@@ -4,16 +4,19 @@ from django.utils import timezone
 from ai_processor.services import ai_processor
 from AutoGrader import beat_locks
 from AutoGrader.beat_locks import single_instance
+from billing.holds import metered_unit
 from classrooms.models import Course, StudentCourse
 from classrooms.summary_freshness import summary_out_of_date
 from students.exceptions import TaskCancelledError
 from students.task_tracking import (
+    already_succeeded,
     cancellable_final_save,
     ensure_task_not_cancelled,
     mark_processing_task_cancelled,
     mark_processing_task_failure,
     mark_processing_task_started,
     mark_processing_task_success,
+    metered_task_id,
 )
 from users.models import CustomUser
 
@@ -37,6 +40,8 @@ def student_summary_async(
     Every tracking helper below no-ops on a None id, so the second caller
     runs exactly as it did before this was tracked at all.
     """
+    if already_succeeded(processing_task_id):
+        return {"status": "SUCCESS", "student_id": str(student_id)}
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
@@ -64,23 +69,29 @@ def student_summary_async(
                 "is nothing to summarise."
             )
 
-        # Taken before the AI reads the grades: a grade changed while it
-        # writes is not in the summary, so it must count as newer.
-        generated_at = timezone.now()
-        summary = ai_processor.generate_student_summary(
-            teacher=teacher,
-            student=student,
-            course=course,
-        )
+        # A summary that fails, or that we cannot save, is not charged
+        # (owner, 2026-12-13; NFR-CRD-04).
+        with metered_unit(
+            processing_task_id=metered_task_id(processing_task_id),
+            reason="student summary failed",
+        ):
+            # Taken before the AI reads the grades: a grade changed while it
+            # writes is not in the summary, so it must count as newer.
+            generated_at = timezone.now()
+            summary = ai_processor.generate_student_summary(
+                teacher=teacher,
+                student=student,
+                course=course,
+            )
 
-        enrollment.ai_summary = summary
-        enrollment.ai_summary_generated_at = generated_at
+            enrollment.ai_summary = summary
+            enrollment.ai_summary_generated_at = generated_at
 
-        # Same lock-and-check the other cancellable tasks use: without it a
-        # cancellation observed after the last check could still be raced by
-        # this write.
-        with cancellable_final_save(processing_task_id):
-            enrollment.save(update_fields=["ai_summary", "ai_summary_generated_at"])
+            # Same lock-and-check the other cancellable tasks use: without it a
+            # cancellation observed after the last check could still be raced by
+            # this write.
+            with cancellable_final_save(processing_task_id):
+                enrollment.save(update_fields=["ai_summary", "ai_summary_generated_at"])
 
         result = {
             "student_id": str(student_id),

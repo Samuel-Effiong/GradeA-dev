@@ -33,7 +33,7 @@ from AutoGrader.reason_codes import (
 from AutoGrader.safe_logging import describe_error_for_log
 from AutoGrader.tasks import send_email_task
 from billing.errors import InsufficientCreditsError
-from billing.holds import holds_for_new_work
+from billing.holds import holds_for_new_work, metered_unit
 from billing.refusals import PERMANENT_AI_REFUSALS, log_refusal
 from classrooms.models import (
     EnrollmentStatusType,
@@ -78,6 +78,7 @@ from students.services import (
 )
 from students.task_access import teacher_may_reach
 from students.task_tracking import (
+    already_succeeded,
     cancellable_final_save,
     claim_processing_task_start,
     cleanup_cancelled_task_artifacts,
@@ -90,6 +91,7 @@ from students.task_tracking import (
     mark_processing_task_failure,
     mark_processing_task_started,
     mark_processing_task_success,
+    metered_task_id,
     record_refused_item,
     update_processing_task,
 )
@@ -963,6 +965,8 @@ def _reconcile_formatted_grade_numbers(formatted, submission):
 
 @shared_task(bind=True, throws=(ExpectedUserError,))
 def format_grade(self, submission_id, prompt, processing_task_id=None):
+    if already_succeeded(processing_task_id):
+        return {"status": states.SUCCESS, "submission_id": submission_id}
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
@@ -975,25 +979,31 @@ def format_grade(self, submission_id, prompt, processing_task_id=None):
         self.update_state(state="PROGRESS", meta={"step": "Formatting grade"})
         update_processing_task(processing_task_id, meta={"step": "Formatting grade"})
         ensure_task_not_cancelled(processing_task_id)
-        formatted_grade = ai_processor.formatted_grade(
-            submission.student,
-            prompt,
-            assignment_model=submission.assignment,
-            processing_task_id=processing_task_id,
-        )
+        # Feedback that fails, or that we cannot save, is not charged
+        # (owner, 2026-12-13; NFR-CRD-04).
+        with metered_unit(
+            processing_task_id=metered_task_id(processing_task_id),
+            reason="formatted feedback failed",
+        ):
+            formatted_grade = ai_processor.formatted_grade(
+                submission.student,
+                prompt,
+                assignment_model=submission.assignment,
+                processing_task_id=processing_task_id,
+            )
 
-        self.update_state(state="PROGRESS", meta={"step": "Saving formatted grade"})
-        update_processing_task(
-            processing_task_id, meta={"step": "Saving formatted grade"}
-        )
-        submission.formatted_grade = stamp_formatted_at(
-            _reconcile_formatted_grade_numbers(formatted_grade, submission)
-        )
-        # Only its own field (BE-I-04): this row was read before a slow AI
-        # call. A whole-row save would write the score and the label it
-        # read back over a grading that landed meanwhile.
-        with cancellable_final_save(processing_task_id):
-            submission.save(update_fields=["formatted_grade"])
+            self.update_state(state="PROGRESS", meta={"step": "Saving formatted grade"})
+            update_processing_task(
+                processing_task_id, meta={"step": "Saving formatted grade"}
+            )
+            submission.formatted_grade = stamp_formatted_at(
+                _reconcile_formatted_grade_numbers(formatted_grade, submission)
+            )
+            # Only its own field (BE-I-04): this row was read before a slow AI
+            # call. A whole-row save would write the score and the label it
+            # read back over a grading that landed meanwhile.
+            with cancellable_final_save(processing_task_id):
+                submission.save(update_fields=["formatted_grade"])
 
         self.update_state(
             state="PROGRESS", meta={"step": "Grade formatted successfully"}
@@ -1245,70 +1255,83 @@ FORMATTED_GRADE_SUPERSEDED = "Superseded by a newer grade; nothing written"
 def formatted_grade_async(
     submission_id, user_prompt, processing_task_id=None, result_stamp=None
 ):
+    if already_succeeded(processing_task_id):
+        return {"status": states.SUCCESS, "submission_id": submission_id}
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
             processing_task_id, meta={"step": "Formatting grade"}
         )
         submission = StudentSubmission.objects.get(id=submission_id)
-        formatted_grade = ai_processor.formatted_grade(
-            submission.student,
-            user_prompt,
-            assignment_model=submission.assignment,
-            processing_task_id=processing_task_id,
-        )
-        with cancellable_final_save(processing_task_id):
-            # The prompt was built from the grading result as it was when
-            # this task was queued, and the AI call takes seconds. If the
-            # row holds another result by now (a regrade, a teacher's
-            # manual grade), this wording is of a result that is gone:
-            # write nothing. The row lock holds a grade being saved at
-            # this moment back until this has written, or lets it finish
-            # first. A message with no stamp was queued before H-145 and
-            # writes as it always did.
-            #
-            # H-279: a task queued for a held re-grade carries the held
-            # result's stamp. While the result is held its wording goes into
-            # the held result, never over the released text; once approved
-            # the released stamp is that stamp, and it writes the row.
-            row = (
-                StudentSubmission.objects.select_for_update()
-                .only("graded_at", "regraded_at", "pending_result", "pending_graded_at")
-                .get(id=submission_id)
+        # Feedback that fails, or that we cannot save, is not charged
+        # (owner, 2026-12-13; NFR-CRD-04).
+        with metered_unit(
+            processing_task_id=metered_task_id(processing_task_id),
+            reason="formatted feedback failed",
+        ):
+            formatted_grade = ai_processor.formatted_grade(
+                submission.student,
+                user_prompt,
+                assignment_model=submission.assignment,
+                processing_task_id=processing_task_id,
             )
-            for_held = (
-                result_stamp is not None
-                and grading_result_stamp(row) != result_stamp
-                and row.pending_result is not None
-                and held_result_stamp(row) == result_stamp
-            )
-            superseded = (
-                result_stamp is not None
-                and not for_held
-                and grading_result_stamp(row) != result_stamp
-            )
-            if for_held:
-                submission.pending_result = row.pending_result
-                worded = stamp_formatted_at(
-                    _reconcile_formatted_grade_numbers(
-                        formatted_grade, held_view(submission)
+            with cancellable_final_save(processing_task_id):
+                # The prompt was built from the grading result as it was when
+                # this task was queued, and the AI call takes seconds. If the
+                # row holds another result by now (a regrade, a teacher's
+                # manual grade), this wording is of a result that is gone:
+                # write nothing. The row lock holds a grade being saved at
+                # this moment back until this has written, or lets it finish
+                # first. A message with no stamp was queued before H-145 and
+                # writes as it always did.
+                #
+                # H-279: a task queued for a held re-grade carries the held
+                # result's stamp. While the result is held its wording goes into
+                # the held result, never over the released text; once approved
+                # the released stamp is that stamp, and it writes the row.
+                row = (
+                    StudentSubmission.objects.select_for_update()
+                    .only(
+                        "graded_at",
+                        "regraded_at",
+                        "pending_result",
+                        "pending_graded_at",
                     )
+                    .get(id=submission_id)
                 )
-                row.pending_result = {
-                    **row.pending_result,
-                    "formatted_grade": str(worded),
-                }
-                row.save(update_fields=["pending_result"])
-            elif not superseded:
-                # The numbers as the row holds them now, under the lock: a
-                # held result approved during the AI call is this result.
-                submission.refresh_from_db(
-                    fields=["score", "score_percentage", "max_points", "feedback"]
+                for_held = (
+                    result_stamp is not None
+                    and grading_result_stamp(row) != result_stamp
+                    and row.pending_result is not None
+                    and held_result_stamp(row) == result_stamp
                 )
-                submission.formatted_grade = stamp_formatted_at(
-                    _reconcile_formatted_grade_numbers(formatted_grade, submission)
+                superseded = (
+                    result_stamp is not None
+                    and not for_held
+                    and grading_result_stamp(row) != result_stamp
                 )
-                submission.save(update_fields=["formatted_grade"])
+                if for_held:
+                    submission.pending_result = row.pending_result
+                    worded = stamp_formatted_at(
+                        _reconcile_formatted_grade_numbers(
+                            formatted_grade, held_view(submission)
+                        )
+                    )
+                    row.pending_result = {
+                        **row.pending_result,
+                        "formatted_grade": str(worded),
+                    }
+                    row.save(update_fields=["pending_result"])
+                elif not superseded:
+                    # The numbers as the row holds them now, under the lock: a
+                    # held result approved during the AI call is this result.
+                    submission.refresh_from_db(
+                        fields=["score", "score_percentage", "max_points", "feedback"]
+                    )
+                    submission.formatted_grade = stamp_formatted_at(
+                        _reconcile_formatted_grade_numbers(formatted_grade, submission)
+                    )
+                    submission.save(update_fields=["formatted_grade"])
 
         if superseded:
             mark_processing_task_success(

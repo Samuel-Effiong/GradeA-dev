@@ -369,6 +369,8 @@ class WiringTests(TestCase):
         "students/services.py": 3,
         "assignments/file_uploads.py": 1,
         "assignments/views.py": 1,  # assignment generation, the whole request
+        "assignments/tasks.py": 2,  # formatted feedback
+        "classrooms/tasks.py": 1,  # student summary
         "dashboard/tasks.py": 2,  # weekly email narratives
     }
 
