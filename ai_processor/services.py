@@ -1694,30 +1694,31 @@ Do not include any explanatory text before or after the JSON
             for attempt in range(3):
                 ensure_task_not_cancelled(processing_task_id)
                 try:
-                    response = self.execute_graded_task(
-                        prompt_version=ASSIGNMENT_EXTRACTION_PROMPT.version,
-                        user=user,
-                        feature="Assignment Extraction",
-                        task_type="extract_assignment",
-                        system_prompt=ASSIGNMENT_EXTRACTION_PROMPT,
-                        user_prompt=chunk_content,
-                        processing_task_id=processing_task_id,
-                    )
-                    raw = response.choices[0].message.content
+                    with _uncharged_if_it_fails("assignment extraction try failed"):
+                        response = self.execute_graded_task(
+                            prompt_version=ASSIGNMENT_EXTRACTION_PROMPT.version,
+                            user=user,
+                            feature="Assignment Extraction",
+                            task_type="extract_assignment",
+                            system_prompt=ASSIGNMENT_EXTRACTION_PROMPT,
+                            user_prompt=chunk_content,
+                            processing_task_id=processing_task_id,
+                        )
+                        raw = response.choices[0].message.content
 
-                    # Strip markdown fences in case the model wraps output
-                    raw = raw.strip()
+                        # Strip markdown fences in case the model wraps output
+                        raw = raw.strip()
 
-                    if raw.startswith("```json"):
-                        raw = raw[7:]
-                    elif raw.startswith("```"):
-                        raw = raw[3:]
-                    if raw.endswith("```"):
-                        raw = raw[:-3]
+                        if raw.startswith("```json"):
+                            raw = raw[7:]
+                        elif raw.startswith("```"):
+                            raw = raw[3:]
+                        if raw.endswith("```"):
+                            raw = raw[:-3]
 
-                    raw = raw.strip()
+                        raw = raw.strip()
 
-                    chunk_result = json.loads(raw)
+                        chunk_result = json.loads(raw)
                     break
                 except (AIFeatureNotAvailableError, InsufficientCreditsError):
                     # Deterministic access/credit denial - never resolved
@@ -2020,12 +2021,18 @@ Do not include any explanatory text before or after the JSON
         for attempt in range(max_retries):
             ensure_task_not_cancelled(processing_task_id)
             try:
-                return self.extract_assignment_image(
-                    user,
-                    content,
-                    upload=upload,
-                    processing_task_id=processing_task_id,
-                )
+                # Typed text only: uploads keep today's charging for now.
+                with (
+                    contextlib.nullcontext()
+                    if upload
+                    else _uncharged_if_it_fails("assignment extraction try failed")
+                ):
+                    return self.extract_assignment_image(
+                        user,
+                        content,
+                        upload=upload,
+                        processing_task_id=processing_task_id,
+                    )
             except (AIFeatureNotAvailableError, InsufficientCreditsError):
                 raise
             except Exception as e:

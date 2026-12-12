@@ -268,6 +268,8 @@ def extract_assignment_background_task(
     keep_existing_title=True,
     processing_task_id=None,
 ):
+    if already_succeeded(processing_task_id):
+        return {"status": states.SUCCESS, "assignment_id": assignment_id}
     logger.info(
         "Assignment extraction started: user=%s assignment=%s keep_existing_title=%s",
         user_id,
@@ -353,6 +355,8 @@ def update_assignment_background_task(
     with new raw_input content. Non-AI fields (title, status, due_date, etc.)
     are saved synchronously in the view before this task fires.
     """
+    if already_succeeded(processing_task_id):
+        return {"status": states.SUCCESS, "assignment_id": assignment_id}
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
