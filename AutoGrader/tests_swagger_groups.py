@@ -27,6 +27,7 @@ APPROVED = {
     ("get", "/api/v1/health/beat"): "Health",
     ("get", "/api/v1/health/client"): "Health",
     ("post", "/api/v1/qa/time-travel"): "QA",
+    ("post", "/api/v1/qa/set-credits"): "QA",
     ("post", "/api/v1/waitlist"): "Waitlist",
 }
 

@@ -18,6 +18,7 @@ from .qa_console import (
     qa_console_runs_list,
     qa_console_state,
 )
+from .qa_set_credits import QASetCreditsView
 from .qa_time_travel import BillingTimeTravelView
 from .views import (
     BetaAnalyticViewSet,
@@ -86,6 +87,7 @@ urlpatterns = router.urls + [
     path("stripe/webhooks", stripe_webhook, name="stripe-webhook"),
     path("stripe/webhooks/thin", thin_webhook, name="stripe-webhook-thin"),
     path("qa/time-travel", BillingTimeTravelView.as_view(), name="qa-time-travel"),
+    path("qa/set-credits", QASetCreditsView.as_view(), name="qa-set-credits"),
     path("qa/console", qa_console_page, name="qa-console"),
     path("qa/console/state", qa_console_state, name="qa-console-state"),
     path(
