@@ -762,6 +762,17 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "Try again. If it keeps happening, contact support and quote the " "reference.",
         retryable=True,
     ),
+    # Owner 2026-12-12, approved word for word: "Create with AI" got no
+    # usable assignment (an empty, broken or cut-off reply, or too many tool
+    # rounds). Not retryable as-is: the same prompt has already had its
+    # tries. Raise it only where no charge is left standing.
+    ReasonCode.ASSIGNMENT_GENERATION_FAILED: ReasonSpec(
+        ErrorClass.MODEL,
+        status.HTTP_502_BAD_GATEWAY,
+        "The AI didn't return an assignment. You weren't charged.",
+        "Change your request, then try again.",
+        retryable=False,
+    ),
     # Epic C1 tags (plan 11 D6). No remediation: each message already says
     # what to do (SM ruling 3). TAG_NAME_TAKEN names the existing tag's type
     # label and its stored spelling, not what the requester typed.

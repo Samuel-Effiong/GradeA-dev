@@ -77,7 +77,7 @@ HTTP 413
 | `USER` | The user can fix it: a wrong file, a missing name, no credits. |
 | `VALIDATION` | Something needed is not set up yet, such as an assignment with no marking guide. |
 | `PROVIDER` | An outside service, such as the AI service, failed. Usually worth trying again. |
-| `MODEL` | The AI answered but its answer could not be used. No user-facing code uses this today. |
+| `MODEL` | The AI answered but its answer could not be used, as in `ASSIGNMENT_GENERATION_FAILED`. |
 | `SYSTEM` | A fault on our side. Used for a batch item that failed with no reason code. |
 
 ### A successful response, for comparison
@@ -395,6 +395,18 @@ HTTP 400 · USER · Not retryable
 | What to do | Save it again to retry. |
 | Params | none |
 | Returned by | Whole request: `PATCH assignments/{id}` and `PATCH assignments/{id}/update-async` asking for `PUBLISHED` on an assignment with no questions and no `raw_input` to process. |
+
+#### `ASSIGNMENT_GENERATION_FAILED`
+
+HTTP 502 · MODEL · Not retryable
+
+| Field | Detail |
+|----|----|
+| Message | The AI didn't return an assignment. You weren't charged. |
+| What to do | Change your request, then try again. |
+| Params | none |
+| Returned by | Whole request: `POST assignments/generate/{course_id}`, when the AI's reply was empty, broken or cut off. |
+| Notes | The server has already tried up to 3 times, so don't send the same prompt again automatically. The teacher's message stays in the session, but no reply or draft is saved. A timeout or a fault at the AI service still answers `500` with no reason code. |
 
 #### `OVERAGE_CAP_EXCEEDED`
 

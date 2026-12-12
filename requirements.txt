@@ -32,7 +32,7 @@ cssselect2==0.9.0
 defusedxml==0.7.1
 distro==1.9.0
 dj-database-url==3.0.1
-Django==5.2.17
+Django==5.2.20
 django-anymail==13.1
 django-celery-beat==2.8.1
 django-cloudinary-storage==0.3.0

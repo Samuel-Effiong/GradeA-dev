@@ -283,6 +283,11 @@ class ReasonCode(models.TextChoices):
         "ASSIGNMENT_EXTRACTION_FAILED",
         "Assignment extraction failed",
     )
+    # Owner 2026-12-12: AI generation gave no usable assignment.
+    ASSIGNMENT_GENERATION_FAILED = (
+        "ASSIGNMENT_GENERATION_FAILED",
+        "Assignment generation failed",
+    )
     REGRADE_AWAITING_APPROVAL = (
         "REGRADE_AWAITING_APPROVAL",
         "Re-grade waiting for approval",
