@@ -554,6 +554,34 @@ def lock_processing_task_for_final_save(processing_task_id, *, message=None):
     return task
 
 
+class TaskAlreadyFinishedError(Exception):
+    """Another delivery of the same task saved its work first."""
+
+
+def finish_saved_task(processing_task_id, meta):
+    """End a task as SUCCESS in the transaction that saves its work: call it
+    last there (owner, 2026-12-13). A cancel before it stops the save, and one
+    after it finds a finished task. Raises TaskCancelledError, or
+    TaskAlreadyFinishedError for a second delivery; both undo the save.
+
+    A row marked failed while this worker was still running (a status check
+    can do that) ends as finished too: the work is there."""
+    from billing.holds import note_saved_after_failure
+
+    task = lock_processing_task_for_final_save(processing_task_id)
+    if task and task.status == BackgroundTaskStatus.SUCCESS:
+        raise TaskAlreadyFinishedError()
+    if task and reopen_failed_task(task):
+        note_saved_after_failure()
+    update_processing_task(
+        processing_task_id,
+        status=BackgroundTaskStatus.SUCCESS,
+        meta=meta,
+        finished=True,
+        error="",
+    )
+
+
 @contextmanager
 def cancellable_final_save(processing_task_id, *, message=None):
     """

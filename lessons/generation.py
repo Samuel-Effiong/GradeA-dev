@@ -33,6 +33,7 @@ from django.db import transaction
 
 from ai_processor.fence import neutralize_markers
 from ai_processor.services import PROMPT_DIR, Prompt, ai_processor, prompt_version_of
+from AutoGrader.safe_logging import describe_error_for_log
 from billing.access_control import AIFeatureNotAvailableError
 from billing.errors import InsufficientCreditsError, is_individual_teacher
 from billing.estimates import (
@@ -46,8 +47,11 @@ from billing.holds import metered_unit
 from students.exceptions import TaskCancelledError
 from students.models import BackgroundTaskType
 from students.task_tracking import (
+    TaskAlreadyFinishedError,
+    already_succeeded,
     create_processing_task,
     ensure_task_not_cancelled,
+    finish_saved_task,
     mark_processing_task_cancelled,
     mark_processing_task_failure,
     mark_processing_task_started,
@@ -549,9 +553,16 @@ def to_document(answer, form):
 
 
 def run(processing_task_id):
-    """The task body: one call, one unit; the row says what happened."""
+    """The task body: one call, one unit; the row says what happened.
+
+    The lesson and the task's SUCCESS are one save (owner, 2026-12-13): a
+    cancel before it leaves no lesson, and one after it finds a finished
+    task. A second delivery makes nothing."""
     from students.models import BackgroundProcessingTask
 
+    if already_succeeded(processing_task_id):
+        return None
+    saved = False
     row = BackgroundProcessingTask.objects.select_related("requested_by").get(
         pk=processing_task_id
     )
@@ -586,24 +597,42 @@ def run(processing_task_id):
                 if department_id
                 else None
             )
-            lesson = service.create_lesson(
-                user,
-                title=title,
-                content=document,
-                source=LessonSource.AI_GENERATED,
-                owner=owner,
-                grade_level=form["grade_level"],
-                ai_job=getattr(unit, "job", None),
-            )
+            with transaction.atomic():
+                lesson = service.create_lesson(
+                    user,
+                    title=title,
+                    content=document,
+                    source=LessonSource.AI_GENERATED,
+                    owner=owner,
+                    grade_level=form["grade_level"],
+                    ai_job=getattr(unit, "job", None),
+                )
+                finish_saved_task(processing_task_id, {"lesson_id": str(lesson.pk)})
+            saved = True
+        # It already says SUCCESS: this returns a hold no AI call used, once
+        # the charge has settled.
+        mark_processing_task_success(processing_task_id)
     except TaskCancelledError:
         mark_processing_task_cancelled(processing_task_id)
         raise
+    except TaskAlreadyFinishedError:
+        logger.info("Lesson generation %s: already made", processing_task_id)
+        return None
     except (InsufficientCreditsError, AIFeatureNotAvailableError) as exc:
         # A refusal keeps its own coded sentence (nothing ran, or the hold
         # was returned): the existing credit and plan messages.
         mark_processing_task_failure(processing_task_id, exc)
         raise
     except Exception as exc:
+        if saved:
+            # The lesson is saved and the task finished: what went wrong after
+            # that is ours to look at, not a failed lesson.
+            logger.error(
+                "Lesson generation %s: an error after its lesson was saved: %s",
+                processing_task_id,
+                describe_error_for_log(exc),
+            )
+            raise
         # Q13 A2: whatever else went wrong (the reply, the provider, the
         # save), no lesson was made and nothing was charged: W9 alone.
         logger.warning(
@@ -618,8 +647,4 @@ def run(processing_task_id):
             fallback_message=wording.GENERATION_FAILED,
         )
         raise
-    mark_processing_task_success(
-        processing_task_id,
-        meta={"lesson_id": str(lesson.pk)},
-    )
     return lesson
