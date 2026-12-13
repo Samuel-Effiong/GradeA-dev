@@ -403,10 +403,10 @@ HTTP 409 · USER · Not retryable
 | Field | Detail |
 |----|----|
 | Message | We're still working on an assignment with this title and text. |
-| Remediation | Wait for it to finish, or change the title. |
-| `params` | `task_id`: the task that is processing it. Sent only to the teacher who started it, so it can be missing. |
+| What to do | Wait for it to finish, or change the title. |
+| Params | `task_id`: the task that is processing it. Sent only to the teacher who started it, so it can be missing. |
 | When | A typed create repeats the course, title and text of one that is still processing. Nothing is processed or charged. |
-| Returned by | `POST assignments` and `POST assignments/create-async`. |
+| Returned by | Whole request: `POST assignments` and `POST assignments/create-async`. |
 
 #### `ASSIGNMENT_GENERATION_FAILED`
 

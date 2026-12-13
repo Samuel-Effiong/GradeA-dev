@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.db import connection, transaction
-from django.test import SimpleTestCase, TransactionTestCase
+from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -141,6 +141,11 @@ class WhileProcessing(PendingBase):
         self.assertEqual(reply.data["status"], "DRAFT")
         self.assertEqual(reply.data["requested_status"], "PUBLISHED")
         self.assertIsNotNone(reply.data["created_at"])
+
+    @override_settings(TAGS_ENABLED=True)
+    def test_it_has_no_tags_yet(self):
+        body, _ = self.create()
+        self.assertEqual(self.detail(body["assignment_id"]).data["tags"], [])
 
     def test_every_other_action_on_it_is_a_404(self):
         body, _ = self.create()
