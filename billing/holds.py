@@ -768,19 +768,16 @@ def _sweep_item(item_pk, job_pk, cutoff, force=False):
             BackgroundTaskStatus.SUCCESS,
             BackgroundTaskStatus.CANCELLED,
         )
-        failure = (
-            {}
-            if ended
-            else {
-                "status": BackgroundTaskStatus.FAILURE,
-                # Retryable; its existing text says no credits were charged.
-                "reason_code": ReasonCode.PROVIDER_FAILURE,
-                "finished_at": timezone.now(),
-            }
-        )
         BackgroundProcessingTask.objects.filter(pk=item_pk).update(
-            released_credits=F("released_credits") + amount, **failure
+            released_credits=F("released_credits") + amount
         )
+        if not ended:
+            BackgroundProcessingTask.objects.filter(pk=item_pk).update(
+                status=BackgroundTaskStatus.FAILURE,
+                # Retryable; its existing text says no credits were charged.
+                reason_code=ReasonCode.PROVIDER_FAILURE,
+                finished_at=timezone.now(),
+            )
         # Counted either way: a batch closes once every paper is.
         succeeded = item_row.status == BackgroundTaskStatus.SUCCESS
         AIJob.objects.filter(pk=job_pk).update(
