@@ -33,20 +33,48 @@ from .services import (
     remaining_student_attempts,
 )
 
+REVIEW_REASONS_HELP = (
+    "Why the submission needs a teacher's review, or null when there is no "
+    "reason. A list of objects, each with a `type` (extraction_flag, "
+    "answer_not_found, answers_unreadable or ai_reply_corrected), a `message` "
+    "to show the teacher, and a `level`: `assignment` for the whole paper, "
+    "`question` for one or more of its answers. The other keys depend on the "
+    "type. Always null for a student."
+)
+
 
 @extend_schema_field(OpenApiTypes.ANY)
 class TeacherReviewReasonsField(serializers.Field):
     """R1: `review_reasons` as a teacher is sent it - none of the second
     AI's entries (still on rows graded before R1, kept for the record), and
-    each reason about the upload with its `level`
+    each reason with its `message` and its `level`
     (students/review_state.py). Null when nothing is left."""
+
+    def __init__(self, **kwargs):
+        kwargs["read_only"] = True
+        kwargs.setdefault("help_text", REVIEW_REASONS_HELP)
+        super().__init__(**kwargs)
+
+    def to_representation(self, value):
+        return teacher_review_reasons(value)
+
+
+@extend_schema_field(OpenApiTypes.ANY)
+class TeacherPendingResultField(serializers.Field):
+    """H-279: the held re-grade as a teacher is sent it: as stored, its own
+    `review_reasons` in the shape of the submission's."""
 
     def __init__(self, **kwargs):
         kwargs["read_only"] = True
         super().__init__(**kwargs)
 
     def to_representation(self, value):
-        return teacher_review_reasons(value)
+        if not isinstance(value, dict) or "review_reasons" not in value:
+            return value
+        return {
+            **value,
+            "review_reasons": teacher_review_reasons(value["review_reasons"]),
+        }
 
 
 class SubmissionFlagsMixin(serializers.Serializer):
@@ -407,6 +435,7 @@ class StudentSubmissionDetailSerializer(
     manual_override = serializers.SerializerMethodField()
     feedback_out_of_date = serializers.SerializerMethodField()
     review_reasons = TeacherReviewReasonsField()
+    pending_result = TeacherPendingResultField()
 
     class Meta:
         model = StudentSubmission

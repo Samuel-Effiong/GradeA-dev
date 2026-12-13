@@ -12,15 +12,34 @@ our own checks (grading_eval, benchmark); its review entries, still on rows
 graded before R1, are neither ranked nor sent to a teacher.
 """
 
-from ai_processor.extraction_flags import ASSIGNMENT_LEVEL, LEVEL_OF, QUESTION_LEVEL
+from ai_processor.extraction_flags import (
+    ANSWER_NOT_FOUND,
+    ASSIGNMENT_LEVEL,
+    LEVEL_OF,
+    MESSAGES,
+    QUESTION_LEVEL,
+    READING_PROBLEM,
+)
 from ai_processor.extraction_flags import REVIEW_REASON_TYPE as EXTRACTION_FLAG
 from ai_processor.extraction_flags import TIER_OF as EXTRACTION_FLAG_TIER
+from ai_processor.extraction_flags import flag_message
+from ai_processor.extraction_schemas import ILLEGIBLE
 
 ANSWER_NOT_FOUND_REASON = "answer_not_found"
 ANSWERS_UNREADABLE = "answers_unreadable"
 #: `left_out` of an answers_unreadable reason when nothing could be read.
 ALL_LEFT_OUT = "all"
 AI_REPLY_CORRECTED = "ai_reply_corrected"
+
+#: What a teacher reads for a reason about the paper (owner, 2026-12-13).
+#: A reason about one question uses its upload flag's sentence
+#: (ai_processor/extraction_flags.py). Added when a reason is sent, never
+#: stored, so papers graded earlier have them too.
+SOME_ANSWERS_UNREADABLE_MESSAGE = "Some answers on this paper couldn't be read."
+ALL_ANSWERS_UNREADABLE_MESSAGE = "The answers on this paper couldn't be read."
+AI_REPLY_CORRECTED_MESSAGE = (
+    "The AI's marking had an error that we corrected. Please check this grade."
+)
 
 #: The reasons the second AI used to file (before R1). Kept on old rows for
 #: the record; they rank nothing and a teacher is not sent them.
@@ -114,9 +133,9 @@ def in_queue(reasons):
 
 
 def reason_level(reason):
-    """The level of one reason about the upload, as its flag says it: the
-    paper ("assignment") or one question ("question"); None for a reason
-    that is about neither."""
+    """The level of one reason, as an upload flag says it: the paper
+    ("assignment") or one question ("question"); None for a type or a kind
+    this code does not know."""
     kind = reason.get("type")
     if kind == EXTRACTION_FLAG:
         return LEVEL_OF.get(reason.get("kind"))
@@ -129,13 +148,47 @@ def reason_level(reason):
         )
     if kind == ANSWER_NOT_FOUND_REASON:
         return QUESTION_LEVEL
+    if kind == AI_REPLY_CORRECTED:
+        # Its sentence is about the grade as a whole.
+        return ASSIGNMENT_LEVEL
+    return None
+
+
+def reason_message(reason):
+    """The sentence of one reason: the one stored with it, else its type's.
+    None for a type or a kind this code does not know."""
+    stored = reason.get("message")
+    # A flag stored before a missing number was handled says "Question None".
+    if (
+        isinstance(stored, str)
+        and stored.strip()
+        and not stored.startswith("Question None:")
+    ):
+        return stored
+    kind = reason.get("type")
+    number = reason.get("question_number")
+    if kind == EXTRACTION_FLAG:
+        flag = reason.get("kind")
+        return flag_message(flag, number) if flag in MESSAGES else None
+    if kind == ANSWER_NOT_FOUND_REASON:
+        illegible = reason.get("answer_status") == ILLEGIBLE
+        return flag_message(READING_PROBLEM if illegible else ANSWER_NOT_FOUND, number)
+    if kind == ANSWERS_UNREADABLE:
+        return (
+            ALL_ANSWERS_UNREADABLE_MESSAGE
+            if reason.get("left_out") == ALL_LEFT_OUT
+            else SOME_ANSWERS_UNREADABLE_MESSAGE
+        )
+    if kind == AI_REPLY_CORRECTED:
+        return AI_REPLY_CORRECTED_MESSAGE
     return None
 
 
 def teacher_review_reasons(reasons):
     """The reasons as a teacher is sent them: without the second AI's
-    (R1), each one about the upload carrying its level. None when nothing
-    is left. The stored list is not changed.
+    (R1), each with its message and its level. None when nothing is left.
+    The stored list is not changed. A type this code does not know is sent
+    as it is.
 
     A teacher's resolution ({"resolved", "by", "at"}) is kept in the same
     stored list for grading_eval. It is a record, not a reason, and has no
@@ -148,8 +201,10 @@ def teacher_review_reasons(reasons):
         kind = reason.get("type") if isinstance(reason, dict) else None
         if not kind or kind in DISAGREEMENT_REASON_TYPES:
             continue
-        level = reason_level(reason)
-        sent.append(reason if level is None else {**reason, "level": level})
+        added = {"message": reason_message(reason), "level": reason_level(reason)}
+        sent.append(
+            {**reason, **{k: value for k, value in added.items() if value is not None}}
+        )
     return sent or None
 
 
