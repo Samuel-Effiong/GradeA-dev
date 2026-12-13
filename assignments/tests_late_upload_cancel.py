@@ -177,6 +177,22 @@ class LateCancelTests(_Base):
         self.assertIn(FINISHED, answers[0]["message"])
         self.revoke.assert_not_called()
 
+    def test_the_course_subject_is_still_added_and_survives_the_cancel(self):
+        from tags import services
+        from tags.models import AssignmentTag, TagType
+
+        tag, _ = services.get_or_create_tag(self.teacher, TagType.SUBJECT, "Biology")
+        self.course.subject_tag = tag
+        self.course.save()
+        with override_settings(TAGS_ENABLED=True):
+            (row,) = self.send("a.png")
+            with self.after_the_save(lambda: self.cancel(row)):
+                self.assertIsNone(self.work())
+            self.assertIsNone(self.work())  # a redelivery adds nothing
+        made = self.assert_kept(row)
+        link = AssignmentTag.objects.get()
+        self.assertEqual((link.assignment_id, link.tag_id), (made.pk, tag.pk))
+
     def test_a_cancel_that_waits_for_the_save_is_told_it_finished(self):
         # Two connections: the request has read the row as still running, then
         # waits for the lock the save holds.
