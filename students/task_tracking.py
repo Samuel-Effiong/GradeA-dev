@@ -618,29 +618,25 @@ def cleanup_cancelled_task_artifacts(processing_task):
     return assignment_id
 
 
+class _JobChanged(Exception):
+    """The task's credit job changed before its row was locked."""
+
+    def __init__(self, job_id):
+        super().__init__("the task's credit job changed")
+        self.job_id = job_id
+
+
 def cancel_processing_task(processing_task):
-    with transaction.atomic():
-        processing_task = BackgroundProcessingTask.objects.select_for_update().get(
-            id=processing_task.id
-        )
-
-        if processing_task.status in TERMINAL_TASK_STATUSES:
-            return processing_task
-
-        now = timezone.now()
-        update_fields = ["status", "cancel_requested_at", "updated_at"]
-        processing_task.status = BackgroundTaskStatus.CANCELLED
-        processing_task.cancel_requested_at = now
-
-        if not processing_task.finished_at:
-            processing_task.finished_at = now
-            update_fields.append("finished_at")
-
-        processing_task.save(update_fields=update_fields)
-        _drop_pending_assignment(processing_task)
-        cleanup_cancelled_task_artifacts(processing_task)
-        _release_unused_hold(processing_task)
-        _close_cancelled_queue(processing_task)
+    task_id, job_id = processing_task.id, processing_task.job_id
+    while True:
+        try:
+            processing_task, cancelled = _cancel_locked(task_id, job_id)
+            break
+        except _JobChanged as changed:
+            # Its locks went with its transaction: again, with the new job.
+            job_id = changed.job_id
+    if not cancelled:
+        return processing_task
 
     if processing_task.celery_task_id:
         # The revoke is an accelerator, not the cancellation itself: the
@@ -667,6 +663,41 @@ def cancel_processing_task(processing_task):
             )
 
     return processing_task
+
+
+def _cancel_locked(task_id, job_id):
+    """Cancel the task in one transaction: (the task, whether this call
+    cancelled it). Billing's lock order, so a cancel and the worker's charge
+    wait for each other instead of deadlocking: the wallet of the task's
+    job, then the task row. `job_id` is the job the caller read."""
+    from billing.batch_queue import lock_wallet_before_item
+
+    with transaction.atomic():
+        lock_wallet_before_item(job_id)
+        processing_task = BackgroundProcessingTask.objects.select_for_update().get(
+            id=task_id
+        )
+        if processing_task.job_id != job_id:
+            raise _JobChanged(processing_task.job_id)
+
+        if processing_task.status in TERMINAL_TASK_STATUSES:
+            return processing_task, False
+
+        now = timezone.now()
+        update_fields = ["status", "cancel_requested_at", "updated_at"]
+        processing_task.status = BackgroundTaskStatus.CANCELLED
+        processing_task.cancel_requested_at = now
+
+        if not processing_task.finished_at:
+            processing_task.finished_at = now
+            update_fields.append("finished_at")
+
+        processing_task.save(update_fields=update_fields)
+        _drop_pending_assignment(processing_task)
+        cleanup_cancelled_task_artifacts(processing_task)
+        _release_unused_hold(processing_task)
+        _close_cancelled_queue(processing_task)
+    return processing_task, True
 
 
 def normalize_processing_task_status(processing_task):

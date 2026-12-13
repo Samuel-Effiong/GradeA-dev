@@ -218,6 +218,13 @@ def _lock_wallet_of(job):
     return None
 
 
+def lock_wallets_of(*wallet_ids):
+    """Lock these wallets, always in the same order, for a caller that is
+    about to lock a task row and then move credits."""
+    wallets = CreditWallet.objects.select_for_update(of=("self",))
+    list(wallets.filter(pk__in=[pk for pk in wallet_ids if pk]).order_by("pk"))
+
+
 def _refuse_walletless(job):
     """No provider call and no successor on a job whose wallet was deleted:
     the existing late-message error, which names no wallet (NOTES §21n)."""
