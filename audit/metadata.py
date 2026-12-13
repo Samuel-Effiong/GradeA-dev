@@ -37,6 +37,8 @@ ALLOWED_KEYS = frozenset(
         # C3: links removed with a lesson's LESSON tags; tags a copy dropped
         "tag_links_removed",
         "lesson_tags_dropped",
+        # A course's subject added by the app, not by the teacher (true)
+        "automatic",
         "succeeded_count",
         "failed_count",
         "skipped_count",
@@ -410,7 +412,9 @@ METADATA_ALLOWLIST = {
     AuditAction.TAG_RENAME: frozenset({"tag_type"}),
     AuditAction.TAG_DELETE: frozenset({"tag_type", "affected_count"}),
     AuditAction.TAG_MERGE: frozenset({"tag_type", "affected_count", "kept_tag_id"}),
-    AuditAction.ASSIGNMENT_TAGS_SET: frozenset({"course_id"}),
+    # `automatic` (owner 2026-12-13): true when the app added the course's
+    # subject to a new assignment, not the teacher by hand.
+    AuditAction.ASSIGNMENT_TAGS_SET: frozenset({"course_id", "automatic"}),
     AuditAction.ROSTER_CHANGE: frozenset(
         {
             "course_id",

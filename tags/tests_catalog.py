@@ -91,7 +91,8 @@ class AuditRegistryTest(SimpleTestCase):
         self.assertEqual(
             METADATA_ALLOWLIST[AuditAction.TAG_DELETE], {"tag_type", "affected_count"}
         )
-        self.assertEqual(METADATA_ALLOWLIST[tags_set()], {"course_id"})
+        # `automatic`: the app added the course's subject (2026-12-13).
+        self.assertEqual(METADATA_ALLOWLIST[tags_set()], {"course_id", "automatic"})
         self.assertEqual(BEFORE_AFTER_ALLOWLIST[tags_set()], {"tag_ids"})
         self.assertTrue({"tag_type", "affected_count", "tag_ids"} <= ALLOWED_KEYS)
 

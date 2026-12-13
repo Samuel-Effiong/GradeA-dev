@@ -29,6 +29,7 @@ Races (plan 11 §5.3, Gate 3):
   refused (TAG_CHANGED_SINCE_CHECK). A link to a deleted tag can't happen.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass
 
@@ -42,9 +43,12 @@ from audit.emitter import emit
 from audit.enums import AuditAction
 from AutoGrader.reason_codes import CodedError
 from billing.zero_credit import register_zero_credit_operations, zero_credit_scope
+from classrooms.models import Course
 
 from .models import AssignmentTag, LinkSource, OwnerType, Tag, TagType
 from .normalize import clean_lesson_tag_name, clean_tag_name
+
+logger = logging.getLogger(__name__)
 
 #: Django's own wording, which H-296 rewords for the client as "We couldn't
 #: find that item. It may have been deleted." (users/exceptions.py): the same
@@ -147,6 +151,9 @@ def _move_links(old, kept):
             )
         shared.delete()
         model.objects.filter(tag_id=old.pk).update(tag_id=kept.pk)
+    # Not links, so never counted: the courses whose subject is `old`. Before
+    # `old` is deleted, or SET_NULL would empty them.
+    Course.objects.filter(subject_tag_id=old.pk).update(subject_tag_id=kept.pk)
 
 
 # --- scopes, events and refusals ----------------------------------------------
@@ -443,11 +450,13 @@ def _refresh_assignment_lists(*, tag_id=None, course_ids=None):
 
 
 def _course_ids(tag_id):
-    return list(
-        AssignmentTag.objects.filter(tag_id=tag_id)
-        .values_list("assignment__course_id", flat=True)
-        .distinct()
+    """The courses whose cached pages show the tag: on one of their
+    assignments, or as their subject."""
+    carrying = AssignmentTag.objects.filter(tag_id=tag_id).values_list(
+        "assignment__course_id", flat=True
     )
+    using = Course.objects.filter(subject_tag_id=tag_id).order_by()
+    return list(carrying.union(using.values_list("pk", flat=True)))
 
 
 def rename_tag(tag, name, *, actor=None):
@@ -680,6 +689,61 @@ def course_subject(course):
     ):
         return None
     return tag
+
+
+def add_course_subject(assignment_id):
+    """Add the course's subject to an assignment just created in it
+    (tags.signals calls this once, after the create has committed).
+
+    The assignment is saved by now, so nothing here may fail it: an error is
+    logged, with ids only. The subject is the course's now, not the one it had
+    when the work began. Nothing is added when the assignment already carries
+    it, or is full, or the tag was deleted or merged away a moment ago."""
+    try:
+        with transaction.atomic():
+            _add_course_subject(assignment_id)
+    except Exception as exc:
+        logger.error(
+            "The course's subject was not added to assignment %s (%s)",
+            assignment_id,
+            type(exc).__name__,
+        )
+
+
+def _add_course_subject(assignment_id):
+    with zero_credit_scope("tag.course_subject"):
+        course = (
+            Course.objects.select_related("teacher")
+            .filter(assignments=assignment_id, subject_tag__isnull=False)
+            .first()
+        )
+        if course is None:
+            return
+        # The same order as set_assignment_tags: the assignment, then the tag.
+        Assignment.objects.select_for_update().filter(pk=assignment_id).exists()
+        tag = lock_course_subject(course.teacher, course.subject_tag_id)
+        if tag is None:
+            return
+        current = set(
+            AssignmentTag.objects.filter(assignment_id=assignment_id).values_list(
+                "tag_id", flat=True
+            )
+        )
+        if tag.pk in current or len(current) >= MAX_TAGS_PER_ASSIGNMENT:
+            return
+        AssignmentTag.objects.create(
+            assignment_id=assignment_id, tag=tag, source=LinkSource.USER
+        )
+    emit(
+        AuditAction.ASSIGNMENT_TAGS_SET,
+        actor=course.teacher,
+        target_type="Assignment",
+        target_id=assignment_id,
+        before={"tag_ids": sorted(str(i) for i in current)},
+        after={"tag_ids": sorted(str(i) for i in {*current, tag.pk})},
+        metadata={"course_id": str(course.pk), "automatic": True},
+    )
+    _refresh_assignment_lists(course_ids=[course.pk])
 
 
 def resolve_in_scope(tag, owner, *, actor=None):

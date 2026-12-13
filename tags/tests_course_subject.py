@@ -291,7 +291,7 @@ class HookTests(TestCase):
     def test_one_automatic_event_and_a_chosen_link(self):
         made = self.make()
         event = AuditEvent.objects.get(action="ASSIGNMENT_TAGS_SET")
-        self.assertEqual(event.target_id, str(made.pk))
+        self.assertEqual(str(event.target_id), str(made.pk))
         self.assertEqual(str(event.actor_id), str(self.teacher.pk))
         self.assertEqual(
             event.metadata, {"course_id": str(self.course.pk), "automatic": True}
