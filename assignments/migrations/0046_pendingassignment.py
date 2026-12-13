@@ -23,7 +23,9 @@ class Migration(migrations.Migration):
     dependencies = [
         ("assignments", "0045_generation_session_reference_lesson"),
         ("classrooms", "0020_go_live_run"),
-        ("students", "0050_lesson_generation_task_type"),
+        # The task table only, not the latest students migration: tests (and a
+        # rollback) move students back while assignments stays.
+        ("students", "0017_backgroundprocessingtask"),
     ]
 
     operations = [
