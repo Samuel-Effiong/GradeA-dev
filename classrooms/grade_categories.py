@@ -223,6 +223,23 @@ def recalculate_course(course_id, *, source="recalculation", student_ids=None):
     return changed
 
 
+def recalculate_after_move(old_course_id, new_course_id):
+    """An assignment moved: recompute both courses, once each, as soon as the
+    move has committed (at once when it is not in a transaction).
+
+    Not inside the move's transaction. Its commit needs the new course's row
+    (the foreign key), and `set_course_categories` locks that row and then
+    the course's grades: a move already holding those grades would deadlock
+    with it. Each course is its own transaction, so two opposite moves never
+    hold one course's grades while waiting for the other's."""
+
+    def recalculate():
+        for course_id in (old_course_id, new_course_id):
+            recalculate_course(course_id, source="assignment")
+
+    transaction.on_commit(recalculate)
+
+
 # --- excused work (FR-E-08) --------------------------------------------------
 
 
