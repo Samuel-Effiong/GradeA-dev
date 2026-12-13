@@ -72,6 +72,14 @@ def _all_subclasses(cls):
         yield from _all_subclasses(sub)
 
 
+def _local_to_a_test(cls):
+    """Defined inside a test's function. It can't be pickled, and it stays in
+    __subclasses__() until it is garbage collected, so whether this module saw
+    one depended on the order of the tests. One inside an app function counts."""
+    in_tests = any(part.startswith("test") for part in cls.__module__.split("."))
+    return in_tests and "<locals>" in cls.__qualname__
+
+
 def coded_classes():
     for config in apps.get_app_configs():
         for module in ("exceptions", "errors", "uploads"):
@@ -84,6 +92,7 @@ def coded_classes():
             cls
             for cls in _all_subclasses(CodedError)
             if getattr(cls, "reason_code", None) in REASON_CODES
+            and not _local_to_a_test(cls)
         },
         key=lambda cls: cls.__qualname__,
     )
@@ -144,6 +153,24 @@ class CodedErrorSerializationTests(SimpleTestCase):
             "DefinedOnlyHere",
         ):
             self.assertIn(expected, names)
+
+    def test_reflection_skips_only_a_class_local_to_a_test(self):
+        # Plain classes, not CodedErrors: a real one would stay in
+        # __subclasses__() and reach the tests below.
+        def local_class(module):
+            return type(
+                "Local",
+                (),
+                {
+                    "__module__": module,
+                    "__qualname__": "somewhere.<locals>.Local",
+                    "reason_code": ReasonCode.RUBRIC_MISSING,
+                },
+            )
+
+        in_a_test, in_an_app = local_class(__name__), local_class("students.exceptions")
+        with patch(f"{__name__}._all_subclasses", return_value=[in_a_test, in_an_app]):
+            self.assertEqual(coded_classes(), [in_an_app])
 
     def test_pickle_at_every_protocol_and_copy(self):
         for cls in coded_classes():
