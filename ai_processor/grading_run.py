@@ -89,6 +89,8 @@ def audit_model_name(model):
 class GradingRun:
     config: GradingConfig
     prompt_version: str
+    #: A re-grade: the saved marks are not read. Fresh marks are still saved.
+    marks_afresh: bool = False
     #: The model of each freshly marked answer, one item per answer; None
     #: for a model the provider did not name.
     fresh_answers: list = field(default_factory=list)
@@ -100,13 +102,14 @@ class GradingRun:
     second_opinions: list = field(default_factory=list)
 
     @classmethod
-    def start(cls):
+    def start(cls, marks_afresh=False):
         # Local import: ai_processor.services imports this module.
         from ai_processor import services
 
         return cls(
             config=GradingConfig.read(),
             prompt_version=services.GRADING_ASSIGNMENT_PROMPT.version,
+            marks_afresh=marks_afresh,
         )
 
     # -- gathering ---------------------------------------------------------

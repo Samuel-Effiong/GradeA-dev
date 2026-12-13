@@ -4316,9 +4316,15 @@ Do not include any explanatory text before or after the JSON
         answer, which is the more useful behavior for consistency across
         students who all intended to be graded the same way.
 
+        A re-grade (`run.marks_afresh`) reuses nothing: a teacher who asks
+        for a paper to be graded again wants it marked, not the same marks
+        back (owner, 2026-12-13).
+
         Returns (cached_evaluations, remaining_questions, remaining_answers).
         """
         if not questions or not getattr(settings, "GRADING_ANSWER_CACHE_ENABLED", True):
+            return [], questions, answers
+        if run is not None and run.marks_afresh:
             return [], questions, answers
 
         answer_by_key = {

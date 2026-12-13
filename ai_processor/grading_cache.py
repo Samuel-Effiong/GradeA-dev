@@ -47,6 +47,9 @@ deployed environment, see AutoGrader/settings.py CACHES) with a TTL
 never becomes an unbounded store — just long enough to cover a
 grade-all run across a whole class.
 
+NOT READ on a re-grade (owner, 2026-12-13): a paper that already has a
+grade is marked afresh, and its new marks are saved over the old ones.
+
 Deliberately NOT used for: deterministic-tier evaluations (already exact
 by construction — caching them buys nothing), or second-opinion calls
 (those exist specifically to be an independent read; consulting a cache

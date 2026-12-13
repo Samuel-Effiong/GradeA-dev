@@ -778,8 +778,11 @@ def grade_engine(
 
     # Keep the in-memory instance in sync with the claim we just wrote, so
     # the pipeline's final full save can't clobber the claim fields with
-    # stale pre-claim values.
-    submission.refresh_from_db(fields=["grading_state", "grading_started_at"])
+    # stale pre-claim values. graded_at as it is now, not as it was loaded:
+    # it decides whether this run is a re-grade.
+    submission.refresh_from_db(
+        fields=["grading_state", "grading_started_at", "graded_at"]
+    )
 
     try:
         return _run_grading_pipeline(user, submission, processing_task_id, on_saved)
@@ -1041,7 +1044,8 @@ def _run_grading_pipeline(user, submission, processing_task_id, on_saved=None):
     # BE-I-04: ONE reading of the grading settings for this run, taken
     # here, above the grading service's retry loop, and handed down. The
     # same run then gives the label that is saved with the grade.
-    run = GradingRun.start()
+    # A paper that already has a grade is marked afresh (owner, 2026-12-13).
+    run = GradingRun.start(marks_afresh=submission.graded_at is not None)
 
     with metered_unit(
         processing_task_id=processing_task_id,
