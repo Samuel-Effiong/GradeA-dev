@@ -732,7 +732,14 @@ class PostGradingLockTaskReplayTest(TestCase):
             self.student,
             graded=False,
         )
-        mock_engine.side_effect = [TimeoutError("model timed out"), ungraded]
+
+        def engine(*args, on_saved, **kwargs):
+            if mock_engine.call_count == 1:
+                raise TimeoutError("model timed out")
+            on_saved(ungraded)
+            return ungraded
+
+        mock_engine.side_effect = engine
         tracked = BackgroundProcessingTask.objects.create(
             requested_by=self.student,
             task_type="answer_extraction",
