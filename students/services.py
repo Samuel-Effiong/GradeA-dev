@@ -1431,10 +1431,13 @@ def upload_answers_engine(
     processing_task_id=None,
     file_name=None,
     upload_outcome=None,
+    on_saved=None,
 ):
     """`file_name` names the file in a coded refusal (S6c). `upload_outcome`,
     when given, receives replaced_existing: whether this upload overwrote an
-    existing (ungraded) submission instead of creating one (F3)."""
+    existing (ungraded) submission instead of creating one (F3).
+    `on_saved(submission)` runs last in the transaction that saves the
+    answers: if it raises, they aren't saved."""
     assignment_context = answer_assignment_context(assignment)
 
     # Refuse BEFORE the billed extraction call when the student is already
@@ -1597,13 +1600,15 @@ def upload_answers_engine(
                                 *READING_LABEL_FIELDS,
                             ]
                         )
+                    if upload_outcome is not None:
+                        # F3: the overwrite of an existing ungraded submission
+                        # stays, but the item says it happened (informational,
+                        # never a failure).
+                        upload_outcome["replaced_existing"] = not created
+                    if on_saved is not None:
+                        on_saved(submission)
 
     if student_submission is not None:
-        if upload_outcome is not None:
-            # F3: the overwrite of an existing ungraded submission stays, but
-            # the item says it happened (informational, never a failure).
-            upload_outcome["replaced_existing"] = not created
-
         if created and request_user.user_type == UserTypes.STUDENT:
             notify_teacher_of_student_submission(submission)
 
