@@ -28,6 +28,7 @@ from collections import namedtuple
 from datetime import timedelta
 from functools import partial
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, F, OuterRef, Q, Sum
@@ -38,6 +39,7 @@ from audit import metrics as audit_metrics
 from audit.context import current_request_actor
 from audit.emitter import emit
 from audit.enums import AuditAction, ReasonCode
+from students.exceptions import TaskCancelledError
 from students.models import BackgroundProcessingTask, BackgroundTaskStatus
 
 from .errors import InsufficientCreditsError, is_individual_teacher
@@ -327,12 +329,21 @@ def ensure_call_fits(job, estimate, *, item=None, tally=0):
     """The pre-call fit check (plan §3.4): against the holder's own hold less
     what this unit already used. Reserves any shortfall; raises
     InsufficientCreditsError before the call if it cannot. Returns the
-    shortfall reserved (0 when the hold covers it)."""
+    shortfall reserved (0 when the hold covers it).
+
+    Refused for a cancelled row and for one whose hold was given back (a
+    cancel, the sweep): its item is already counted, so holding on it again
+    would count it twice (plan 08 §3.2, R4-1)."""
     with transaction.atomic():
         locked = _lock_wallet_of(job)
         if locked is None:
             raise _refuse_walletless(job)
         job_row, item_row = _lock_rows(job, item)
+        if item_row is not None:
+            if item_row.status == BackgroundTaskStatus.CANCELLED:
+                raise TaskCancelledError("Task cancelled by user.")
+            if item_row.hold_state == HoldState.RETURNED:
+                raise _late(f"task {item_row.pk}: its credit hold was returned")
         available = _left(job_row, item_row) - tally
         if estimate <= available:
             return 0
@@ -741,6 +752,19 @@ def single_sweep_window():
     return timedelta(seconds=_time_limit_seconds()) + _sweep_margin()
 
 
+def sweep_step(what, work):
+    """Run one row's or one step's part of the sweep. An error is logged
+    (ids and its type only) and the sweep goes on: one broken row must not
+    keep everyone else's credits. Returns None then."""
+    try:
+        return work()
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:
+        logger.error("Credit hold sweep: %s failed: %s", what, type(exc).__name__)
+        return None
+
+
 def _sweep_item(item_pk, job_pk, cutoff, force=False):
     job = AIJob.objects.get(pk=job_pk)
     with transaction.atomic():
@@ -778,12 +802,18 @@ def _sweep_item(item_pk, job_pk, cutoff, force=False):
                 reason_code=ReasonCode.PROVIDER_FAILURE,
                 finished_at=timezone.now(),
             )
-        # Counted either way: a batch closes once every paper is.
+        # Counted either way: a batch closes once every paper is. Not again
+        # for a row whose hold was already given back once, or in a job with
+        # every item counted: those rows only get their credits back.
+        counted = (
+            item_row.hold_drawn + item_row.released_credits > 0
+            or job_row.completed_items + job_row.failed_items >= job_row.total_items
+        )
         succeeded = item_row.status == BackgroundTaskStatus.SUCCESS
         AIJob.objects.filter(pk=job_pk).update(
             released_credits=F("released_credits") + amount,
-            completed_items=F("completed_items") + (1 if succeeded else 0),
-            failed_items=F("failed_items") + (0 if succeeded else 1),
+            completed_items=F("completed_items") + int(succeeded and not counted),
+            failed_items=F("failed_items") + int(not succeeded and not counted),
         )
         _audit(
             AuditAction.CREDIT_HOLD_SWEPT,
@@ -820,7 +850,10 @@ def sweep_stale_holds(now=None, *, force=False):
     candidates = list(held.exclude(Exists(settled)).values_list("pk", "job_id"))
     items_swept = credits_returned = 0
     for item_pk, job_pk in candidates:
-        amount = _sweep_item(item_pk, job_pk, cutoff, force=force)
+        amount = sweep_step(
+            f"item {item_pk}",
+            partial(_sweep_item, item_pk, job_pk, cutoff, force=force),
+        )
         if amount is not None:
             items_swept += 1
             credits_returned += amount
@@ -836,7 +869,9 @@ def sweep_stale_holds(now=None, *, force=False):
         Exists(BackgroundProcessingTask.objects.filter(job=OuterRef("pk")))
     ).exclude(Exists(SettlementRecord.objects.filter(job=OuterRef("pk"))))
     for job in list(stale_jobs):
-        returned = finish_job(job, AIJobStatus.FAILED)
+        returned = sweep_step(
+            f"job {job.pk}", partial(finish_job, job, AIJobStatus.FAILED)
+        )
         if returned is not None:
             jobs_released += 1
             credits_returned += returned
@@ -845,7 +880,7 @@ def sweep_stale_holds(now=None, *, force=False):
     # or settled for unstarted_backstop_hours.
     from .batch_queue import backstop_unstarted
 
-    backstopped = backstop_unstarted(now)
+    backstopped = sweep_step("the backstop", partial(backstop_unstarted, now)) or 0
 
     return {
         "items_swept": items_swept,
@@ -906,6 +941,16 @@ def check_invariants(wallet=None):
             )
             for item_pk in negative.values_list("pk", flat=True):
                 problems.append(f"item_negative item={item_pk}")
+        # The sweep should have returned it by now. A row that finished just
+        # now may still be settling its charge.
+        left = BackgroundProcessingTask.objects.filter(
+            job__wallet=current,
+            hold_state=HoldState.HELD,
+            status__in=FINISHED_TASK_STATUSES,
+            finished_at__lt=timezone.now() - item_sweep_window(),
+        )
+        for item_pk in left.order_by("pk").values_list("pk", flat=True):
+            problems.append(f"hold_on_finished_item item={item_pk}")
     return problems
 
 
@@ -1509,9 +1554,9 @@ def return_hold_on_item_delete(sender, instance, **kwargs):
     Lock order (NOTES §1.15): the wallet first, always. Every writer of a
     row's hold columns and of a job's status holds that wallet lock, so once
     it is held a plain read of the row is stable; the instance is never
-    trusted (a RETURNED row can be HELD again: the sweep returns a started
-    row, and its run's next call reserves on it). Pre_delete always runs
-    inside Collector.delete's transaction, hence no savepoint per row."""
+    trusted (its hold may have been returned since it was read). Pre_delete
+    always runs inside Collector.delete's transaction, hence no savepoint per
+    row."""
     if instance.job_id is None:
         return
     # SM condition (2): no savepoint per row only inside an open transaction

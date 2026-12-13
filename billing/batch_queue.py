@@ -517,13 +517,20 @@ def backstop_unstarted(now=None):
             job_id=job.pk, hold_state=HoldState.HELD, started_at__isnull=True
         ).values_list("pk", flat=True)
         for row_pk in list(rows):
-            if _backstop_item(job, row_pk, ReasonCode.PROVIDER_FAILURE.value):
+            if holds.sweep_step(
+                f"unstarted item {row_pk}",
+                partial(_backstop_item, job, row_pk, ReasonCode.PROVIDER_FAILURE.value),
+            ):
                 failed += 1
-        if job.job_type == AIJobType.UPLOAD:
-            seal_door_job(job)
-        else:
-            after_batch_item(AIJob.objects.filter(pk=job.pk).first())
+        holds.sweep_step(f"stalled job {job.pk}", partial(_close_stalled, job))
     return failed
+
+
+def _close_stalled(job):
+    if job.job_type == AIJobType.UPLOAD:
+        seal_door_job(job)
+    else:
+        after_batch_item(AIJob.objects.filter(pk=job.pk).first())
 
 
 def _backstop_item(job, row_pk, reason_code):
