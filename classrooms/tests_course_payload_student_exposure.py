@@ -64,6 +64,9 @@ COURSE_FIELDS = [
     "topics",
     "assignments",
 ]
+#: Owner 2026-12-13: the teacher's own setting. A student's payload is
+#: COURSE_FIELDS alone (test_payload_shape_for_students).
+TEACHER_FIELDS = [*COURSE_FIELDS, "grade_level"]
 
 
 def make_user(email, user_type, **fields):
@@ -330,7 +333,7 @@ class TeacherAndAdminPayloadUnchanged(CoursePayloadBase):
 
     def assert_teacher_view(self, payload):
         assignments, students = self.expected_teacher_view()
-        self.assertEqual(list(payload.keys()), COURSE_FIELDS)
+        self.assertEqual(list(payload.keys()), TEACHER_FIELDS)
         by_id = lambda rows: sorted(  # noqa: E731
             (dict(r) for r in rows), key=lambda r: str(r["id"])
         )
