@@ -7,9 +7,8 @@ bounded-staleness decision (b)**:
   bumps the counter, so freshness is guaranteed and the TTL is only a
   memory knob.
 * **19, 20** — **entity-class** generations (`anysch`, `anyusr`) + 24h TTL.
-  Their dependency is a single low-churn table each (School 0.03 writes/day,
-  CustomUser 0.8/day in production), so a global counter would invalidate
-  them on activity they do not depend on.
+  Superseded 2026-12-13 (owner): they also show the mean final grade, so
+  their keys carry the `global` generation as well.
 * **22** — **not cached at all.** It reads the Redis presence set, measured
   18ms cold vs 6.9ms warm; a 3x saving does not justify a cache, and a 900s
   TTL on a live concurrency figure could be three presence windows stale.
@@ -177,11 +176,10 @@ class GlobalScopedFamiliesTests(SuperadminBase):
 
 
 class EntityClassScopedFamiliesTests(SuperadminBase):
-    """Families 19 and 20 — the point of `anysch` / `anyusr`.
+    """Families 19 and 20, and the two entity-class counters.
 
-    These exist so a dashboard whose dependency is ONE table is not
-    invalidated by unrelated activity. Both directions are asserted:
-    the relevant write refreshes it, and an irrelevant write does not.
+    Both pages refresh after a write to any table they read, and each
+    counter moves for its own table only.
     """
 
     def test_schools_refreshes_after_a_new_school(self):
@@ -195,8 +193,6 @@ class EntityClassScopedFamiliesTests(SuperadminBase):
         self.assertNotEqual(before, self.get(TEACHERS))
 
     def test_an_assignment_does_NOT_bump_the_school_table_counter(self):
-        """The precision that justifies a separate counter: publishing an
-        assignment is irrelevant to the schools list."""
         before = get_generation(SCOPE_ANY_SCHOOL)
         Assignment.objects.create(
             title="Irrelevant", course=self.course, teacher=self.teacher
@@ -204,9 +200,8 @@ class EntityClassScopedFamiliesTests(SuperadminBase):
         self.assertEqual(
             get_generation(SCOPE_ANY_SCHOOL),
             before,
-            "an assignment bumped the School-table counter - families 19 "
-            "would be invalidated by activity they do not depend on, which "
-            "is the whole reason this scope exists",
+            "an assignment bumped the School-table counter, which must mean "
+            "only that a School row changed",
         )
 
     def test_an_assignment_does_NOT_bump_the_user_table_counter(self):
@@ -226,18 +221,20 @@ class EntityClassScopedFamiliesTests(SuperadminBase):
         self.assertEqual(get_generation(SCOPE_ANY_SCHOOL), before_sch)
         self.assertEqual(get_generation(SCOPE_ANY_USER), before_usr)
 
-    def test_the_schools_list_survives_unrelated_activity(self):
-        """End to end: the response itself must be byte-identical after a
-        mutation it does not depend on."""
-        before = self.get(SCHOOLS)
-        Assignment.objects.create(
-            title="Still irrelevant", course=self.course, teacher=self.teacher
+    def test_both_pages_refresh_after_a_new_course(self):
+        """Was `test_the_schools_list_survives_unrelated_activity`, which
+        pinned that the schools list ignores what teachers do. It does not:
+        it counts courses and averages grades (owner, 2026-12-13). Grades
+        are covered in dashboard/tests_regrade_average.py."""
+        before = self.get(SCHOOLS), self.get(TEACHERS)
+        Course.objects.create(
+            name="SA1522 102", teacher=self.teacher, session=self.session
         )
-        self.assertEqual(
-            before,
-            self.get(SCHOOLS),
-            "the schools list was rebuilt after an unrelated assignment",
-        )
+        after = self.get(SCHOOLS), self.get(TEACHERS)
+        self.assertEqual(before[0]["results"][0]["courses"], 1)
+        self.assertEqual(after[0]["results"][0]["courses"], 2)
+        self.assertEqual(before[1]["results"][0]["number_of_courses"], 1)
+        self.assertEqual(after[1]["results"][0]["number_of_courses"], 2)
 
 
 class ConcurrencyIsNotCachedTests(SuperadminBase):

@@ -827,8 +827,9 @@ class SuperAdminDashboardView(viewsets.ViewSet):
         cache_key = versioned_key(
             f"superadmins:user_id__{request.user.id}:view__schools"
             f":{page_number}:{page_size}",
-            # Depends on the School table alone - NOT on global activity.
-            [(SCOPE_ANY_SCHOOL, None)],
+            # Not the School table alone: the average is built from grades, and
+            # the counts from users and courses. Each of those bumps global.
+            [(SCOPE_ANY_SCHOOL, None), (SCOPE_GLOBAL, None)],
         )
         data = cache.get(cache_key)
 
@@ -944,8 +945,10 @@ class SuperAdminDashboardView(viewsets.ViewSet):
         cache_key = versioned_key(
             f"superadmins:user_id__{request.user.id}:view__teachers"
             f":{page_number}:{page_size}",
-            # Depends on the CustomUser table alone.
-            [(SCOPE_ANY_USER, None)],
+            # Not the CustomUser table alone: the average is built from grades,
+            # the rest from courses, enrollments and submissions. Each of
+            # those bumps global.
+            [(SCOPE_ANY_USER, None), (SCOPE_GLOBAL, None)],
         )
         data = cache.get(cache_key)
 

@@ -211,7 +211,7 @@ class RegradeAverageBase(TransactionTestCase):
 
     def ai(self, paper, marks):
         mocked = patch("students.services.ai_processor.extract_grade_with_retry")
-        each = 5 if paper.assignment_id == self.quiz.pk else 10
+        each = paper.assignment.questions[0]["points"]
         mocked.start().return_value = graded(*marks, each=each)
         self.addCleanup(mocked.stop)
         return mocked
