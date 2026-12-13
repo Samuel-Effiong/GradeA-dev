@@ -1771,6 +1771,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                         chat_history=chat_history,
                         course_context=course_context,
                         reference=reference,
+                        grade_level=course.grade_level,
                     )
                 )
                 # An id only, never lesson text (§3.5 Records).

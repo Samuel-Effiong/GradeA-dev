@@ -47,6 +47,7 @@ from billing.refunds import record_billing_task_id, unreturned_charges
 from billing.services import AnalyticsService
 from billing.zero_credit import MODEL_CALL, assert_not_zero_credit
 from classrooms.models import StudentCourse
+from lessons.models import GradeLevel
 from students import upload_quotes
 from students.exceptions import TaskCancelledError
 from students.task_tracking import ensure_task_not_cancelled
@@ -1138,6 +1139,27 @@ def prompt_urls(prompt):
         if key is not None:
             urls.setdefault(key, typed)
     return urls
+
+
+def course_grade_message(grade_level):
+    """The level to write a new assignment for (owner, 2026-12-13). The label
+    comes from our own list, so there is no teacher text here to fence. The
+    teacher's words win, then the draft they are changing: only the last turns
+    are sent, so a grade named early on may now show in the draft alone."""
+    grade = GradeLevel(grade_level)
+    label = (
+        "higher education" if grade == GradeLevel.HIGHER_EDUCATION else str(grade.label)
+    )
+    return {
+        "role": "system",
+        "content": (
+            f"This course is for {label}. Write the assignment for that level, "
+            "unless the teacher's instructions in this conversation name "
+            "another grade; then follow the teacher. When changing a draft "
+            "already in this conversation, keep that draft's level unless the "
+            "teacher asks for another."
+        ),
+    }
 
 
 def lesson_data_message(reference):
@@ -5526,7 +5548,13 @@ Do not include any explanatory text before or after the JSON
         }
 
     def generate_assignment_from_prompt(
-        self, user, prompt, chat_history=None, course_context=None, reference=None
+        self,
+        user,
+        prompt,
+        chat_history=None,
+        course_context=None,
+        reference=None,
+        grade_level=None,
     ):
         """Generate an assignment based on the given prompt and chat history.
 
@@ -5538,7 +5566,10 @@ Do not include any explanatory text before or after the JSON
         E4 (§3.5): `reference` is a (title, excerpt) pair from
         `lessons.retrieval.reference_excerpt`, or None. It goes in its own
         user message just before the prompt. Only URLs written in this
-        turn's prompt can be fetched."""
+        turn's prompt can be fetched.
+
+        `grade_level` is the course's (a GradeLevel value), or None: one more
+        system message right after the course context."""
         allowed_urls = prompt_urls(prompt)
         prompt = neutralize_markers(prompt)
         course_context = neutralize_markers(course_context)
@@ -5570,6 +5601,9 @@ Do not include any explanatory text before or after the JSON
                     ),
                 }
             )
+
+        if grade_level:
+            messages.append(course_grade_message(grade_level))
 
         if chat_history:
             messages.append(
@@ -5692,6 +5726,7 @@ Now, respond to the following teacher's instruction using the rules above
         chat_history=None,
         course_context=None,
         reference=None,
+        grade_level=None,
     ):
         """
         Retry wrapper for generate_assignment_from_prompt
@@ -5718,6 +5753,7 @@ Now, respond to the following teacher's instruction using the rules above
                         chat_history=chat_history,
                         course_context=course_context,
                         reference=reference,
+                        grade_level=grade_level,
                     )
             except Exception as e:
                 # A refund that failed goes up to the caller's scope, which
