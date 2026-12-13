@@ -45,6 +45,12 @@ send them all. Do this after every kind of create, because the create reply may
 not show the subject yet. For background creates and uploads, wait until the task
 succeeds: an assignment has no subject while it is processing.
 
+The subject is added just after the assignment is saved, so a task can show
+`SUCCESS` a moment before the subject is there. If the course has a subject and
+the assignment doesn't show it yet, load the assignment again before the PUT. Try
+this only for a second or two, then carry on: the teacher may have removed the
+subject, or the assignment may already have the maximum of 50 tags.
+
 ## What to expect
 
 - The subject is added once, when the assignment is created. If the teacher
