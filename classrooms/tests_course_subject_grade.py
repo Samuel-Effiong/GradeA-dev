@@ -165,6 +165,23 @@ class CourseSubjectTests(_Base):
             shown = data(response)["subject"]
             self.assertEqual(shown and shown["id"], left and str(left))
 
+    def test_a_course_deleted_during_an_edit_is_the_usual_404(self):
+        missing = fire(self.client_t, "patch", f"course/{uuid.uuid4()}", {"name": "X"})
+        self.assertEqual(missing.status_code, 404)
+
+        def deleted(serializer, attrs):
+            Course.objects.filter(pk=self.course.pk).delete()
+            return attrs
+
+        for body in ({"description": "New"}, {"subject_tag_id": None}):
+            with self.subTest(body=body):
+                with patch("classrooms.serializers.CourseSerializer.validate", deleted):
+                    response = self.patch(**body)
+                self.assertEqual(response.status_code, 404, response.content)
+                self.assertEqual(response.json(), missing.json())
+                self.assertFalse(Course.objects.filter(pk=self.course.pk).exists())
+                self.course.save()
+
     def test_the_subject_is_hidden_once_the_tag_is_not_the_teachers(self):
         # Only Django admin can change a course's teacher.
         self.course.subject_tag = subject(self.w.other_teacher)
@@ -266,8 +283,11 @@ class MigrationTests(TestCase):
         migration = importlib.import_module(
             "classrooms.migrations.0021_course_subject_grade"
         ).Migration
-        first, *rest = migration.operations
-        self.assertEqual(first.sql, "SET LOCAL lock_timeout = '5s'")
+        first, *rest, last = migration.operations
+        timeout = "SET LOCAL lock_timeout = '5s'"
+        self.assertEqual(first.sql, timeout)
+        # A rollback runs backwards, so its timeout is the last operation's.
+        self.assertEqual((last.sql, last.reverse_sql), ("", timeout))
         self.assertEqual(
             [(type(op).__name__, op.name) for op in rest],
             [("AddField", "grade_level"), ("AddField", "subject_tag")],

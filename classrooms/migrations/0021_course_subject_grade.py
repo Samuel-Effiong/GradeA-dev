@@ -14,7 +14,8 @@ refused by the database, and nothing is lost.
 It depends on the migration that made the tag table, not on the latest one,
 so a test that moves the tags app back does not break the plan.
 
-To undo: reverse it (both columns go; no other data changes).
+To undo: reverse it (both columns go, behind the same lock timeout; no other
+data changes).
 """
 
 import django.db.models.deletion
@@ -31,7 +32,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunSQL(sql=SET_LOCK_TIMEOUT, reverse_sql=SET_LOCK_TIMEOUT),
+        migrations.RunSQL(sql=SET_LOCK_TIMEOUT, reverse_sql=migrations.RunSQL.noop),
         migrations.AddField(
             model_name="course",
             name="grade_level",
@@ -68,4 +69,6 @@ class Migration(migrations.Migration):
                 to="tags.tag",
             ),
         ),
+        # A rollback runs these backwards, so its timeout has to come last.
+        migrations.RunSQL(sql=migrations.RunSQL.noop, reverse_sql=SET_LOCK_TIMEOUT),
     ]

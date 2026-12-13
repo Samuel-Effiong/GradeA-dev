@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.validators import MinLengthValidator
 from django.db import IntegrityError, transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -342,15 +343,15 @@ class CourseSerializer(serializers.ModelSerializer):
         validated_data.pop("template_id", None)
         with transaction.atomic():
             self._lock_subject(validated_data)
+            # The save below writes the whole row, so look at the course as it
+            # is now. Deleted since this request loaded it: the usual 404.
+            now = get_object_or_404(
+                Course.objects.select_for_update().only("subject_tag_id"),
+                pk=instance.pk,
+            )
             if "subject_tag" not in validated_data:
-                # The save below writes the whole row. Keep the subject as it
-                # is now, not as this request loaded it: the tag may have been
-                # merged away or deleted in between.
-                instance.subject_tag_id = (
-                    Course.objects.select_for_update()
-                    .values_list("subject_tag_id", flat=True)
-                    .get(pk=instance.pk)
-                )
+                # The tag may have been merged away or deleted in between.
+                instance.subject_tag_id = now.subject_tag_id
             course = super().update(instance, validated_data)
 
         # If topic_names is provided, make the course's topics match it.
