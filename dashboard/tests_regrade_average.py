@@ -22,12 +22,14 @@ and Ann's Quiz is re-graded to 5 + 4 = 9. Worked out by hand:
     Quiz question 1 (share)        6/10 = 60.00        9/10 = 90.00
 """
 
+import re
 from datetime import timedelta
-from typing import Any
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.db import connection
 from django.test import TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -38,7 +40,6 @@ from ai_processor.tests_grading_cache import _evaluation as provider_evaluation
 from ai_processor.tests_grading_cache import _payload as provider_payload
 from assignments.models import Assignment, AssignmentStatus, AssignmentTypes
 from assignments.tasks import grade_engine_async
-from AutoGrader.cache_generation import SCOPE_ANY_USER, get_generation
 from billing.models import CreditBucket, CreditBucketType, CreditWallet
 from classrooms.models import (
     Course,
@@ -56,7 +57,6 @@ from dashboard.services import (
 )
 from students.models import StudentSubmission
 from users.models import CustomUser, UserTypes
-from users.services import stamp_last_login
 
 API = "/api/v1/"
 
@@ -471,17 +471,9 @@ class RegradeAverageBase(TransactionTestCase):
         "Ann weekly email: overall": 50.0,
     }
 
-    #: The two that stay wrong; TheSuperAdminPagesFollowARegrade is theirs.
-    STALE = ("S schools page", "S teachers page")
-
     def assert_averages(self, expected):
-        """Every average but the STALE two, and the STALE two are read (so
-        they are cached) all the same."""
         self.maxDiff = None
         seen = self.averages()
-        expected = dict(expected)
-        for name in self.STALE:
-            seen.pop(name), expected.pop(name)
         self.assertEqual(set(seen), set(expected))
         wrong = {
             name: {"shows": seen[name], "should be": expected[name]}
@@ -572,73 +564,93 @@ class AReleasedGradeIsRegraded(RegradeAverageBase):
         self.assert_averages(self.AFTER)
 
 
-class SuperAdminPagesBase(RegradeAverageBase):
-    """super-admin/dashboard/schools and /teachers show the mean final grade,
-    but their cache keys (dashboard/views.py) carry only "a School row
-    changed" and "a user row changed". A grade changes neither."""
+class TheSuperAdminSchoolsAndTeachersPages(RegradeAverageBase):
+    """Both show the mean final grade. Their cache keys carried only "a
+    School row changed" and "a user row changed", so a grade left the old
+    figure up for as long as a day (owner, 2026-12-13)."""
+
+    def setUp(self):
+        super().setUp()
+        # Handed in and not graded yet, so its grade is a first one.
+        self.lab = self.assignment("Lab", AssignmentTypes.SHORT_ANSWER, 5)
+        self.lab_paper = StudentSubmission.objects.create(
+            student=self.ann,
+            assignment=self.lab,
+            answers=[{"question_number": 1, "answer_html": "<p>An answer.</p>"}],
+        )
 
     def pages(self):
-        seen = self.averages()
-        return {name: seen[name] for name in self.STALE}
+        schools = self.get(self.superadmin, "super-admin/dashboard/schools")
+        teachers = self.get(self.superadmin, "super-admin/dashboard/teachers")
+        return (
+            number(rows(schools)[0]["average_performance"]),
+            number(rows(teachers)[0]["average_student_performance"]),
+        )
 
-    def assert_follows(self, change):
-        self.assertEqual(self.pages(), dict.fromkeys(self.STALE, 70.0))
-        change()
-        self.assertEqual(self.pages(), dict.fromkeys(self.STALE, 78.33))
+    def test_a_first_grade(self):
+        """By the AI: a grade cannot be typed on a paper that has none."""
+        self.assertEqual(self.pages(), (70.0, 70.0))
+        self.grade_async(self.lab_paper, 5, 5)
+        # Ann: (4 + 10 + 10) / 40 = 60. With Bob's 93.33: 76.67.
+        self.assertEqual(self.pages(), (76.67, 76.67))
 
+    def test_the_super_admin_assistant_is_told_the_new_figures(self):
+        def told():
+            """The two figures in what the assistant is given to read."""
+            with patch(
+                "dashboard.views.ai_processor.custom_ai_prompt_retry",
+                return_value="An answer.",
+            ) as provider, patch(
+                "dashboard.views.CustomAIPromptThrottle.allow_request",
+                return_value=True,
+            ):
+                self.ok(
+                    self.client_for(self.superadmin).post(
+                        f"{API}super-admin/dashboard/custom-ai-prompt",
+                        {"prompt": "How are the schools doing?"},
+                        format="json",
+                    )
+                )
+            context = provider.call_args[0][1]
+            return tuple(
+                float(value)
+                for name in ("average_performance", "average_student_performance")
+                for value in re.findall(name + r"\W+([0-9.]+)", context)
+            )
 
-class TheSuperAdminPagesFollowAnUnreleasedRegrade(SuperAdminPagesBase):
-    ann_quiz_released = False
-
-    def test_grade_async(self):
-        self.assert_follows(lambda: self.grade_async(self.ann_quiz, 5, 4))
-
-    def test_the_synchronous_grade_route(self):
-        self.assert_follows(lambda: self.grade_sync(self.ann_quiz, 5, 4))
-
-    def test_hand_edit(self):
-        self.assert_follows(lambda: self.hand_edit(self.ann_quiz, {"score": 9}))
-
-
-class TheSuperAdminPagesFollowAnApprovedRegrade(SuperAdminPagesBase):
-    def approved_by(self, approve):
-        def change():
-            self.grade_async(self.ann_quiz, 5, 4)
-            approve()
-
-        self.assert_follows(change)
-
-    def test_publish(self):
-        self.approved_by(lambda: self.ok(self.publish(self.ann_quiz)))
-
-    def test_publish_all(self):
-        self.approved_by(lambda: self.publish_all(self.quiz))
-
-    def test_hand_edit(self):
-        self.approved_by(lambda: self.hand_edit(self.ann_quiz, {"score": 9}))
-
-
-class TheCauseIsTheCacheAlone(SuperAdminPagesBase):
-    def test_the_old_copy_lasts_a_day_and_the_figure_behind_it_is_right(self):
-        self.pages()
+        self.assertEqual(told(), (70.0, 70.0))
         self.hand_edit(self.ann_quiz, {"score": 9})
-        redis: Any = cache  # ttl() and keys() are django-redis extras
-        ttls = {
-            page: [redis.ttl(key) for key in redis.keys(f"superadmins:*{page}*")]
-            for page in ("view__schools", "view__teachers")
-        }
-        for page, found in ttls.items():
-            self.assertEqual(len(found), 1, page)
-            self.assertGreater(found[0], 23 * 60 * 60, page)
-        cache.clear()
-        self.assertEqual(self.pages(), dict.fromkeys(self.STALE, 78.33))
+        self.assertEqual(told(), (78.33, 78.33))
 
-    def test_signing_in_does_not_refresh_the_teachers_page(self):
-        self.pages()
-        self.hand_edit(self.ann_quiz, {"score": 9})
-        before = get_generation(SCOPE_ANY_USER)
-        stamp_last_login(self.teacher)
-        self.assertEqual(get_generation(SCOPE_ANY_USER), before)
+    def test_they_are_still_kept_while_nothing_changes(self):
+        def grade_reads():
+            with CaptureQueriesContext(connection) as seen:
+                self.pages()
+            return sum("final_grade" in q["sql"] for q in seen.captured_queries)
+
+        self.assertEqual(grade_reads(), 2)
+        self.assertEqual(grade_reads(), 0)
+
+    def test_the_number_of_queries_does_not_grow_with_the_rows(self):
+        def queries(page):
+            cache.clear()
+            with CaptureQueriesContext(connection) as seen:
+                self.get(self.superadmin, f"super-admin/dashboard/{page}")
+            return len(seen)
+
+        before = {page: queries(page) for page in ("schools", "teachers")}
+        for n in range(6):
+            school = School.objects.create(name=f"School {n}")
+            teacher = self.user(f"teacher{n}", UserTypes.TEACHER, school)
+            course = Course.objects.create(
+                name="Chemistry",
+                teacher=teacher,
+                session=Session.objects.create(name="Term", teacher=teacher),
+            )
+            for student in (self.ann, self.bob):
+                StudentCourse.objects.create(student=student, course=course)
+        after = {page: queries(page) for page in ("schools", "teachers")}
+        self.assertEqual(after, before)
 
 
 class TheStoredFinalGrade(RegradeAverageBase):
