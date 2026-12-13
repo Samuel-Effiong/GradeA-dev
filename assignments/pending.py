@@ -127,14 +127,18 @@ def claim(assignment, *, requested_by):
             **{field: getattr(assignment, field) for field in CARRIED},
         )
         row.title = clean_title(row.title)
-        try:
-            with transaction.atomic():
-                row.save(force_insert=True)
-        except IntegrityError as error:
-            if constraint_of(error) != CONSTRAINT:
-                raise
-            refuse_if_processing(assignment, requested_by)
-            row.save(force_insert=True)
+        for last_try in (False, True):
+            try:
+                with transaction.atomic():
+                    row.save(force_insert=True)
+                break
+            except IntegrityError as error:
+                if constraint_of(error) != CONSTRAINT:
+                    raise
+                # Returns when the one in the way has ended: try once more.
+                refuse_if_processing(assignment, requested_by)
+                if last_try:
+                    raise AssignmentStillProcessingError() from error
         # After the insert, so one that finished meanwhile is seen: the
         # insert waits for the transaction that replaces its pending row.
         if already_exists(assignment):

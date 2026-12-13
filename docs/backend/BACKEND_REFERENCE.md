@@ -773,7 +773,7 @@ every non-lockout failure); `401` bad credentials; `429` throttled.
 | --- | --- | --- | --- |
 | GET | `/assignments` | auth (scoped) | `AssignmentListSerializer` / `AssignmentListStudentSerializer`; filters `course`, `status`, `assignment_type`, `course__session` |
 | POST | `/assignments` | `IsTeacherOrReadOnly` | **synchronous** AI extraction from `raw_input` → `202` |
-| POST | `/assignments/create-async` | same | creates the row, then queues `extract_assignment_background_task` → `202 {assignment_id, task_id}` |
+| POST | `/assignments/create-async` | same | saves a `PendingAssignment`, then queues `extract_assignment_background_task` → `202 {assignment_id, task_id}`. The assignment exists only once the task succeeds (see below) |
 | GET | `/assignments/{id}` | auth (scoped) | detail; students get the student serializer |
 | PATCH | `/assignments/{id}` | teacher | with `raw_input` → re-extraction **gated on `HasCreditBalance`** (403 if broke); without → plain metadata update |
 | PATCH | `/assignments/{id}/update-async` | `IsTeacher` + `HasCreditBalance` | commits metadata synchronously, queues re-extraction |
@@ -1012,7 +1012,16 @@ worker for the duration of several LLM calls). `POST /assignments/create-async` 
 `task_id` immediately and does the same work in `extract_assignment_background_task`. Both exist;
 the async variants are the ones wired to `BackgroundProcessingTask` tracking and cancellation.
 
-**Database effects.** `Assignment` row (created first, then updated with extraction output),
+**An async create is an assignment only once it is ready** (`assignments/pending.py`). The request
+saves a `PendingAssignment` under the id it returns; no list, count, dashboard or export reads that
+table. The worker inserts the `Assignment` with that id in the transaction that marks the task
+`SUCCESS`. Until then `GET /assignments/{id}` answers its teacher from the pending row (with
+`status: DRAFT`) and every other action on the id is a `404`. A failed or cancelled create removes
+the pending row, so the assignment never appears and the same title and text can be sent again; while
+one is running, the same title and text get `409 ASSIGNMENT_STILL_PROCESSING`. The beat task
+`sweep_pending_assignments` (every 15 minutes) ends one whose task has not moved for 6 hours.
+
+**Database effects.** `Assignment` row (create-async: a `PendingAssignment` first, see above),
 `BackgroundProcessingTask`, optionally `BatchUploadSession` + one task per file, plus the credit
 rows written by `execute_graded_task`.
 
@@ -1663,7 +1672,7 @@ sequenceDiagram
     T->>API: POST /assignments/create-async
     API->>W: extract_assignment_background_task
     W->>AI: extraction call (billed to teacher)
-    W->>DB: Assignment.questions, rigor_*, status
+    W->>DB: insert Assignment (questions, rigor_*, status)
     T->>API: PATCH /assignments/{id} {status: PUBLISHED}
     DB-->>W: on_commit → notify students + pre-render PDFs
     S->>API: POST /submissions/{assignment}/upload-async (file)

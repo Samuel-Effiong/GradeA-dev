@@ -752,8 +752,8 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "Open that assignment, or change the title.",
         retryable=False,
     ),
-    # DRAFT WORDING, not yet approved (with the owner since 2026-12-13): a
-    # typed create that repeats one the AI is still reading. `task_id` is
+    # Owner 2026-12-13, approved word for word: a typed create that repeats
+    # one the AI is still reading. `task_id` is
     # that one's task, sent only to the teacher who started it.
     ReasonCode.ASSIGNMENT_STILL_PROCESSING: ReasonSpec(
         ErrorClass.USER,
