@@ -250,6 +250,69 @@ class Assignment(models.Model):
         ]
 
 
+class PendingAssignment(models.Model):
+    """An assignment create-async promised and the AI is still reading
+    (owner, 2026-12-13). It is not an Assignment, so no list, count,
+    dashboard or export can show it; assignments/pending.py is the only
+    module that reads it (a test keeps that so).
+
+    `id` is the id the 202 promised and the Assignment will have. The row
+    goes in the transaction that ends its task: replaced by the Assignment
+    on success, dropped on a failure or a cancel. It holds the teacher's own
+    text, so it also goes with the course and with the task (and through it
+    with the teacher's account).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    processing_task = models.OneToOneField(
+        "students.BackgroundProcessingTask",
+        on_delete=models.CASCADE,
+        related_name="pending_assignment",
+    )
+    course = models.ForeignKey(
+        "classrooms.Course", on_delete=models.CASCADE, related_name="+"
+    )
+    topic = models.ForeignKey(
+        "classrooms.Topic",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    category = models.ForeignKey(
+        "classrooms.CourseCategory",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    relative_weight = models.DecimalField(
+        max_digits=6, decimal_places=2, default=Decimal("1.00")
+    )
+    title = models.CharField(max_length=255, null=True, blank=True)
+    raw_input = models.TextField()
+    raw_input_hash = models.CharField(max_length=64, editable=False)
+    due_date = models.DateTimeField(null=True, blank=True)
+    auto_grade_on_due_date = models.BooleanField(default=False)
+    status = models.CharField(
+        max_length=20, choices=AssignmentStatus.choices, default=AssignmentStatus.DRAFT
+    )
+    requested_status = models.CharField(
+        max_length=20, choices=AssignmentStatus.choices, null=True, blank=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            # As unique_assignment_per_course: a missing title is never a
+            # duplicate (NULLs are distinct).
+            models.UniqueConstraint(
+                fields=["course", "title", "raw_input_hash"],
+                name="unique_pending_assignment_per_course",
+            ),
+        ]
+
+
 class AssignmentUploadFingerprint(models.Model):
     """
     One row per distinct uploaded assignment file per course, keyed by the
