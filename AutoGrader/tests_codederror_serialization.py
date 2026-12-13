@@ -226,12 +226,13 @@ SYNC_ONLY_EMAIL_CODES = frozenset(
 )
 
 #: What builds those codes' entries: a task must not call them either.
+SYNC_ONLY_ENTRY_BUILDERS = frozenset({"import_roster", "add_teachers_batch"})
+
 #: Owner 2026-12-13: this 409 names the task already running, to the teacher
 #: who started it. It is answered in the request only: the one module that
 #: raises it has no task, and no task module may name the functions that do.
 SYNC_ONLY_ID_PARAMS = frozenset({(ReasonCode.ASSIGNMENT_STILL_PROCESSING, "task_id")})
 STILL_PROCESSING_RAISERS = frozenset({"refuse_if_processing", "claim"})
-SYNC_ONLY_ENTRY_BUILDERS = frozenset({"import_roster", "add_teachers_batch"})
 
 REPO = Path(settings.BASE_DIR)
 TASK_DECORATORS = {"shared_task", "task"}
