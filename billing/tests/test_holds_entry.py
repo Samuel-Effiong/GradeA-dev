@@ -364,10 +364,15 @@ class WiringTests(TestCase):
     open metered_unit with their processing_task_id."""
 
     SITES = {
-        "ai_processor/services.py": 2,  # grading; a try of assignment generation
+        # Grading; a try of assignment generation; any other single try.
+        "ai_processor/services.py": 3,
         "students/services.py": 3,
         "assignments/file_uploads.py": 1,
         "assignments/views.py": 1,  # assignment generation, the whole request
+        "assignments/services.py": 1,  # typed create and edit
+        "assignments/tasks.py": 2,  # formatted feedback
+        "classrooms/tasks.py": 1,  # student summary
+        "dashboard/tasks.py": 2,  # weekly email narratives
     }
 
     def calls_in(self, rel, name):

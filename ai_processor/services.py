@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -59,6 +60,7 @@ from .answer_completeness import enforce_answer_completeness, infer_answer_statu
 from .evidence import MODE_LOG, MODE_STRICT, enforce_evidence
 from .exceptions import (
     AssignmentGenerationFailedError,
+    AssistantNoAnswerError,
     ReplyWithoutUsageError,
     UnusableReplyError,
     provider_failure,
@@ -467,6 +469,40 @@ PARTIAL_ANSWER_NOTE = (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _uncharged_if_it_fails(reason, still_charged=None):
+    """One try of an AI call as its own metered unit: a try that fails is not
+    charged (owner, 2026-12-13; NFR-CRD-04). A refund that itself failed goes up
+    to the caller's unit, which tries it again if the whole operation fails, and
+    into the list `still_charged`, if given."""
+    spent = None
+    try:
+        # The caller's unit, if any, holds the task row.
+        with metered_unit(processing_task_id=None, reason=reason) as spent:
+            yield
+    except Exception:
+        for task_id in unreturned_charges(spent):
+            record_billing_task_id(task_id)
+            if still_charged is not None:
+                still_charged.append(task_id)
+        raise
+
+
+#: What the provider call raises, and a reply there is nothing to show from.
+_AI_FAILURES = (
+    OpenAIError,
+    httpx.HTTPError,
+    ReplyWithoutUsageError,
+    UnusableReplyError,
+)
+
+
+def _is_ai_failure(error):
+    """Whether a try of custom_ai_prompt failed because of the AI, rather than
+    a fault of ours (custom_ai_prompt wraps what the call raised)."""
+    return isinstance(error, _AI_FAILURES) or isinstance(error.__cause__, _AI_FAILURES)
 
 
 def _current_attempt() -> int:
@@ -1677,30 +1713,31 @@ Do not include any explanatory text before or after the JSON
             for attempt in range(3):
                 ensure_task_not_cancelled(processing_task_id)
                 try:
-                    response = self.execute_graded_task(
-                        prompt_version=ASSIGNMENT_EXTRACTION_PROMPT.version,
-                        user=user,
-                        feature="Assignment Extraction",
-                        task_type="extract_assignment",
-                        system_prompt=ASSIGNMENT_EXTRACTION_PROMPT,
-                        user_prompt=chunk_content,
-                        processing_task_id=processing_task_id,
-                    )
-                    raw = response.choices[0].message.content
+                    with _uncharged_if_it_fails("assignment extraction try failed"):
+                        response = self.execute_graded_task(
+                            prompt_version=ASSIGNMENT_EXTRACTION_PROMPT.version,
+                            user=user,
+                            feature="Assignment Extraction",
+                            task_type="extract_assignment",
+                            system_prompt=ASSIGNMENT_EXTRACTION_PROMPT,
+                            user_prompt=chunk_content,
+                            processing_task_id=processing_task_id,
+                        )
+                        raw = response.choices[0].message.content
 
-                    # Strip markdown fences in case the model wraps output
-                    raw = raw.strip()
+                        # Strip markdown fences in case the model wraps output
+                        raw = raw.strip()
 
-                    if raw.startswith("```json"):
-                        raw = raw[7:]
-                    elif raw.startswith("```"):
-                        raw = raw[3:]
-                    if raw.endswith("```"):
-                        raw = raw[:-3]
+                        if raw.startswith("```json"):
+                            raw = raw[7:]
+                        elif raw.startswith("```"):
+                            raw = raw[3:]
+                        if raw.endswith("```"):
+                            raw = raw[:-3]
 
-                    raw = raw.strip()
+                        raw = raw.strip()
 
-                    chunk_result = json.loads(raw)
+                        chunk_result = json.loads(raw)
                     break
                 except (AIFeatureNotAvailableError, InsufficientCreditsError):
                     # Deterministic access/credit denial - never resolved
@@ -2003,12 +2040,18 @@ Do not include any explanatory text before or after the JSON
         for attempt in range(max_retries):
             ensure_task_not_cancelled(processing_task_id)
             try:
-                return self.extract_assignment_image(
-                    user,
-                    content,
-                    upload=upload,
-                    processing_task_id=processing_task_id,
-                )
+                # Typed text only: uploads keep today's charging for now.
+                with (
+                    contextlib.nullcontext()
+                    if upload
+                    else _uncharged_if_it_fails("assignment extraction try failed")
+                ):
+                    return self.extract_assignment_image(
+                        user,
+                        content,
+                        upload=upload,
+                        processing_task_id=processing_task_id,
+                    )
             except (AIFeatureNotAvailableError, InsufficientCreditsError):
                 raise
             except Exception as e:
@@ -6198,6 +6241,8 @@ Now, respond to the following teacher's instruction using the rules above
                 messages=messages,
                 respond_format=False,
             )
+            if not response.choices:
+                raise UnusableReplyError("AI response did not include any choices.")
 
             content = response.choices[0].message.content
         except (AIFeatureNotAvailableError, InsufficientCreditsError):
@@ -6213,7 +6258,7 @@ Now, respond to the following teacher's instruction using the rules above
         if content:
             return content
         else:
-            raise ValueError("content cannot be empty")
+            raise UnusableReplyError("content cannot be empty")
 
     def custom_ai_prompt_retry(
         self,
@@ -6226,27 +6271,39 @@ Now, respond to the following teacher's instruction using the rules above
         max_retries: int = 3,
     ):
         last_error = None
+        ai_failures = 0
+        still_charged: list = []
 
         for attempt in range(max_retries):
             try:
-                return self.custom_ai_prompt(
-                    user,
-                    context,
-                    question,
-                    role,
-                    feature=feature,
-                    task_type=task_type,
-                )
+                with _uncharged_if_it_fails(
+                    "dashboard assistant try failed", still_charged
+                ):
+                    return self.custom_ai_prompt(
+                        user,
+                        context,
+                        question,
+                        role,
+                        feature=feature,
+                        task_type=task_type,
+                    )
             except (AIFeatureNotAvailableError, InsufficientCreditsError):
                 raise
             except Exception as e:
                 last_error = e
+                ai_failures += _is_ai_failure(e)
                 logger.warning(f"Attempt {attempt + 1} failed: {str(e)}")
 
                 if attempt < max_retries - 1:
                     logger.info("Retrying...")
 
-        raise Exception(f"All {max_retries} attempts failed. Last error: {last_error}")
+        message = f"All {max_retries} attempts failed. Last error: {last_error}"
+        # "You weren't charged" must be true: one fault of ours (a charge may
+        # have gone through before it) or one refund that failed, and the plain
+        # error, which says nothing about credits, is the answer.
+        if ai_failures == max_retries and not still_charged:
+            raise AssistantNoAnswerError(message) from last_error
+        raise Exception(message)
 
     def generate_student_summary(self, teacher, student, course):
         """

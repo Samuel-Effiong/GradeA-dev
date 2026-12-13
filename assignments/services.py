@@ -47,9 +47,11 @@ from assignments.prosemirror_converter import (
 )
 from AutoGrader.image_formats import _ALLOWED_PILLOW_NAMES
 from AutoGrader.uploads import file_name_of, human_size
+from billing.holds import metered_unit
 from students.task_tracking import (
     ensure_task_not_cancelled,
     lock_processing_task_for_final_save,
+    metered_task_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -1260,35 +1262,41 @@ class AssignmentProcessingService:
         from .publishing import apply_requested_status
         from .serializers import AssignmentSerializer
 
-        assignment_data = cls.extract_assignment_data(
-            user,
-            content,
-            assignment=assignment,
-            topic=topic,
-            raw_input=raw_input,
-            keep_existing_title=keep_existing_title,
-            generate_raw_input=generate_raw_input,
-            upload=upload,
-            processing_task_id=processing_task_id,
-        )
-
-        with transaction.atomic():
-            lock_processing_task_for_final_save(processing_task_id)
-            serializer = AssignmentSerializer(
-                assignment, data=assignment_data, partial=True
+        # Extraction and save are one unit: if either fails, nothing is
+        # charged (owner, 2026-12-13; NFR-CRD-04).
+        with metered_unit(
+            processing_task_id=metered_task_id(processing_task_id),
+            reason="assignment extraction failed",
+        ):
+            assignment_data = cls.extract_assignment_data(
+                user,
+                content,
+                assignment=assignment,
+                topic=topic,
+                raw_input=raw_input,
+                keep_existing_title=keep_existing_title,
+                generate_raw_input=generate_raw_input,
+                upload=upload,
+                processing_task_id=processing_task_id,
             )
-            if not serializer.is_valid() and not upload:
-                # What the AI returned cannot be saved: for typed text that
-                # is a failed extraction (owner 2026-12-03). The field
-                # errors are AI output and stay in the log only as names.
-                logger.warning(
-                    "Typed extraction refused by the save: fields=%s",
-                    sorted(serializer.errors),
+
+            with transaction.atomic():
+                lock_processing_task_for_final_save(processing_task_id)
+                serializer = AssignmentSerializer(
+                    assignment, data=assignment_data, partial=True
                 )
-                raise AssignmentExtractionFailedError()
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-            apply_requested_status(assignment)
+                if not serializer.is_valid() and not upload:
+                    # What the AI returned cannot be saved: for typed text that
+                    # is a failed extraction (owner 2026-12-03). The field
+                    # errors are AI output and stay in the log only as names.
+                    logger.warning(
+                        "Typed extraction refused by the save: fields=%s",
+                        sorted(serializer.errors),
+                    )
+                    raise AssignmentExtractionFailedError()
+                serializer.is_valid(raise_exception=True)
+                serializer.save()
+                apply_requested_status(assignment)
 
         if assignment.submissions.exists():
             from students.services import notify_students_of_assignment_edit

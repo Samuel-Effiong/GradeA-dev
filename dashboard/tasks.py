@@ -11,6 +11,7 @@ from ai_processor.services import ai_processor
 from AutoGrader import beat_locks
 from AutoGrader.beat_locks import single_instance
 from AutoGrader.tasks import send_email_task
+from billing.holds import metered_unit
 from billing.refusals import PERMANENT_AI_REFUSALS, log_refusal
 from classrooms.models import Course, School
 from dashboard.models import (
@@ -77,11 +78,18 @@ def send_weekly_course_summaries(self):
             summary = service.build_course_summary(course, as_of=as_of)
             ai_narrative = None
             try:
-                ai_narrative = ai_processor.generate_weekly_course_summary_narrative(
-                    course.teacher,
-                    course,
-                    summary,
-                )
+                # A narration that fails is not charged (NFR-CRD-04).
+                with metered_unit(
+                    processing_task_id=None,  # a beat task: no task row
+                    reason="weekly summary narration failed",
+                ):
+                    ai_narrative = (
+                        ai_processor.generate_weekly_course_summary_narrative(
+                            course.teacher,
+                            course,
+                            summary,
+                        )
+                    )
             except PERMANENT_AI_REFUSALS as exc:
                 # The teacher's plan or wallet says no: the summary still
                 # goes out, just without the AI narration.
@@ -247,13 +255,18 @@ def send_weekly_school_admin_summaries(self):
             summary = service.build_school_summary(admin.school, as_of=as_of)
             ai_narrative = None
             try:
-                ai_narrative = (
-                    ai_processor.generate_weekly_school_admin_summary_narrative(
-                        admin,
-                        admin.school,
-                        summary,
+                # A narration that fails is not charged (NFR-CRD-04).
+                with metered_unit(
+                    processing_task_id=None,  # a beat task: no task row
+                    reason="weekly summary narration failed",
+                ):
+                    ai_narrative = (
+                        ai_processor.generate_weekly_school_admin_summary_narrative(
+                            admin,
+                            admin.school,
+                            summary,
+                        )
                     )
-                )
             except PERMANENT_AI_REFUSALS as exc:
                 # See send_weekly_course_summaries: sent without narration.
                 narration_refused += 1

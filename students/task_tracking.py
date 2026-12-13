@@ -263,6 +263,35 @@ def claim_processing_task_start(processing_task_id, *, stale_after, meta=None):
     return bool(won)
 
 
+def already_succeeded(processing_task_id):
+    """Whether this is a second delivery of a task that already finished well.
+    The caller returns at once: the row, its result and the charge stay as they
+    are. Only SUCCESS counts: no rerun (a Celery retry, a user's retry, a parked
+    or queued item) starts from it, and a FAILURE row may still be run again."""
+    if not processing_task_id:
+        return False
+    done = BackgroundProcessingTask.objects.filter(
+        id=processing_task_id, status=BackgroundTaskStatus.SUCCESS
+    ).exists()
+    if done:
+        logger.info("Task %s already succeeded: redelivery skipped", processing_task_id)
+    return done
+
+
+def metered_task_id(processing_task_id):
+    """The task row a metered unit may bill through, or None for a unit of its
+    own. A FAILURE row's job is closed and the entry rule refuses it, but the
+    row can be run again, so that run opens a fresh unit."""
+    if (
+        not processing_task_id
+        or BackgroundProcessingTask.objects.filter(
+            id=processing_task_id, status=BackgroundTaskStatus.FAILURE
+        ).exists()
+    ):
+        return None
+    return processing_task_id
+
+
 def mark_processing_task_started(processing_task_id, meta=None):
     return update_processing_task(
         processing_task_id,

@@ -1785,6 +1785,7 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
 
         The summary is cached on the enrollment record and only regenerated when explicitly
         requested by passing `?refresh=true`. Credits are charged to the requesting teacher.
+        A summary that fails is not charged.
 
         **Caching behaviour:**
         - First call: generates and stores the summary, charges credits.

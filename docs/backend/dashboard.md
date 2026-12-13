@@ -385,7 +385,8 @@ flowchart TD
     L --> G
     G --> H["atomic: get_or_create ChatSession,<br/>append USER + ASSISTANT together"]
     H --> I[200 with the reply]
-    G -- any exception --> J["500 via describe_user_error<br/>(nothing persisted)"]
+    G -- every try failed because of the AI --> K["502 ASSISTANT_ANSWER_FAILED<br/>(not charged, nothing persisted)"]
+    G -- any other exception --> J["500 via describe_user_error<br/>(nothing persisted)"]
 ```
 *Caption: sections are built first; the provider call runs outside any transaction; the chat turn is written in one short transaction only when there is a reply.*
 
@@ -437,7 +438,7 @@ Rate: `custom_ai_prompt: 10/min` ([settings.py:1049](../../AutoGrader/settings.p
 | Admin opts in after the fact | one-time catch-up alert naming the whole current at-risk set | **intentional** |
 | Teacher joined recently | skipped by the grace period | automatic once past the threshold |
 | A dashboard sub-report raises during custom-ai-prompt | logged (`Dashboard AI context section failed to load`, with section, user and task type); the section is sent as `UNAVAILABLE` so the reply says the data is missing | fix the logged error |
-| AI call fails | 500 with an actionable message; **nothing is persisted** (messages are written only after a reply) | retry |
+| AI call fails on every try | 502 `ASSISTANT_ANSWER_FAILED`, not charged (500 with an actionable message for a fault of ours); **nothing is persisted** (messages are written only after a reply) | retry |
 | Email queue down during the at-risk run | the alert stays `alert_pending` | delivered automatically by the next successful run |
 | Custom AI prompt over 10/min | 429 | wait |
 | `evidence` below 5 graded submissions | reported as `None`, verdict says "not enough work graded yet" | by design |

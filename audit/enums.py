@@ -288,6 +288,8 @@ class ReasonCode(models.TextChoices):
         "ASSIGNMENT_GENERATION_FAILED",
         "Assignment generation failed",
     )
+    # Owner 2026-12-13: every try of a dashboard assistant question failed.
+    ASSISTANT_ANSWER_FAILED = "ASSISTANT_ANSWER_FAILED", "Assistant answer failed"
     REGRADE_AWAITING_APPROVAL = (
         "REGRADE_AWAITING_APPROVAL",
         "Re-grade waiting for approval",

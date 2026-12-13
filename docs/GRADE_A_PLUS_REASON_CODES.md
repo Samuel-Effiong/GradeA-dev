@@ -408,6 +408,18 @@ HTTP 502 · MODEL · Not retryable
 | Returned by | Whole request: `POST assignments/generate/{course_id}`, when the AI's reply was empty, broken or cut off. |
 | Notes | The server has already tried up to 3 times, so don't send the same prompt again automatically. The teacher's message stays in the session, but no reply or draft is saved. A timeout or a fault at the AI service still answers `500` with no reason code. |
 
+#### `ASSISTANT_ANSWER_FAILED`
+
+HTTP 502 · MODEL · Not retryable
+
+| Field | Detail |
+|----|----|
+| Message | The AI didn't return an answer. You weren't charged. |
+| What to do | Try again. If it keeps happening, contact support and quote the reference. |
+| Params | none |
+| Returned by | Whole request: `POST super-admin/dashboard/custom-ai-prompt`, `POST school-admin/dashboard/custom-ai-prompt` and `POST teacher-admin/dashboard/custom-ai-prompt`, when every try failed because of the AI: no reply, an empty one, a timeout or a fault at the AI service. |
+| Notes | The server has already tried up to 3 times, so don't send the same question again automatically; the user can. Nothing is added to the chat. A fault on our side still answers `500` with no reason code. |
+
 #### `OVERAGE_CAP_EXCEEDED`
 
 HTTP 400 · USER · Not retryable
