@@ -775,15 +775,9 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         )
         serializer.is_valid(raise_exception=True)
         raw_input = serializer.validated_data.get("raw_input")
-        topic = serializer.validated_data.get("topic")
-        # Epic E2: saved on both branches (the extraction save below does not
-        # carry them).
         picked = category_fields.picked(serializer.validated_data)
 
         if raw_input:
-            if picked:
-                category_fields.apply(instance, picked)
-                instance.save(update_fields=[*picked, "updated_at"])
             # The permission raises the coded refusal itself; a False (no
             # signed-in user) is answered with the same refusal (owner
             # 2026-12-03, "proper format").
@@ -798,6 +792,11 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             # G4: a title sent with the text is the teacher's and is kept,
             # as is the stored one. Q3 = A2: PUBLISHED waits for processing.
             instance.title = serializer.validated_data.get("title", instance.title)
+            # Checked together above; the extraction's save below stores them
+            # with the new questions, so a failed one changes nothing.
+            instance.course = serializer.validated_data.get("course", instance.course)
+            instance.topic = serializer.validated_data.get("topic", instance.topic)
+            category_fields.apply(instance, picked)
             set_status(
                 instance,
                 serializer.validated_data.get("status"),
@@ -807,7 +806,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 request.user,
                 instance,
                 content,
-                topic=topic,
+                topic=instance.topic,
                 raw_input=raw_input,
                 keep_existing_title=True,
                 generate_raw_input=True,
