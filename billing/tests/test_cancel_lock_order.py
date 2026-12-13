@@ -10,6 +10,7 @@ so that either side could be the one Postgres stops.
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest import TestCase
 from unittest.mock import patch
@@ -23,7 +24,7 @@ from assignments.models import Assignment
 from assignments.tests_late_upload_cancel import _Base as UploadBase
 from assignments.tests_upload_batch_billing import GOOD_FILES, TOKENS
 from assignments.tests_upload_batch_billing import ai_response as upload_response
-from assignments.tests_upload_batch_billing import charges
+from assignments.tests_upload_batch_billing import charges, upload_file
 from billing import holds
 from billing.models import CreditWallet
 from billing.testing.holds import ai_response, real_billed_call
@@ -180,6 +181,7 @@ class CancelAgainstGradingTests(_Checks, BatchBase):
     def at_the_charge(self, delay):
         # The paper is graded and saved by now, so it is charged, once.
         row = self.grade("settle", delay)
+        self.assertEqual(row.status, "SUCCESS")
         self.assertIsNotNone(row.submission.graded_at)
         self.assertEqual(row.submission.score, 8)
         self.assert_books(self.teacher, [ACTUAL])
@@ -230,6 +232,79 @@ class CancelAgainstUploadTests(_Checks, UploadBase):
 
     def test_a_cancel_at_the_credit_check_stops_the_upload_after_a_long_wait(self):
         self.at_the_credit_check(LONG)
+
+
+class CancelAgainstAnswerUploadTests(_Checks, BatchBase):
+    """The answers are saved, and the worker is about to charge for them."""
+
+    def at_the_charge(self, delay):
+        from ai_processor.services import AIProcessor, ai_processor
+
+        self.classroom(10_000_000, 1, ai_ready=True, tag=f"answers{int(delay * 10)}")
+        launched = []
+
+        def apply_async(args=(), kwargs=None, task_id=None, **options):
+            launched.append((args, kwargs))
+            return SimpleNamespace(id=task_id or "celery-answers")
+
+        task = tasks.upload_answers_engine_async
+        client = APIClient()
+        client.force_authenticate(user=self.teacher)
+        with (
+            patch("assignments.upload_door._estimate_for", return_value=5_000),
+            patch.object(task, "apply_async", apply_async),
+            patch.object(
+                task, "delay", lambda *args, **kwargs: apply_async(args, kwargs)
+            ),
+        ):
+            response = client.post(
+                reverse(
+                    "student-submission-batch-upload",
+                    kwargs={"assignment_id": self.assignment.pk},
+                ),
+                {"answers": [upload_file("a.png")]},
+                format="multipart",
+            )
+        self.assertEqual(response.status_code, 202, response.content[:300])
+        row = BackgroundProcessingTask.objects.get(task_type="batch_answer_upload")
+        self.assertEqual(row.hold_state, "HELD")
+
+        def read(*args, **kwargs):
+            real_billed_call(self.teacher)
+            return {
+                "student_name": "S 0",
+                "answers": [{"question_number": 1, "answer_html": "READ"}],
+                "extraction_confidence": 90,
+            }
+
+        locks = AtTheLocks("settle", delay, lambda: cancel(self.teacher, row))
+        args, kwargs = launched[0]
+        with (
+            patch.object(
+                type(ai_processor), "extract_answer_with_retry", side_effect=read
+            ),
+            patch.object(
+                AIProcessor,
+                "_AIProcessor__ai_model",
+                side_effect=lambda *a, **k: ai_response(ACTUAL),
+            ),
+            patch("students.task_tracking.celery_app.control.revoke"),
+            locks,
+        ):
+            task.apply(args=args, kwargs=kwargs)
+        self.assert_answered(locks)
+        row.refresh_from_db()
+        self.assertEqual(row.hold_state, "RETURNED")
+        paper = StudentSubmission.objects.get(assignment=self.assignment)
+        self.assertEqual(paper.answers[0]["answer_html"], "READ")
+        # Saved, so charged, once.
+        self.assert_books(self.teacher, [ACTUAL])
+
+    def test_a_cancel_at_the_charge_leaves_one_charge(self):
+        self.at_the_charge(SHORT)
+
+    def test_a_cancel_at_the_charge_leaves_one_charge_after_a_long_wait(self):
+        self.at_the_charge(LONG)
 
 
 class CancelWhoseJobChangedTests(_Checks, UploadBase):
