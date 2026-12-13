@@ -1366,7 +1366,7 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
                 queryset=StudentSubmission.objects.only("id", "assignment_id"),
             )
         course = (
-            Course.objects.select_related("session", "teacher")
+            Course.objects.select_related("session", "teacher", "subject_tag")
             .prefetch_related(
                 "topics",
                 # CourseSerializer nests AssignmentListSerializer and counts

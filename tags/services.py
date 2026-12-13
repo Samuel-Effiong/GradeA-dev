@@ -66,6 +66,7 @@ register_zero_credit_operations(
     "tag.lesson_get_or_create",
     "tag.lesson_title_sync",
     "tag.lesson_unlink",
+    "tag.course_subject",
 )
 
 #: C3, Q4 A: the attribute a copy path sets on the item it made, and the
@@ -646,6 +647,39 @@ def set_assignment_tags(assignment, tag_ids, *, teacher):
         )
         _refresh_assignment_lists(course_ids=[assignment.course_id])
     return [found[tag_id] for tag_id in ids]
+
+
+# --- a course's subject (owner 2026-12-13) ------------------------------------
+
+
+def own_subject_tags(teacher):
+    """The tags `teacher` may pick as a course's subject: their own SUBJECT
+    tags. Department tags go on department content only."""
+    return Tag.objects.filter(
+        tag_type=TagType.SUBJECT, owner_type=OwnerType.TEACHER, teacher=teacher
+    )
+
+
+def lock_course_subject(teacher, tag_id):
+    """Lock the tag about to become a course's subject, inside the caller's
+    transaction, so a racing delete or merge either moves the course too or
+    leaves nothing to pick. None when it is gone."""
+    with zero_credit_scope("tag.course_subject"):
+        return own_subject_tags(teacher).select_for_update().filter(pk=tag_id).first()
+
+
+def course_subject(course):
+    """The course's subject tag, or None: only while it is a subject of the
+    course's own teacher (Django admin can change a course's teacher)."""
+    tag = course.subject_tag
+    if (
+        tag is None
+        or tag.tag_type != TagType.SUBJECT
+        or tag.owner_type != OwnerType.TEACHER
+        or tag.teacher_id != course.teacher_id
+    ):
+        return None
+    return tag
 
 
 def resolve_in_scope(tag, owner, *, actor=None):

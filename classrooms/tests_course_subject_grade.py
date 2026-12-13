@@ -18,8 +18,13 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.urls import path
+from drf_spectacular import extensions
+from drf_spectacular.generators import SchemaGenerator
+from rest_framework.generics import RetrieveUpdateAPIView
 
 from classrooms.models import Course, Session
+from classrooms.serializers import CourseSerializer
 from lessons.models import GradeLevel
 from lessons.tests_s6_department import _DeptWorld
 from tags._c1_test_fixtures import World, client_for, data, fire, flag_off, flag_on
@@ -134,6 +139,32 @@ class CourseSubjectTests(_Base):
         self.course.refresh_from_db()
         self.assertEqual(self.course.description, "")
 
+    def test_another_edit_does_not_write_back_a_subject_that_just_changed(self):
+        # The edit saves the whole row it loaded; the tag is deleted (or
+        # merged away) between its load and its save.
+        tag, kept = subject(self.teacher), subject(self.teacher, "Life science")
+        for left, change in (
+            (kept.pk, lambda: services.merge_tags(tag, kept, 0)),
+            (None, lambda: services.delete_tag(kept, 0)),
+        ):
+            Course.objects.filter(pk=self.course.pk).update(
+                subject_tag=tag if left else kept
+            )
+
+            def then(serializer, attrs, change=change, left=left):
+                change()
+                # What the merge does to the courses (slice 2).
+                Course.objects.filter(pk=self.course.pk).update(subject_tag=left)
+                return attrs
+
+            with patch("classrooms.serializers.CourseSerializer.validate", then):
+                response = self.patch(description=f"left {left}")
+            self.assertEqual(response.status_code, 200, response.content)
+            self.course.refresh_from_db()
+            self.assertEqual(self.course.subject_tag_id, left)
+            shown = data(response)["subject"]
+            self.assertEqual(shown and shown["id"], left and str(left))
+
     def test_the_subject_is_hidden_once_the_tag_is_not_the_teachers(self):
         # Only Django admin can change a course's teacher.
         self.course.subject_tag = subject(self.w.other_teacher)
@@ -242,3 +273,49 @@ class MigrationTests(TestCase):
             [("AddField", "grade_level"), ("AddField", "subject_tag")],
         )
         self.assertTrue(all(op.field.null for op in rest))
+
+
+class _CourseDocs(RetrieveUpdateAPIView):
+    queryset = Course.objects.all()
+    serializer_class = CourseSerializer
+
+
+@flag_on
+class SwaggerTests(TestCase):
+    """The docs name the fields, what they take and how to clear them."""
+
+    def test_the_course_fields_are_documented(self):
+        registered = {
+            ext
+            for base in (
+                extensions.OpenApiAuthenticationExtension,
+                extensions.OpenApiSerializerExtension,
+                extensions.OpenApiSerializerFieldExtension,
+                extensions.OpenApiViewExtension,
+                extensions.OpenApiFilterExtension,
+            )
+            for ext in base._registry
+        }
+        saved = {ext: ext.__dict__.get("target_class") for ext in registered}
+        try:
+            # One route of its own: the app's own views hold serializers made
+            # when they were imported, with whatever the flag was then.
+            schema = SchemaGenerator(
+                patterns=[path("course/<uuid:pk>", _CourseDocs.as_view())]
+            ).get_schema(request=None, public=True)
+        finally:
+            for ext, target in saved.items():
+                ext.target_class = target
+        components = schema["components"]["schemas"]
+        body = components["CourseRequest"]
+        reply = components["Course"]["properties"]
+        for name in ("subject_tag_id", "grade_level"):
+            field = body["properties"][name]
+            self.assertIn("null clears it", field["description"])
+            self.assertTrue(field["nullable"], name)
+            self.assertNotIn(name, body["required"])
+        self.assertNotIn("subject", body["properties"])
+        self.assertNotIn("subject_tag_id", reply)
+        self.assertTrue(reply["subject"]["nullable"])
+        self.assertIn("GradeLevelEnum", str(reply["grade_level"]))
+        self.assertEqual(set(components["CourseSubject"]["properties"]), {"id", "name"})

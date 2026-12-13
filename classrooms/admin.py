@@ -25,7 +25,8 @@ class CourseAdmin(admin.ModelAdmin):
     list_display = ("name", "teacher", "session", "is_active", "created_at")
     list_filter = ("is_active", "created_at", "session", "teacher")
     search_fields = ("name", "description", "teacher__email")
-    readonly_fields = ("id", "created_at")
+    # subject_tag: only the API checks that the tag is the teacher's own.
+    readonly_fields = ("id", "created_at", "subject_tag")
     raw_id_fields = ("teacher", "session")
 
 

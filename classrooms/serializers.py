@@ -25,6 +25,9 @@ from billing.context import (
 )
 from students.serializers import StudentSerializer
 from students.services import get_grade_details
+from tags import services as tag_services
+from tags.assignment_field import tags_enabled
+from tags.models import Tag
 from users.models import CustomUser, UserTypes
 from users.serializers import CustomUserSerializer
 
@@ -140,6 +143,24 @@ class TopicSerializer(serializers.ModelSerializer):
         return value
 
 
+class CourseSubjectSerializer(serializers.Serializer):
+    """The `subject` of a course: the teacher's own Subject tag."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
+class SubjectTagField(serializers.PrimaryKeyRelatedField):
+    """One of the requesting teacher's own Subject tags. Any other id gets
+    the framework's "does not exist" refusal, which reveals nothing."""
+
+    def get_queryset(self):
+        user = getattr(self.context.get("request"), "user", None)
+        if user is None or not user.is_authenticated:
+            return Tag.objects.none()
+        return tag_services.own_subject_tags(user)
+
+
 class CourseSerializer(serializers.ModelSerializer):
     """Serializer for the Section model.
     I ask for open eyes and hears to every person using this software
@@ -179,10 +200,24 @@ class CourseSerializer(serializers.ModelSerializer):
             "topics",
             "topic_names",
             "assignments",
+            "grade_level",
         ]
         read_only_fields = ["id", "created_at", "teacher"]
 
-        extra_kwargs = {"is_active": {"required": False}}
+        extra_kwargs = {
+            "is_active": {"required": False},
+            "grade_level": {
+                # Null clears it; "" is refused, so it is stored one way only.
+                "allow_blank": False,
+                "help_text": (
+                    "Optional; null clears it. AI writes new assignments for "
+                    "this grade. Sent to the teacher only, never to a student."
+                ),
+            },
+        }
+
+    #: Owner 2026-12-13: the teacher's settings, never in a student's payload.
+    TEACHER_ONLY_FIELDS = ("subject", "grade_level")
 
     def validate_session(self, value):
         """Ensure a course can only be attached to a session the requesting
@@ -224,6 +259,49 @@ class CourseSerializer(serializers.ModelSerializer):
             self.fields["template_id"] = serializers.UUIDField(
                 write_only=True, required=False, allow_null=True
             )
+        # The subject fields exist only while TAGS_ENABLED is on.
+        if tags_enabled():
+            self.fields["subject_tag_id"] = SubjectTagField(
+                source="subject_tag",
+                queryset=Tag.objects.all(),
+                write_only=True,
+                required=False,
+                allow_null=True,
+                help_text=(
+                    "Optional: one of your own Subject tags (GET "
+                    "/tags?tag_type=SUBJECT); null clears it. It is added to "
+                    "every assignment created in the course from then on."
+                ),
+            )
+            self.fields["subject"] = serializers.SerializerMethodField()
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        user = getattr(self.context.get("request"), "user", None)
+        if getattr(user, "user_type", None) != UserTypes.TEACHER:
+            for name in self.TEACHER_ONLY_FIELDS:
+                data.pop(name, None)
+        return data
+
+    @extend_schema_field(CourseSubjectSerializer(allow_null=True))
+    def get_subject(self, obj):
+        tag = tag_services.course_subject(obj)
+        return None if tag is None else {"id": str(tag.pk), "name": tag.name}
+
+    def _lock_subject(self, validated_data):
+        """Hold the picked tag until the course is saved: one deleted since
+        the check above gets that check's refusal, not a database error."""
+        tag = validated_data.get("subject_tag")
+        if tag is None:
+            return
+        locked = tag_services.lock_course_subject(self.context["request"].user, tag.pk)
+        if locked is None:
+            field = self.fields["subject_tag_id"]
+            message = field.error_messages["does_not_exist"].format(pk_value=tag.pk)
+            raise serializers.ValidationError(
+                {"subject_tag_id": [message]}, code="does_not_exist"
+            )
+        validated_data["subject_tag"] = locked
 
     def validate_template_id(self, value):
         from classrooms.views_grade_categories import templates_visible_to
@@ -242,7 +320,9 @@ class CourseSerializer(serializers.ModelSerializer):
         """Create course and associated topics from topic_names."""
         topic_names = validated_data.pop("topic_names", [])
         template_id = validated_data.pop("template_id", None)
-        course = super().create(validated_data)
+        with transaction.atomic():
+            self._lock_subject(validated_data)
+            course = super().create(validated_data)
         if template_id is not None:
             from classrooms.views_grade_categories import apply_template
 
@@ -260,7 +340,18 @@ class CourseSerializer(serializers.ModelSerializer):
         topic_names = validated_data.pop("topic_names", None)
         # A template seeds a NEW course only; on an update it is ignored.
         validated_data.pop("template_id", None)
-        course = super().update(instance, validated_data)
+        with transaction.atomic():
+            self._lock_subject(validated_data)
+            if "subject_tag" not in validated_data:
+                # The save below writes the whole row. Keep the subject as it
+                # is now, not as this request loaded it: the tag may have been
+                # merged away or deleted in between.
+                instance.subject_tag_id = (
+                    Course.objects.select_for_update()
+                    .values_list("subject_tag_id", flat=True)
+                    .get(pk=instance.pk)
+                )
+            course = super().update(instance, validated_data)
 
         # If topic_names is provided, make the course's topics match it.
         # H-297: match by name, never delete-and-recreate. A topic whose name
