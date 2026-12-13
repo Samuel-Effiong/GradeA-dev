@@ -25,6 +25,7 @@ used verbatim.
 """
 
 import json
+import logging
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
@@ -34,8 +35,11 @@ from rest_framework.exceptions import ValidationError
 
 from audit.emitter import emit
 from audit.enums import AuditAction, AuditOutcome
+from AutoGrader.safe_logging import describe_error_for_log
 from classrooms import grade_service
 from classrooms.models import Course, CourseCategory, StudentCourse
+
+logger = logging.getLogger(__name__)
 
 # --- owner-approved wording (W1-W6, W11, W13) --------------------------------
 
@@ -231,11 +235,22 @@ def recalculate_after_move(old_course_id, new_course_id):
     (the foreign key), and `set_course_categories` locks that row and then
     the course's grades: a move already holding those grades would deadlock
     with it. Each course is its own transaction, so two opposite moves never
-    hold one course's grades while waiting for the other's."""
+    hold one course's grades while waiting for the other's.
+
+    The move is already saved by then, so an error here is logged, not
+    raised, and the other course is still recomputed. Not `robust=True`:
+    Django's line for it carries the error's text and a traceback."""
 
     def recalculate():
         for course_id in (old_course_id, new_course_id):
-            recalculate_course(course_id, source="assignment")
+            try:
+                recalculate_course(course_id, source="assignment")
+            except Exception as exc:
+                logger.error(
+                    "Grades not recalculated after an assignment moved: course=%s %s",
+                    course_id,
+                    describe_error_for_log(exc),
+                )
 
     transaction.on_commit(recalculate)
 

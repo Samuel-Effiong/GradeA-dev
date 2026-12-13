@@ -4,6 +4,7 @@ the moved work and the new one did not count it until some later save. The
 plain points-weighted grade changes too, so this holds with
 GRADE_CATEGORIES_ENABLED on or off."""
 
+import logging
 import threading
 from unittest.mock import patch
 
@@ -145,6 +146,38 @@ class MoveRecalculatesBothCourses(MoveFixture, TestCase):
         )
         # Only the moved work has a category in the new course.
         self.assertEqual(self.grades(), [100, 100, 50, 0])
+
+    @categories_on
+    def test_a_failed_recalculation_stops_neither_the_move_nor_the_other_course(self):
+        real = grade_categories.recalculate_course
+        new = [100, 100, 65, 40]
+        for failing, expected in (
+            (self.old, [75, 75, *new[2:]]),
+            (self.new, [*new[:2], 80, 80]),
+        ):
+            with self.subTest(failing="old" if failing is self.old else "new"):
+                sid = transaction.savepoint()
+
+                def recalculate(course_id, failing=failing, **kwargs):
+                    if course_id == failing.pk:
+                        raise RuntimeError(f"secret {self.both.email}")
+                    return real(course_id, **kwargs)
+
+                with (
+                    patch(RECALCULATE, side_effect=recalculate),
+                    self.assertLogs(level="ERROR") as logs,
+                ):
+                    self.move()  # answers 200
+                self.moved.refresh_from_db()
+                self.assertEqual(self.moved.course_id, self.new.pk)
+                self.assertEqual(self.grades(), expected)
+                (record,) = logs.records
+                line = logging.Formatter().format(record)
+                self.assertIn(str(failing.pk), line)
+                self.assertIn("error=RuntimeError", line)
+                self.assertNotIn("secret", line)
+                self.assertNotIn(self.both.email, line)
+                transaction.savepoint_rollback(sid)
 
     def test_an_edit_that_moves_nothing_recalculates_nothing(self):
         for flag in (categories_on, categories_off):
