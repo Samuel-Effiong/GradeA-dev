@@ -3002,6 +3002,8 @@ class TaskViewSet(viewsets.ViewSet):
 
         already_terminal = processing_task.status in TERMINAL_TASK_STATUSES
         processing_task = cancel_processing_task(processing_task)
+        if processing_task.status != BackgroundTaskStatus.CANCELLED:
+            already_terminal = True  # it finished while this request waited
         status_value = self._map_status(processing_task.status)
 
         if already_terminal:
@@ -3069,13 +3071,17 @@ class TaskViewSet(viewsets.ViewSet):
             )
         )
 
-        for processing_task in cancellable_tasks:
-            cancel_processing_task(processing_task)
+        # One that finished while this request ran isn't cancelled.
+        cancelled = [
+            task
+            for task in map(cancel_processing_task, cancellable_tasks)
+            if task.status == BackgroundTaskStatus.CANCELLED
+        ]
 
         serializer = BatchSessionCancelSerializer(
             {
                 "session_id": session.id,
-                "cancelled_count": len(cancellable_tasks),
+                "cancelled_count": len(cancelled),
                 "message": "Batch session cancellation requested successfully.",
             }
         )

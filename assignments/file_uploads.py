@@ -97,6 +97,7 @@ def upload_assignment_file(
     topic=None,
     category=None,
     processing_task_id=None,
+    on_saved=None,
 ):
     """
     Return an UploadOutcome for this file: the assignment it produced, or
@@ -107,6 +108,10 @@ def upload_assignment_file(
     file's claim, and whatever extraction or the save raised otherwise -
     in every failure case with the file's charges refunded and its claim
     released, so the same file can simply be uploaded again.
+
+    `on_saved(outcome)` runs last in the transaction that saves a new
+    assignment, with the task row locked: what it writes is saved with the
+    assignment, or not at all. It isn't called for a file already uploaded.
     """
     claim = _claim(course, sha256)
     if isinstance(claim, UploadOutcome):
@@ -169,11 +174,14 @@ def upload_assignment_file(
                     processing_task.save(
                         update_fields=["assignment", "meta", "updated_at"]
                     )
+                outcome = UploadOutcome(assignment=assignment, already_uploaded=False)
+                if on_saved is not None:
+                    on_saved(outcome)
     except BaseException:
         _release(claim)
         raise
 
-    return UploadOutcome(assignment=assignment, already_uploaded=False)
+    return outcome
 
 
 def _claim(course, sha256):

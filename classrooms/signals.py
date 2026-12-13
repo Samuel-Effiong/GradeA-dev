@@ -304,6 +304,9 @@ def recalculate_final_grade_on_submission_delete(sender, instance, **kwargs):
 # points (plan 09 §3.4), its status or due date in a course that counts
 # missing work, and the course's own missing-work setting. The missing-work
 # task is kept in step with the same changes (SM ruling 2026-11-18).
+#
+# The one exception: an assignment's move to another course recomputes both
+# courses with the flag on or off, right after it commits (owner 2026-12-13).
 
 _E2_ASSIGNMENT_FIELDS = (
     "category_id",
@@ -328,9 +331,20 @@ def remember_grade_inputs(sender, instance, **kwargs):
 
 @receiver(post_save, sender=Assignment)
 def recalculate_on_grade_input_change(sender, instance, created, **kwargs):
+    from classrooms import grade_categories
+
+    # Set by assignments.signals.handle_due_date_removal. A move changes the
+    # plain points-weighted grade too, so it counts with the flag off as well
+    # (owner 2026-12-13).
+    moved_from = getattr(instance, "_moved_from_course_id", None)
+    if moved_from is not None:
+        # The new course's setting decides whether the task exists.
+        if grade_service.categories_enabled():
+            grade_categories.sync_missing_work_task(instance)
+        grade_categories.recalculate_after_move(moved_from, instance.course_id)
+        return
     if not grade_service.categories_enabled():
         return
-    from classrooms import grade_categories
 
     before = getattr(instance, "_e2_before", None)
     counts_missing = (
