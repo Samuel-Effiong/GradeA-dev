@@ -761,16 +761,29 @@ def _sweep_item(item_pk, job_pk, cutoff, force=False):
         item_row = BackgroundProcessingTask.objects.select_for_update().get(pk=item_pk)
         amount = max(_left(job_row, item_row), 0)
         _move_wallet(locked.pk, -amount)
-        BackgroundProcessingTask.objects.filter(pk=item_pk).update(
-            released_credits=F("released_credits") + amount,
-            status=BackgroundTaskStatus.FAILURE,
-            # Retryable; its existing text says no credits were charged.
-            reason_code=ReasonCode.PROVIDER_FAILURE,
-            finished_at=timezone.now(),
+        # An item that already succeeded or was cancelled keeps its end: only
+        # its credits come back. A typed create's task succeeds with its
+        # save, so a worker that dies before the settlement leaves this.
+        ended = item_row.status in (
+            BackgroundTaskStatus.SUCCESS,
+            BackgroundTaskStatus.CANCELLED,
         )
+        BackgroundProcessingTask.objects.filter(pk=item_pk).update(
+            released_credits=F("released_credits") + amount
+        )
+        if not ended:
+            BackgroundProcessingTask.objects.filter(pk=item_pk).update(
+                status=BackgroundTaskStatus.FAILURE,
+                # Retryable; its existing text says no credits were charged.
+                reason_code=ReasonCode.PROVIDER_FAILURE,
+                finished_at=timezone.now(),
+            )
+        # Counted either way: a batch closes once every paper is.
+        succeeded = item_row.status == BackgroundTaskStatus.SUCCESS
         AIJob.objects.filter(pk=job_pk).update(
             released_credits=F("released_credits") + amount,
-            failed_items=F("failed_items") + 1,
+            completed_items=F("completed_items") + (1 if succeeded else 0),
+            failed_items=F("failed_items") + (0 if succeeded else 1),
         )
         _audit(
             AuditAction.CREDIT_HOLD_SWEPT,

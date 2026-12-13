@@ -66,6 +66,7 @@ from dashboard.risk import (
 from students.models import BackgroundTaskType, StudentSubmission
 from students.serializers import StudentListSerializer
 from students.task_tracking import create_processing_task, launch_processing_task
+from tags.assignment_field import prefetch_tags
 from users.mixins import UserCacheMixin
 from users.models import CustomUser, UserTypes
 from users.permissions import HasCreditBalance
@@ -1347,6 +1348,7 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
+        assignments = Assignment.objects.all()
         if user.user_type == UserTypes.STUDENT:
             # H-147: a student's course answer nests the student's own view
             # of each assignment, which reads the student's own submission
@@ -1357,6 +1359,8 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
                 to_attr="viewer_submissions",
             )
         else:
+            # Each nested assignment shows its tags (students never get them).
+            assignments = prefetch_tags(assignments)
             submissions = Prefetch(
                 "assignments__submissions",
                 queryset=StudentSubmission.objects.only("id", "assignment_id"),
@@ -1367,7 +1371,7 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
                 "topics",
                 # CourseSerializer nests AssignmentListSerializer and counts
                 # assignments; without this each course re-queried them.
-                "assignments",
+                Prefetch("assignments", queryset=assignments),
                 # AssignmentListSerializer.get_submission_count calls
                 # .count() on the reverse relation, which reads a prefetch
                 # cache when one exists and issues a COUNT per assignment

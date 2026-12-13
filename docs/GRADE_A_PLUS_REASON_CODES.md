@@ -396,6 +396,18 @@ HTTP 400 · USER · Not retryable
 | Params | none |
 | Returned by | Whole request: `PATCH assignments/{id}` and `PATCH assignments/{id}/update-async` asking for `PUBLISHED` on an assignment with no questions and no `raw_input` to process. |
 
+#### `ASSIGNMENT_STILL_PROCESSING`
+
+HTTP 409 · USER · Not retryable
+
+| Field | Detail |
+|----|----|
+| Message | We're still working on an assignment with this title and text. |
+| What to do | Wait for it to finish, or change the title. |
+| Params | `task_id`: the task that is processing it. Sent only to the teacher who started it, so it can be missing. |
+| When | A typed create repeats the course, title and text of one that is still processing. Nothing is processed or charged. |
+| Returned by | Whole request: `POST assignments` and `POST assignments/create-async`. |
+
 #### `ASSIGNMENT_GENERATION_FAILED`
 
 HTTP 502 · MODEL · Not retryable
@@ -956,6 +968,7 @@ Filters: `reason_code` (exact), `outcome`, `action`, `actor_id`, `actor_role`, `
 | `NOT_RETRYABLE` | Grading, credits and plan | 409 | No |
 | `SUBMISSION_NOT_GRADED` | Grading, credits and plan | 400 | No |
 | `ASSIGNMENT_NOT_PROCESSED` | Grading, credits and plan | 400 | No |
+| `ASSIGNMENT_STILL_PROCESSING` | Grading, credits and plan | 409 | No |
 | `OVERAGE_CAP_EXCEEDED` | Grading, credits and plan | 400 | No |
 | `ACCOUNT_LOCKED` | Sign-in locks | 401 | Yes |
 | `ACCOUNT_LOCKED_BY_ADMIN` | Sign-in locks | 401 | No |

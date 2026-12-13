@@ -20,7 +20,7 @@ from unittest.mock import patch
 from django.urls import reverse
 from rest_framework import status
 
-from assignments.models import Assignment
+from assignments.models import Assignment, PendingAssignment
 from assignments.tests_typed_assignment_format import (
     EXTRACT,
     TypedBase,
@@ -74,22 +74,18 @@ class DuplicateBase(TypedBase):
 class CreateAsyncRefusesADuplicate(DuplicateBase):
     URL_NAME = "assignment-create-async"
 
-    def test_a_second_post_is_a_coded_409(self):
-        first, _, _ = self.post()
-        self.assertEqual(first.status_code, status.HTTP_202_ACCEPTED)
+    # One still processing, and one made ready by create-async, are in
+    # tests_pending_create (owner 2026-12-13).
+    def test_a_post_that_repeats_an_assignment_is_a_coded_409(self):
+        self.URL_NAME = "assignment-list"
+        self.assertEqual(self.post()[0].status_code, status.HTTP_202_ACCEPTED)
+        self.URL_NAME = "assignment-create-async"
         second, ai, launch = self.post()
         self.assert_refused(second)
         self.assert_nothing_started(ai, launch)
         self.assertEqual(Assignment.objects.filter(title="Same").count(), 1)
-        self.assertEqual(BackgroundProcessingTask.objects.count(), 1)
-
-    def test_a_race_past_the_check_is_the_same_409(self):
-        self.post()
-        with patch(PRECHECK, return_value=False):
-            second, ai, launch = self.post()
-        self.assert_refused(second)
-        self.assert_nothing_started(ai, launch)
-        self.assertEqual(BackgroundProcessingTask.objects.count(), 1)
+        self.assertFalse(BackgroundProcessingTask.objects.exists())
+        self.assertFalse(PendingAssignment.objects.exists())
 
     def test_a_different_title_or_course_is_not_a_duplicate(self):
         self.post()

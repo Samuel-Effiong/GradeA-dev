@@ -106,7 +106,7 @@ from users.mixins import UserCacheMixin
 from users.models import UserTypes
 from users.permissions import HasCreditBalance
 
-from . import category_fields
+from . import category_fields, pending
 from .duplicates import save_new_assignment
 from .file_uploads import sha256_of_uploaded_file, upload_assignment_file
 from .models import AssignmentGenerationMessage  # Rubric
@@ -343,8 +343,10 @@ def typed_extraction_content(raw_input):
             409: OpenApiResponse(
                 description=(
                     "ASSIGNMENT_ALREADY_EXISTS: the course already has an "
-                    "assignment with this title and text. Nothing was "
-                    "processed or charged."
+                    "assignment with this title and text. "
+                    "ASSIGNMENT_STILL_PROCESSING: one with this title and "
+                    "text is still being processed; `params.task_id` is its "
+                    "task. Nothing was processed or charged."
                 )
             ),
             502: OpenApiResponse(
@@ -545,6 +547,18 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         else:
             return Assignment.objects.none()
 
+    def retrieve(self, request, *args, **kwargs):
+        try:
+            return super().retrieve(request, *args, **kwargs)
+        except Http404:
+            # One create-async promised and the AI is still reading: its
+            # teacher may open it by its id (never cached). Once it is ready
+            # it is an assignment like any other, so look again.
+            waiting = pending.readable(request.user, kwargs["pk"])
+            if waiting is None:
+                return super().retrieve(request, *args, **kwargs)
+            return Response(self.get_serializer(waiting).data)
+
     def get_permissions(self):
         # Q4 A (owner 2026-12-02): a typed create starts a billed AI call,
         # so it checks credits first, as upload does (create-async carries
@@ -599,6 +613,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         set_status(assignment, assignment_status, processing_follows=True)
         # Bug 2 (owner 2026-12-03): a duplicate is a coded 409, not a 500.
         save_new_assignment(assignment)
+        pending.refuse_if_processing(assignment, request.user)
 
         emit(
             AuditAction.ASSIGNMENT_CREATE,
@@ -627,7 +642,13 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
     @extend_schema(
         tags=["Assignments"],
         summary="Create an assignment asynchronously",
-        description="Create an assignment asynchronously using background task.",
+        description=(
+            "Create an assignment in the background. It appears in lists only "
+            "once it is ready. Until then GET /assignments/{assignment_id} "
+            "answers its teacher, and every other action on that id is a 404. "
+            "If processing fails or is cancelled it never appears, and the "
+            "same title and text can be sent again."
+        ),
         responses={
             202: OpenApiResponse(
                 response=AssignmentCreateResponseSerializer,
@@ -639,8 +660,10 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             409: OpenApiResponse(
                 description=(
                     "ASSIGNMENT_ALREADY_EXISTS: the course already has an "
-                    "assignment with this title and text. Nothing was "
-                    "processed or charged."
+                    "assignment with this title and text. "
+                    "ASSIGNMENT_STILL_PROCESSING: one with this title and "
+                    "text is still being processed; `params.task_id` is its "
+                    "task. Nothing was processed or charged."
                 )
             ),
             500: OpenApiResponse(description="Internal server error"),
@@ -656,7 +679,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         # the viewset's own role check is kept.
         permission_classes=[IsAuthenticated, IsTeacherOrReadOnly, HasCreditBalance],
     )
-    @transaction.atomic
     def create_async(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -683,33 +705,16 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         )
         # Q3 = A2: PUBLISHED waits for the processing that follows.
         set_status(assignment, assignment_status, processing_follows=True)
-        # Bug 2 (owner 2026-12-03): a duplicate is a coded 409, not a 500.
-        save_new_assignment(assignment)
-
-        emit(
-            AuditAction.ASSIGNMENT_CREATE,
-            actor=request.user,
-            request=request,
-            target_type="Assignment",
-            target_id=assignment.id,
-            outcome=AuditOutcome.SUCCESS,
-            metadata={"course_id": str(course.id)},
-        )
-
-        content = typed_extraction_content(raw_input)
-
-        processing_task = create_processing_task(
-            requested_by=request.user,
-            task_type=BackgroundTaskType.ASSIGNMENT_EXTRACTION,
-            assignment=assignment,
-            meta={"step": "Queued for assignment extraction"},
-        )
+        # Owner 2026-12-13: not an Assignment until the AI has read it, so
+        # nothing shows it. Committed before the dispatch: the worker reads
+        # these rows.
+        processing_task = pending.claim(assignment, requested_by=request.user)
         task = launch_processing_task(
             extract_assignment_background_task,
             processing_task,
             str(request.user.id),
             str(assignment.id),
-            content,
+            typed_extraction_content(raw_input),
             raw_input=raw_input,
             keep_existing_title=True,
         )
@@ -770,15 +775,9 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         )
         serializer.is_valid(raise_exception=True)
         raw_input = serializer.validated_data.get("raw_input")
-        topic = serializer.validated_data.get("topic")
-        # Epic E2: saved on both branches (the extraction save below does not
-        # carry them).
         picked = category_fields.picked(serializer.validated_data)
 
         if raw_input:
-            if picked:
-                category_fields.apply(instance, picked)
-                instance.save(update_fields=[*picked, "updated_at"])
             # The permission raises the coded refusal itself; a False (no
             # signed-in user) is answered with the same refusal (owner
             # 2026-12-03, "proper format").
@@ -793,6 +792,11 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             # G4: a title sent with the text is the teacher's and is kept,
             # as is the stored one. Q3 = A2: PUBLISHED waits for processing.
             instance.title = serializer.validated_data.get("title", instance.title)
+            # Checked together above; the extraction's save below stores them
+            # with the new questions, so a failed one changes nothing.
+            instance.course = serializer.validated_data.get("course", instance.course)
+            instance.topic = serializer.validated_data.get("topic", instance.topic)
+            category_fields.apply(instance, picked)
             set_status(
                 instance,
                 serializer.validated_data.get("status"),
@@ -802,7 +806,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 request.user,
                 instance,
                 content,
-                topic=topic,
+                topic=instance.topic,
                 raw_input=raw_input,
                 keep_existing_title=True,
                 generate_raw_input=True,

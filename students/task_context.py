@@ -28,7 +28,11 @@ def get_task_context(processing_task: BackgroundProcessingTask) -> Dict[str, Any
     }
 
     task_type = processing_task.task_type
-    assignment = processing_task.assignment
+    # A typed create's assignment exists only once it is ready: until then
+    # the pending one has the same id, course and topic.
+    assignment = processing_task.assignment or getattr(
+        processing_task, "pending_assignment", None
+    )
     submission = processing_task.submission
     batch_session = processing_task.batch_session
 

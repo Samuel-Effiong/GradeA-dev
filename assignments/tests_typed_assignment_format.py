@@ -30,7 +30,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from assignments.models import Assignment, AssignmentStatus
+from assignments.models import Assignment, AssignmentStatus, PendingAssignment
 from assignments.services import AssignmentProcessingService
 from assignments.tasks import (
     extract_assignment_background_task,
@@ -103,6 +103,14 @@ def give_credits(teacher):
     )
 
 
+def run_launched(launch, task=extract_assignment_background_task):
+    """Deliver the message a patched launch_processing_task was given, with
+    the tracked id the real one adds."""
+    row, *args = launch.call_args.args[1:]
+    kwargs = {**launch.call_args.kwargs, "processing_task_id": str(row.id)}
+    return task.apply(args=args, kwargs=kwargs)
+
+
 class TypedBase(RigorFixtureMixin, APITestCase):
     def setUp(self):
         self.course = self.make_course()
@@ -162,10 +170,8 @@ class CreateIsFormatted(TypedBase):
                 format="json",
             )
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        run_launched(launch).get()
         assignment = Assignment.objects.get(course=self.course, title="Mine")
-        args, kwargs = launch.call_args.args[2:], launch.call_args.kwargs
-        extract_assignment_background_task.apply(args=list(args), kwargs=kwargs).get()
-        assignment.refresh_from_db()
         self.assert_standard_document(assignment)
         self.assert_ai_read_the_typed_text(mock_ai)
         self.assertEqual(assignment.title, "Mine")
@@ -336,11 +342,7 @@ class NotPublishedUntilProcessed(TypedBase):
                 format="json",
             )
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        return Assignment.objects.get(pk=response.data["assignment_id"]), launch
-
-    def run_task(self, launch, task=extract_assignment_background_task):
-        args, kwargs = launch.call_args.args[2:], launch.call_args.kwargs
-        return task.apply(args=list(args), kwargs=kwargs)
+        return response.data["assignment_id"], launch
 
     def assert_not_processed_refusal(self, response):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -364,29 +366,17 @@ class NotPublishedUntilProcessed(TypedBase):
 
     @patch(EXTRACT, side_effect=lambda *a, **k: payload())
     def test_create_async_publishes_only_once_processed(self, mock_ai):
-        assignment, launch = self.create_async({"status": "PUBLISHED"})
-        self.assertEqual(assignment.status, AssignmentStatus.DRAFT)
-        self.assertEqual(assignment.requested_status, AssignmentStatus.PUBLISHED)
-        self.run_task(launch).get()
-        assignment.refresh_from_db()
+        pk, launch = self.create_async({"status": "PUBLISHED"})
+        waiting = PendingAssignment.objects.get(pk=pk)
+        self.assertEqual(waiting.status, AssignmentStatus.DRAFT)
+        self.assertEqual(waiting.requested_status, AssignmentStatus.PUBLISHED)
+        run_launched(launch).get()
+        assignment = Assignment.objects.get(pk=pk)
         self.assertEqual(assignment.status, AssignmentStatus.PUBLISHED)
         self.assertIsNone(assignment.requested_status)
 
-    @patch(EXTRACT, side_effect=RuntimeError("model down"))
-    def test_a_failed_create_async_is_kept_in_draft_with_the_teachers_text(
-        self, mock_ai
-    ):
-        assignment, launch = self.create_async({"status": "PUBLISHED"})
-        self.run_task(launch)  # fails; the task's own failure message stands
-        assignment.refresh_from_db()
-        self.assertEqual(assignment.status, AssignmentStatus.DRAFT)
-        self.assertEqual(assignment.raw_input, TYPED)
-        self.assertEqual(assignment.requested_status, AssignmentStatus.PUBLISHED)
-
     def test_the_next_successful_save_applies_the_remembered_status(self):
-        assignment, launch = self.create_async({"status": "PUBLISHED"})
-        with patch(EXTRACT, side_effect=RuntimeError("model down")):
-            self.run_task(launch)
+        assignment = self.unprocessed(requested_status=AssignmentStatus.PUBLISHED)
         with patch(EXTRACT, side_effect=lambda *a, **k: payload()):
             response = self.client.patch(
                 reverse("assignment-detail", kwargs={"pk": assignment.id}),
@@ -449,7 +439,7 @@ class NotPublishedUntilProcessed(TypedBase):
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         assignment.refresh_from_db()
         self.assertEqual(assignment.status, AssignmentStatus.DRAFT)
-        self.run_task(launch, update_assignment_background_task).get()
+        run_launched(launch, update_assignment_background_task).get()
         assignment.refresh_from_db()
         self.assertEqual(assignment.status, AssignmentStatus.PUBLISHED)
 
@@ -527,15 +517,15 @@ class RequestedStatusInTeacherReplies(TypedBase):
             )
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         self.assertEqual(response.data["requested_status"], "PUBLISHED")
-        assignment = Assignment.objects.get(pk=response.data["assignment_id"])
+        # Not in the list until it is ready (owner 2026-12-13).
+        waiting = PendingAssignment.objects.get(pk=response.data["assignment_id"])
+        reply = self.detail(waiting)
+        self.assertEqual(
+            (reply["status"], reply["requested_status"]), ("DRAFT", "PUBLISHED")
+        )
 
-        for reply in (self.detail(assignment), self.list_row(assignment)):
-            self.assertEqual(
-                (reply["status"], reply["requested_status"]), ("DRAFT", "PUBLISHED")
-            )
-
-        args, kwargs = launch.call_args.args[2:], launch.call_args.kwargs
-        extract_assignment_background_task.apply(args=list(args), kwargs=kwargs).get()
+        run_launched(launch).get()
+        assignment = Assignment.objects.get(pk=waiting.pk)
 
         for reply in (self.detail(assignment), self.list_row(assignment)):
             self.assertEqual(

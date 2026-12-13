@@ -68,12 +68,10 @@ class AssignmentCrudAuditTest(RigorFixtureMixin, APITestCase):
         self.assertEqual(str(event.target_id), str(assignment.id))
         self.assertEqual(event.metadata["course_id"], str(self.course.id))
 
-    @patch("assignments.views.launch_processing_task")
-    @patch("assignments.views.create_processing_task")
-    def test_create_async_emits_exactly_one_event(self, mock_create_task, mock_launch):
-        mock_create_task.return_value = MagicMock()
-        mock_launch.return_value = FAKE_TASK
-
+    @patch("assignments.views.launch_processing_task", return_value=FAKE_TASK)
+    def test_create_async_emits_nothing_until_the_assignment_is_made(self, mock_launch):
+        """Owner 2026-12-13: the worker makes the assignment, and emits the
+        one event (assignments.tests_pending_create.OnSuccess)."""
         response = self.client.post(
             reverse("assignment-create-async"),
             {
@@ -86,11 +84,9 @@ class AssignmentCrudAuditTest(RigorFixtureMixin, APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        assignment = Assignment.objects.get(course=self.course, title="Async Create")
-        self.assertEqual(AuditEvent.objects.count(), 1)
+        # The request itself is recorded as any other write is.
         event = AuditEvent.objects.get()
-        self.assertEqual(event.action, AuditAction.ASSIGNMENT_CREATE)
-        self.assertEqual(str(event.target_id), str(assignment.id))
+        self.assertEqual(event.action, AuditAction.STATE_CHANGE)
 
     def test_partial_update_emits_exactly_one_event(self):
         assignment = Assignment.objects.create(

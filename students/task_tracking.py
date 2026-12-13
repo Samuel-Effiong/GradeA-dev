@@ -47,6 +47,10 @@ TERMINAL_TASK_STATUSES = {
 # Kept as aliases (rather than importing AutoGrader.error_messages directly
 # at every call site) so existing imports of these two names keep working.
 DEFAULT_TASK_FAILURE_MESSAGE = DEFAULT_ERROR_MESSAGE
+TASK_STOPPED_MESSAGE = (
+    "This task stopped unexpectedly before it could finish. "
+    "Please try again, or contact support if this continues."
+)
 describe_task_error = describe_background_task_error
 
 
@@ -223,7 +227,23 @@ def update_processing_task(
             update_fields.append("finished_at")
 
         task.save(update_fields=update_fields)
+        _drop_pending_assignment(task)
         return task
+
+
+def _drop_pending_assignment(task):
+    """Owner, 2026-12-13: an assignment whose create failed or was cancelled
+    never appears. Its pending row goes in the transaction that ends the
+    task. No query for any other task or status."""
+    if (
+        task.task_type != BackgroundTaskType.ASSIGNMENT_EXTRACTION
+        or task.status
+        not in (BackgroundTaskStatus.FAILURE, BackgroundTaskStatus.CANCELLED)
+    ):
+        return
+    from assignments.pending import drop
+
+    drop(task)
 
 
 def claim_processing_task_start(processing_task_id, *, stale_after, meta=None):
@@ -569,6 +589,13 @@ def cleanup_cancelled_task_artifacts(processing_task):
         )
         return None
 
+    if (
+        processing_task.task_type == BackgroundTaskType.ASSIGNMENT_EXTRACTION
+        and assignment.questions
+    ):
+        # Typed text that was processed is the teacher's, however it ended.
+        return None
+
     assignment_id = str(assignment.id)
 
     # Detach tracked tasks first; deleting the assignment would otherwise cascade
@@ -610,6 +637,7 @@ def cancel_processing_task(processing_task):
             update_fields.append("finished_at")
 
         processing_task.save(update_fields=update_fields)
+        _drop_pending_assignment(processing_task)
         cleanup_cancelled_task_artifacts(processing_task)
         _release_unused_hold(processing_task)
         _close_cancelled_queue(processing_task)
@@ -678,10 +706,7 @@ def normalize_processing_task_status(processing_task):
             processing_task.id,
             error=None,
             meta={"celery_state": state},
-            fallback_message=(
-                "This task stopped unexpectedly before it could finish. "
-                "Please try again, or contact support if this continues."
-            ),
+            fallback_message=TASK_STOPPED_MESSAGE,
         )
         return processing_task.status
 

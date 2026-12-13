@@ -4,6 +4,8 @@ changes. A redelivery after success does nothing; a failed row that is run
 again still runs."""
 
 import json
+import uuid
+from unittest.mock import patch
 
 from django.test import override_settings
 from django.urls import reverse
@@ -14,12 +16,12 @@ from assignments.tasks import (
     extract_assignment_background_task,
     update_assignment_background_task,
 )
-from assignments.tests_typed_assignment_format import payload
+from assignments.tests_typed_assignment_format import payload, run_launched
 from assignments.views import typed_extraction_content
 from billing.testing.uncharged import UnchargedMixin, reply
 from classrooms.models import Course, Session
 from students.models import BackgroundProcessingTask, BackgroundTaskType
-from students.task_tracking import create_processing_task
+from students.task_tracking import cancel_processing_task, create_processing_task
 from users.models import CustomUser, UserTypes
 
 GOOD = json.dumps(payload())
@@ -173,6 +175,53 @@ class Typed(UnchargedMixin):
                 self.run_task(task, assignment, row, reply(GOOD, 700))
                 self.assertTrue(assignment.questions)
                 self.assertSpent(self.teacher, spent)
+
+    # -- create-async (owner, 2026-12-13: no assignment until it is ready) -------
+
+    def create_async(self, *replies, while_reading=None):
+        """Post it, deliver the message, and return its task row."""
+        with patch("assignments.views.launch_processing_task") as launch:
+            launch.return_value.id = str(uuid.uuid4())
+            response = self.client.post(
+                reverse("assignment-create-async"),
+                {"course": str(self.course.id), "raw_input": "Q1.", "title": "New"},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 202, response.content[:300])
+        row = BackgroundProcessingTask.objects.latest("created_at")
+        with self.provider(*replies) as model:
+            if while_reading is not None:
+                answers = iter(replies)
+
+                def read(*args, **kwargs):
+                    while_reading(row)
+                    return next(answers)
+
+                model.side_effect = read
+            run_launched(launch)
+        row.refresh_from_db()
+        return row
+
+    def test_create_async_is_charged_when_its_assignment_is_made(self):
+        row = self.create_async(reply("{", 100), reply(GOOD, 700))
+        self.assertEqual((row.status, row.assignment.title), ("SUCCESS", "New"))
+        self.assertSpent(self.teacher, 700)
+
+    def test_create_async_that_makes_no_assignment_is_uncharged(self):
+        def lose_the_course(row):
+            Course.objects.filter(pk=self.course.pk).update(teacher=None)
+
+        ends = {
+            "refused": (None, refused_by_the_save(), "FAILURE"),
+            "cancelled": (cancel_processing_task, GOOD, "CANCELLED"),
+            "course lost": (lose_the_course, GOOD, "FAILURE"),
+        }
+        for name, (during, answer, status) in ends.items():
+            with self.subTest(name):
+                row = self.create_async(reply(answer, 100), while_reading=during)
+                self.assertEqual(row.status, status)
+                self.assertFalse(Assignment.objects.exists())
+                self.assertSpent(self.teacher)
 
 
 @override_settings(BILLING_HOLDS_ENABLED=True)

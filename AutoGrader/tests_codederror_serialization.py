@@ -72,6 +72,14 @@ def _all_subclasses(cls):
         yield from _all_subclasses(sub)
 
 
+def _local_to_a_test(cls):
+    """Defined inside a test's function. It can't be pickled, and it stays in
+    __subclasses__() until it is garbage collected, so whether this module saw
+    one depended on the order of the tests. One inside an app function counts."""
+    in_tests = any(part.startswith("test") for part in cls.__module__.split("."))
+    return in_tests and "<locals>" in cls.__qualname__
+
+
 def coded_classes():
     for config in apps.get_app_configs():
         for module in ("exceptions", "errors", "uploads"):
@@ -84,6 +92,7 @@ def coded_classes():
             cls
             for cls in _all_subclasses(CodedError)
             if getattr(cls, "reason_code", None) in REASON_CODES
+            and not _local_to_a_test(cls)
         },
         key=lambda cls: cls.__qualname__,
     )
@@ -145,6 +154,24 @@ class CodedErrorSerializationTests(SimpleTestCase):
         ):
             self.assertIn(expected, names)
 
+    def test_reflection_skips_only_a_class_local_to_a_test(self):
+        # Plain classes, not CodedErrors: a real one would stay in
+        # __subclasses__() and reach the tests below.
+        def local_class(module):
+            return type(
+                "Local",
+                (),
+                {
+                    "__module__": module,
+                    "__qualname__": "somewhere.<locals>.Local",
+                    "reason_code": ReasonCode.RUBRIC_MISSING,
+                },
+            )
+
+        in_a_test, in_an_app = local_class(__name__), local_class("students.exceptions")
+        with patch(f"{__name__}._all_subclasses", return_value=[in_a_test, in_an_app]):
+            self.assertEqual(coded_classes(), [in_an_app])
+
     def test_pickle_at_every_protocol_and_copy(self):
         for cls in coded_classes():
             error = sample(cls)
@@ -199,6 +226,11 @@ SYNC_ONLY_EMAIL_CODES = frozenset(
 )
 
 #: What builds those codes' entries: a task must not call them either.
+#: Owner 2026-12-13: this 409 names the task already running, to the teacher
+#: who started it. It is answered in the request only: the one module that
+#: raises it has no task, and no task module may name the functions that do.
+SYNC_ONLY_ID_PARAMS = frozenset({(ReasonCode.ASSIGNMENT_STILL_PROCESSING, "task_id")})
+STILL_PROCESSING_RAISERS = frozenset({"refuse_if_processing", "claim"})
 SYNC_ONLY_ENTRY_BUILDERS = frozenset({"import_roster", "add_teachers_batch"})
 
 REPO = Path(settings.BASE_DIR)
@@ -297,6 +329,8 @@ class StoredFormPersonalDataTests(SimpleTestCase):
             for name in spec.params:
                 if code in SYNC_ONLY_EMAIL_CODES and name == "email":
                     continue
+                if (code, name) in SYNC_ONLY_ID_PARAMS:
+                    continue
                 with self.subTest(code=code, param=name):
                     self.assertNotIn("email", name)
                     self.assertFalse(name == "id" or name.endswith("_id"), name)
@@ -309,6 +343,20 @@ class StoredFormPersonalDataTests(SimpleTestCase):
 
     def test_no_sync_only_email_code_is_raised_or_reached_from_a_task(self):
         self.assertEqual(sync_only_violations(_production_modules()), [])
+
+    def test_the_still_processing_refusal_is_never_raised_in_a_task(self):
+        names = {"AssignmentStillProcessingError", "ASSIGNMENT_STILL_PROCESSING"}
+        raisers = set()
+        for rel, source in _production_modules():
+            tree = ast.parse(source)
+            if _defines_a_task(tree):
+                found = (names | STILL_PROCESSING_RAISERS).intersection(_names_in(tree))
+                self.assertEqual(found, set(), rel)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Raise) and node.exc is not None:
+                    if names.intersection(_names_in(node.exc)):
+                        raisers.add(rel)
+        self.assertEqual(raisers, {"assignments/pending.py"})
 
     def test_the_guard_catches_what_it_is_meant_to(self):
         cases = {

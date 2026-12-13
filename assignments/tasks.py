@@ -16,6 +16,8 @@ from ai_processor.services import GRADING_ASSIGNMENT_PROMPT, ai_processor
 from audit import history
 from audit.emitter import emit
 from audit.enums import AuditAction, AuditOutcome, ErrorClass, ReasonCode
+from AutoGrader import beat_locks
+from AutoGrader.beat_locks import single_instance
 from AutoGrader.dispatch import (
     BROKER_UNAVAILABLE_ERRORS,
     ProcessingTemporarilyUnavailable,
@@ -97,6 +99,7 @@ from students.task_tracking import (
 )
 from users.models import CustomUser, UserTypes
 
+from . import pending
 from .exceptions import InvalidUploadFileError
 from .file_uploads import sha256_of_upload_payload, upload_assignment_file
 from .models import Assignment, AssignmentStatus
@@ -278,15 +281,15 @@ def extract_assignment_background_task(
     )
     try:
         ensure_task_not_cancelled(processing_task_id)
+        user = CustomUser.objects.get(id=user_id)
+        # Not saved yet: it is made by the save below, once it is ready.
+        assignment = pending.load(assignment_id, user, processing_task_id)
         mark_processing_task_started(
             processing_task_id, meta={"step": "Extracting assignment content"}
         )
         self.update_state(
             state="PROGRESS", meta={"step": "Extracting assignment content"}
         )
-
-        assignment = Assignment.objects.get(id=assignment_id)
-        user = CustomUser.objects.get(id=user_id)
 
         ensure_task_not_cancelled(processing_task_id)
         assignment = AssignmentProcessingService.update_assignment_from_extraction(
@@ -314,6 +317,9 @@ def extract_assignment_background_task(
             "assignment_id": assignment_id,
             "message": "Assignment extracted successfully",
         }
+    except pending.NothingToDo:
+        logger.info("Assignment extraction already over: assignment=%s", assignment_id)
+        return {"status": "ENDED", "assignment_id": assignment_id}
     except TaskCancelledError:
         mark_processing_task_cancelled(
             processing_task_id, meta={"step": "Assignment extraction cancelled"}
@@ -2401,3 +2407,11 @@ def prerender_assignment_pdfs(self, assignment_id):
             )
 
     return f"Pre-rendered: {', '.join(warmed) or 'nothing (already cached)'}"
+
+
+@shared_task(bind=True, max_retries=0)
+@single_instance(max_hold=beat_locks.EVERY_5_MIN, ttl=beat_locks.EVERY_5_MIN_TTL)
+def sweep_pending_assignments(self):
+    """Every 15 minutes (owner, 2026-12-13): end the assignments still shown
+    as processing whose task stopped (assignments.pending.sweep)."""
+    return pending.sweep()

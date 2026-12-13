@@ -74,6 +74,26 @@ class ItemSweepTests(TestCase):
             CreditLedger.objects.filter(user_id=self.wallet.user_id).exists()
         )
 
+    def test_an_item_that_already_ended_gives_the_hold_back_and_keeps_its_end(self):
+        """Owner 2026-12-13: a typed create's task succeeds with its save. A
+        worker that dies before the settlement leaves the hold: the sweep
+        returns it, and must not call the finished work a failure."""
+        started = timezone.now() - holds().item_sweep_window() - timedelta(minutes=1)
+        for status, counted in (("SUCCESS", (1, 0)), ("CANCELLED", (0, 1))):
+            with self.subTest(status):
+                item = self.held_item(started_at=started, status=status)
+                before = fresh(item).finished_at
+                AIJob.objects.update(completed_items=0, failed_items=0)
+                self.assertEqual(holds().sweep_stale_holds()["items_swept"], 1)
+                item = fresh(item)
+                self.assertEqual((item.hold_state, item.status), ("RETURNED", status))
+                self.assertEqual((item.reason_code, item.finished_at), ("", before))
+                job = fresh(self.job)
+                # Counted, so a batch can still close.
+                self.assertEqual((job.completed_items, job.failed_items), counted)
+                self.assertEqual(fresh(self.wallet).reserved_credits, 0)
+                self.assertEqual(holds().check_invariants(self.wallet), [])
+
     def test_the_sweep_margin_is_an_editable_setting(self):
         # SM ruling (6): the margin lives in BillingSettings (default 15 min).
         settings_row = BillingSettings.load()
