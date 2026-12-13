@@ -260,9 +260,9 @@ class TeacherPayloadsCarryNoDisagreementTest(Base):
         types = [r.get("type") for r in reasons]
         for kind in DISAGREEMENT_TYPES:
             self.assertNotIn(kind, types)
-        # Everything else is still sent.
-        self.assertIn("extraction_flag", types)
-        self.assertTrue(any(r.get("resolved") == "confirmed" for r in reasons))
+        # The real reason is still sent; the teacher's resolution is a
+        # record, not a reason (owner, 2026-12-13).
+        self.assertEqual(types, ["extraction_flag"])
 
     def test_the_submission_page(self):
         self.assert_no_disagreement(
