@@ -697,8 +697,8 @@ def add_course_subject(assignment_id):
 
     The assignment is saved by now, so nothing here may fail it: an error is
     logged, with ids only. The subject is the course's now, not the one it had
-    when the work began. Nothing is added when the assignment already carries
-    it, or is full, or the tag was deleted or merged away a moment ago."""
+    when the work began; after a merge a moment ago, that is the kept tag.
+    Nothing is added when the assignment already carries it or is full."""
     try:
         with transaction.atomic():
             _add_course_subject(assignment_id)
@@ -712,16 +712,22 @@ def add_course_subject(assignment_id):
 
 def _add_course_subject(assignment_id):
     with zero_credit_scope("tag.course_subject"):
-        course = (
-            Course.objects.select_related("teacher")
-            .filter(assignments=assignment_id, subject_tag__isnull=False)
-            .first()
+        with_subject = Course.objects.select_related("teacher").filter(
+            assignments=assignment_id, subject_tag__isnull=False
         )
+        course = with_subject.first()
         if course is None:
             return
         # The same order as set_assignment_tags: the assignment, then the tag.
         Assignment.objects.select_for_update().filter(pk=assignment_id).exists()
         tag = lock_course_subject(course.teacher, course.subject_tag_id)
+        if tag is None:
+            # Merged away or deleted since the read. A merge has given the
+            # course the kept tag: look again, once.
+            course = with_subject.first()
+            if course is None:
+                return
+            tag = lock_course_subject(course.teacher, course.subject_tag_id)
         if tag is None:
             return
         current = set(

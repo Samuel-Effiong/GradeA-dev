@@ -307,6 +307,46 @@ class HookTests(TestCase):
         )
         self.assertEqual(tags_of(made), {"Biology"})
 
+    def between_read_and_lock(self, *changes):
+        """Run the hook with one of `changes` made just before each of its
+        tag locks; returns the assignment and how many locks it tried."""
+        made = self.w.assignment(self.course)
+        real, left, calls = services.lock_course_subject, list(changes), []
+
+        def lock(teacher, tag_id):
+            calls.append(tag_id)
+            if left:
+                left.pop(0)()
+            return real(teacher, tag_id)
+
+        with patch("tags.services.lock_course_subject", lock):
+            with self.assertNoLogs("tags.services", "ERROR"):
+                services.add_course_subject(made.pk)
+        return made, len(calls)
+
+    def test_a_merge_after_the_read_still_adds_the_kept_tag(self):
+        kept = subject(self.teacher, "Science")
+        made, locks = self.between_read_and_lock(
+            lambda: services.merge_tags(self.tag, kept, 0)
+        )
+        self.assertEqual((tags_of(made), locks), ({"Science"}, 2))
+        event = AuditEvent.objects.get(action="ASSIGNMENT_TAGS_SET")
+        self.assertEqual(event.after, {"tag_ids": [str(kept.pk)]})
+
+    def test_a_delete_after_the_read_adds_nothing(self):
+        made, locks = self.between_read_and_lock(
+            lambda: services.delete_tag(self.tag, 0)
+        )
+        self.assertEqual((tags_of(made), locks), (set(), 1))
+
+    def test_it_looks_again_only_once(self):
+        second, third = subject(self.teacher, "B"), subject(self.teacher, "C")
+        made, locks = self.between_read_and_lock(
+            lambda: services.merge_tags(self.tag, second, 0),
+            lambda: services.merge_tags(second, third, 0),
+        )
+        self.assertEqual((tags_of(made), locks), (set(), 2))
+
     def test_a_full_assignment_is_left_alone(self):
         made = self.w.assignment(self.course)
         own = [
@@ -409,7 +449,7 @@ class RaceTests(TransactionTestCase):
 
     ROUNDS = 25
 
-    def race(self, change):
+    def race(self, change, after):
         with flag_on:
             w = World().build()
             for number in range(self.ROUNDS):
@@ -438,14 +478,16 @@ class RaceTests(TransactionTestCase):
                     self.assertEqual(links, {tag.pk})
                     self.assertEqual(course.subject_tag_id, tag.pk)
                 else:
-                    self.assertLessEqual(links, {kept.pk})
-                    self.assertIn(course.subject_tag_id, (None, kept.pk))
+                    # The change went first: the assignment has the subject the
+                    # course has now (the kept tag), or none after a delete.
+                    self.assertEqual(course.subject_tag_id, after and kept.pk)
+                    self.assertEqual(links, {kept.pk} if after else set())
 
     def test_against_a_delete(self):
-        self.race(lambda tag, kept: services.delete_tag(tag, 0))
+        self.race(lambda tag, kept: services.delete_tag(tag, 0), after=None)
 
     def test_against_a_merge(self):
-        self.race(lambda tag, kept: services.merge_tags(tag, kept, 0))
+        self.race(lambda tag, kept: services.merge_tags(tag, kept, 0), after=True)
 
     def test_the_tag_is_added_in_its_own_transaction_after_the_commit(self):
         with flag_on:
