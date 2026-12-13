@@ -11,10 +11,15 @@ second answer (10) differs from its first (8). Ann has 14/30 and Bob 28/30
 before the Lab (dashboard/tests_regrade_average.py).
 """
 
+import json
+import time
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.test import override_settings
+from django.utils import timezone
+from django_celery_beat.models import PeriodicTask
 
 import ai_processor.tests_reply_repeated_evaluation as reply
 import dashboard.tests_regrade_average as averages
@@ -23,7 +28,13 @@ from ai_processor.services import AIProcessor
 from assignments.models import Assignment, AssignmentStatus, AssignmentTypes
 from assignments.tasks import grade_engine_async
 from classrooms.models import StudentCourse
-from students.models import GradingState, StudentSubmission
+from students.models import (
+    BackgroundProcessingTask,
+    BackgroundTaskType,
+    GradingState,
+    StudentSubmission,
+)
+from users.models import UserTypes
 
 API = averages.API
 
@@ -239,3 +250,150 @@ class ASecondDelivery(AfreshBase):
         self.ann_lab.refresh_from_db()
         self.assertEqual(self.provider.call_count, 2)
         self.assertEqual(self.ann_lab.score, 10)
+
+
+class AScheduledRegrade(AfreshBase):
+    """schedule-grade-async on one graded paper: a re-grade the teacher
+    asked for. It has no tracked task, so its message carries the time it
+    was scheduled for, and a second delivery sees that the paper has been
+    graded since."""
+
+    def setUp(self):
+        super().setUp()
+        self.ai_says(8, 10, 0)
+        self.sync(self.ann_lab)
+
+    def schedule(self):
+        """Schedules Ann's paper, waits for the time, and gives the message."""
+        at = timezone.now() + timedelta(seconds=1)
+        self.ok(
+            self.client_for(self.teacher).post(
+                f"{API}submissions/{self.ann_lab.pk}/schedule-grade-async",
+                {"schedule_time": at.isoformat()},
+                format="json",
+            )
+        )
+        self.ann_lab.refresh_from_db()
+        sent = PeriodicTask.objects.get(name=self.ann_lab.grading_task_name)
+        time.sleep(max((at - timezone.now()).total_seconds(), 0) + 0.01)
+        return json.loads(sent.args), json.loads(sent.kwargs), str(uuid.uuid4())
+
+    def deliver(self, message):
+        result = super().deliver(message)
+        self.ann_lab.refresh_from_db()
+        return result
+
+    def feedback_runs(self):
+        return BackgroundProcessingTask.objects.filter(
+            submission=self.ann_lab, task_type=BackgroundTaskType.FORMATTED_GRADE
+        ).count()
+
+    def test_delivered_twice_it_marks_once(self):
+        message = self.schedule()
+        self.deliver(message)
+        self.assertEqual((self.provider.call_count, self.ann_lab.score), (2, 10))
+        feedback = self.feedback_runs()
+        self.deliver(message)
+        self.assertEqual((self.provider.call_count, self.ann_lab.score), (2, 10))
+        self.assertEqual(self.feedback_runs(), feedback)
+        self.assertEqual(self.ann_lab.grading_state, GradingState.DONE)
+        self.assertIsNone(self.ann_lab.scheduled_grading_at)
+        self.assertIsNone(self.ann_lab.grading_task_name)
+
+    def test_a_held_result_counts_as_graded(self):
+        self.ok(self.publish(self.ann_lab))
+        message = self.schedule()
+        self.deliver(message)
+        held = self.ann_lab.pending_result
+        self.assertEqual(float(held["score"]), 10)
+        self.deliver(message)
+        self.assertEqual(self.provider.call_count, 2)
+        self.assertEqual(self.ann_lab.pending_result, held)
+
+    def died_before_saving(self):
+        """A worker killed mid-run leaves its claim, too old to be alive."""
+        StudentSubmission.objects.filter(pk=self.ann_lab.pk).update(
+            grading_state=GradingState.RUNNING,
+            grading_started_at=timezone.now() - timedelta(hours=2),
+            scheduled_grading_at=None,
+            grading_task_name=None,
+        )
+
+    def test_when_the_first_delivery_died_the_second_runs(self):
+        message = self.schedule()
+        self.died_before_saving()
+        self.deliver(message)
+        self.assertEqual((self.provider.call_count, self.ann_lab.score), (2, 10))
+
+    def test_a_new_schedule_runs(self):
+        self.deliver(self.schedule())
+        self.deliver(self.schedule())
+        self.assertEqual((self.provider.call_count, self.ann_lab.score), (3, 0))
+
+    def test_the_teachers_own_edit_is_not_overwritten(self):
+        message = self.schedule()
+        self.deliver(message)
+        self.hand_edit(self.ann_lab, {"score": 7})
+        self.deliver(message)
+        self.assertEqual((self.provider.call_count, self.ann_lab.score), (2, 7))
+
+    def test_nor_is_it_when_the_first_delivery_died(self):
+        """The edit is newer than what was scheduled, so it stands."""
+        message = self.schedule()
+        self.hand_edit(self.ann_lab, {"score": 7})
+        self.died_before_saving()
+        self.deliver(message)
+        self.assertEqual((self.provider.call_count, self.ann_lab.score), (1, 7))
+
+    def test_a_message_stored_before_the_change_still_runs(self):
+        args, _, task_id = self.schedule()
+        self.deliver((args, {}, task_id))
+        self.assertEqual((self.provider.call_count, self.ann_lab.score), (2, 10))
+
+
+class ADisputedFreshMark(AfreshBase):
+    """The second opinion disagrees with a re-grade's mark, so that mark is
+    not saved (an older rule). The mark saved before it goes too, or a later
+    identical paper would get it."""
+
+    def marks(self, score):
+        def answer(*args, **kwargs):
+            asked = reply.numbers_asked(kwargs)
+            self.asked.append(asked)
+            return reply.reply(
+                {
+                    "question_evaluations": [
+                        reply.evaluation(n, score=score) for n in asked
+                    ],
+                    "grading_confidence": 95,
+                }
+            )
+
+        return answer
+
+    def test_only_that_saved_mark_is_removed(self):
+        self.asked = []
+        lab = self.lab_with([reply.essay(1), reply.essay(2)])
+        same = [reply.answer(1), reply.answer(2)]
+        other = [{**a, "answer_html": "<p>Something else.</p>"} for a in same]
+        ann_paper = self.paper(self.ann, lab, same)
+        self.provider.side_effect = self.marks(8)
+        self.sync(ann_paper)
+        self.sync(self.paper(self.bob, lab, other))
+
+        def disagree(processor, result, *args, **kwargs):
+            result["second_opinion"] = {"disagreements": [{"question_number": 1}]}
+            return result
+
+        self.provider.side_effect = self.marks(10)
+        with patch.object(AIProcessor, "_maybe_run_second_opinion", disagree):
+            self.sync(ann_paper)
+        self.assertEqual(self.asked, [[1, 2]] * 3)
+
+        self.asked.clear()
+        cat, dan = (self.user(name, UserTypes.STUDENT) for name in ("cat", "dan"))
+        for student, answers, asked in ((cat, same, [[1]]), (dan, other, [])):
+            StudentCourse.objects.create(student=student, course=self.course)
+            self.asked.clear()
+            self.sync(self.paper(student, lab, answers))
+            self.assertEqual(self.asked, asked)
