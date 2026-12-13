@@ -1,6 +1,7 @@
 import logging
 import random
 from datetime import timedelta
+from functools import partial
 
 from celery import shared_task, states
 from django.conf import settings
@@ -89,6 +90,7 @@ from students.task_tracking import (
     ensure_task_not_cancelled,
     get_processing_task_by_id,
     launch_processing_task,
+    lock_processing_task_for_final_save,
     mark_processing_task_cancelled,
     mark_processing_task_failure,
     mark_processing_task_started,
@@ -1389,6 +1391,38 @@ def formatted_grade_async(
         raise
 
 
+def _finish_assignment_upload(processing_task_id, session_id, file_name, outcome):
+    """End an assignment upload: the task's SUCCESS and the batch result.
+
+    Runs in the transaction that saves the assignment (owner, 2026-12-13), so
+    no cancel or crash can come between them: a cancel before it stops the
+    save, and one after it finds a finished task."""
+    lock_processing_task_for_final_save(processing_task_id)
+    update_processing_task(
+        processing_task_id,
+        status=BackgroundTaskStatus.SUCCESS,
+        meta={
+            "step": (
+                "This file was already uploaded; the existing assignment was kept"
+                if outcome.already_uploaded
+                else "Assignment uploaded successfully"
+            ),
+            "assignment_id": str(outcome.assignment.id),
+            "file_name": file_name,
+            "already_uploaded": outcome.already_uploaded,
+        },
+        finished=True,
+        error="",
+    )
+    if session_id:
+        BatchUploadSession.objects.get(id=session_id).update_result(
+            file_name,
+            "SUCCESS",
+            batch_type=BatchUploadType.ASSIGNMENT,
+            assignment_id=outcome.assignment.id,
+        )
+
+
 @shared_task(
     bind=True,
     max_retries=3,
@@ -1409,6 +1443,11 @@ def upload_assignment_async(
     processing_task_id=None,
     category_id=None,
 ):
+    if already_succeeded(processing_task_id):
+        return {"status": states.SUCCESS}
+    finish = partial(
+        _finish_assignment_upload, processing_task_id, session_id, file_name
+    )
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
@@ -1448,35 +1487,18 @@ def upload_assignment_async(
             **({"category": category} if category else {}),
             sha256=digest,
             processing_task_id=processing_task_id,
+            on_saved=finish,
         )
-        assignment = outcome.assignment
+        if outcome.already_uploaded:
+            with transaction.atomic():
+                finish(outcome)
 
-        ensure_task_not_cancelled(processing_task_id)
-
-        session = BatchUploadSession.objects.get(id=session_id)
-        session.update_result(
-            file_name,
-            "SUCCESS",
-            batch_type=BatchUploadType.ASSIGNMENT,
-            assignment_id=assignment.id,
-        )
-
-        mark_processing_task_success(
-            processing_task_id,
-            meta={
-                "step": (
-                    "This file was already uploaded; the existing assignment was kept"
-                    if outcome.already_uploaded
-                    else "Assignment uploaded successfully"
-                ),
-                "assignment_id": str(assignment.id),
-                "file_name": file_name,
-                "already_uploaded": outcome.already_uploaded,
-            },
-        )
+        # It already says SUCCESS: this lets go of the kept file and of a hold
+        # no AI call used, once the charge has settled.
+        mark_processing_task_success(processing_task_id)
         return {
             "status": states.SUCCESS,
-            "assignment_id": str(assignment.id),
+            "assignment_id": str(outcome.assignment.id),
             "already_uploaded": outcome.already_uploaded,
             "message": "Assignment uploaded successfully",
         }
@@ -1492,6 +1514,16 @@ def upload_assignment_async(
         session.update_result(file_name, "CANCELLED", error=str(exc))
         raise
     except Exception as e:
+        if already_succeeded(processing_task_id):
+            # The assignment is saved and the upload finished: what went wrong
+            # after that is ours to look at, not a failed upload.
+            logger.error(
+                "Assignment upload task %s: an error after its assignment was "
+                "saved: %s",
+                processing_task_id,
+                describe_error_for_log(e),
+            )
+            raise
         fallback_message = (
             "We couldn't upload and save this assignment. Please check "
             "the file and try again, or contact support if this "
