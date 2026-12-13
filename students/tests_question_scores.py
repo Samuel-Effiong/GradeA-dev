@@ -124,7 +124,14 @@ class ScoresBase(StudentFeedbackRoutesBase):
             score_percentage=52.0,
             is_published=True,
             needs_review=True,
-            review_reasons=[{"type": "disagreement", "question_numbers": [2]}],
+            review_reasons=[
+                {
+                    "type": "ai_reply_corrected",
+                    "repeated_questions": [2],
+                    "repeated_dropped": 1,
+                    "unmatched_dropped": 0,
+                }
+            ],
             formatted_grade="OLD FORMATTED GRADE",
         )
         self.client.force_authenticate(self.teacher)

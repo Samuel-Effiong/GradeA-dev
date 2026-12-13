@@ -159,13 +159,14 @@ class GradingBatchFixture(MidBatchFixture):
     def fake_grading(self, credits_for):
         """grade_engine that grades `credits_for` submissions, then refuses."""
 
-        def grade(user, submission, processing_task_id=None):
+        def grade(user, submission, processing_task_id=None, on_saved=None):
             if len(self.graded) >= credits_for:
                 raise InsufficientCreditsError("balance 0 < estimate 900")
             self.graded.append(submission.id)
             submission.score = 8
             submission.graded_at = timezone.now()
             submission.save(update_fields=["score", "graded_at"])
+            on_saved(submission)
             return submission
 
         return patch("assignments.tasks.grade_engine", side_effect=grade)

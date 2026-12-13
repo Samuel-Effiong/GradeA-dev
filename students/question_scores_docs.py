@@ -290,11 +290,11 @@ REPLY_EXAMPLE = {
         "grading_state": "IDLE",
         "needs_review": False,
         "review_reasons": [
-            {"type": "disagreement", "question_numbers": [2]},
             {
-                "resolved": "overridden",
-                "by": "3f2a9b1c-0000-4000-8000-00000000b001",
-                "at": "2026-12-02T10:35:28.955132+00:00",
+                "type": "ai_reply_corrected",
+                "repeated_questions": [2],
+                "repeated_dropped": 1,
+                "unmatched_dropped": 0,
             },
         ],
         "review_severity": None,

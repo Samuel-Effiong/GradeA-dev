@@ -135,18 +135,21 @@ def reason_level(reason):
 def teacher_review_reasons(reasons):
     """The reasons as a teacher is sent them: without the second AI's
     (R1), each one about the upload carrying its level. None when nothing
-    is left. The stored list is not changed."""
+    is left. The stored list is not changed.
+
+    A teacher's resolution ({"resolved", "by", "at"}) is kept in the same
+    stored list for grading_eval. It is a record, not a reason, and has no
+    `type`, so it is not sent; neither is anything else without one: the
+    frontend reads `type` from every entry (owner, 2026-12-13)."""
     if not isinstance(reasons, list):
         return reasons
     sent = []
     for reason in reasons:
-        if isinstance(reason, dict):
-            if reason.get("type") in DISAGREEMENT_REASON_TYPES:
-                continue
-            level = reason_level(reason)
-            if level is not None:
-                reason = {**reason, "level": level}
-        sent.append(reason)
+        kind = reason.get("type") if isinstance(reason, dict) else None
+        if not kind or kind in DISAGREEMENT_REASON_TYPES:
+            continue
+        level = reason_level(reason)
+        sent.append(reason if level is None else {**reason, "level": level})
     return sent or None
 
 

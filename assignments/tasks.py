@@ -666,6 +666,36 @@ def _audit_unreachable_course_refusal(teacher_id, assignment, processing_task_id
     )
 
 
+def _finish_grading(processing_task_id, batch_id, submission):
+    """End a paper's grading: the task's SUCCESS and the batch result.
+
+    Runs in the transaction that saves the grade (owner, 2026-12-13), as
+    _finish_assignment_upload does: a cancel before it stops the save, and one
+    after it finds a finished task. A row marked failed while this worker was
+    still running ends as finished too: the grade is there."""
+    task = lock_processing_task_for_final_save(processing_task_id)
+    if task and reopen_failed_task(task):
+        note_saved_after_failure()
+    update_processing_task(
+        processing_task_id,
+        status=BackgroundTaskStatus.SUCCESS,
+        meta={
+            "step": "Completed",
+            "submission_id": str(submission.id),
+            "batch_id": str(batch_id) if batch_id else None,
+        },
+        finished=True,
+        error="",
+    )
+    if batch_id:
+        BatchUploadSession.objects.get(id=batch_id).update_result(
+            f"Submission for {submission.student.get_full_name()}",
+            "SUCCESS",
+            batch_type=BatchUploadType.GRADE,
+            submission_id=submission.id,
+        )
+
+
 @shared_task(
     bind=True,
     # Hard kill point for a hung grading run. The grading claim's staleness
@@ -689,6 +719,15 @@ def grade_engine_async(
     processing_task_id=None,
     only_if_ungraded=False,
 ):
+    if already_succeeded(processing_task_id):
+        return {"status": states.SUCCESS, "submission_id": submission_id}
+    saved = audited = False
+
+    def finish(graded):
+        nonlocal saved
+        _finish_grading(processing_task_id, batch_id, graded)
+        saved = True
+
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
@@ -738,39 +777,25 @@ def grade_engine_async(
         # grade_engine performs the final (cancellation-guarded) save
         # itself; a second full save here would race formatted_grade_async's
         # write to the same row and clobber formatted_grade (H4).
-        # H-215a: the flag is passed only when set, so the teacher's own
-        # grading calls grade_engine exactly as before.
+        # H-215a: the flag is passed only when set.
         submission = grade_engine(
             user,
             submission,
             processing_task_id=processing_task_id,
+            on_saved=finish,
             **({"only_if_ungraded": True} if only_if_ungraded else {}),
         )
 
-        self.update_state(state="PROGRESS", meta={"step": "Completed"})
-        completed_task = mark_processing_task_success(
-            processing_task_id,
-            meta={
-                "step": "Completed",
-                "submission_id": str(submission.id),
-                "batch_id": str(batch_id) if batch_id else None,
-            },
-        )
+        # It already says SUCCESS: this returns a hold no AI call used, once
+        # the charge has settled.
+        completed_task = mark_processing_task_success(processing_task_id)
+        audited = True
         emit_grading_completed(
             submission,
             actor=completed_task.requested_by if completed_task else None,
             before=grade_before,
             task_id=processing_task_id,
         )
-
-        if batch_id:
-            session = BatchUploadSession.objects.get(id=batch_id)
-            session.update_result(
-                f"Submission for {submission.student.get_full_name()}",
-                "SUCCESS",
-                batch_type=BatchUploadType.GRADE,
-                submission_id=submission.id,
-            )
         return {
             "status": states.SUCCESS,
             "submission_id": submission_id,
@@ -868,6 +893,24 @@ def grade_engine_async(
             ),
         }
     except Exception as exc:
+        if saved and (not processing_task_id or already_succeeded(processing_task_id)):
+            # The grade is saved and the task finished: what went wrong after
+            # that is ours to look at, not a failed grading.
+            logger.error(
+                "Grading task %s: an error after its grade was saved: %s",
+                processing_task_id,
+                describe_error_for_log(exc),
+            )
+            if not audited:
+                # `submission` is the paper grade_engine saved.
+                task = get_processing_task_by_id(processing_task_id)
+                emit_grading_completed(
+                    submission,
+                    actor=task.requested_by if task else None,
+                    before=grade_before,
+                    task_id=processing_task_id,
+                )
+            raise
         fallback_message = (
             "We couldn't grade this submission. Please try again, or "
             "contact support if this continues."

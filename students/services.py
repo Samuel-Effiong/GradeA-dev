@@ -353,10 +353,11 @@ def _claim_submission_for_grading(submission_id, only_if_ungraded=False):
 
 def _mark_grading_claim_failed(submission_id):
     """Release a held claim after a failed run so the submission is
-    immediately re-gradable (FAILED is a claimable state)."""
-    StudentSubmission.objects.filter(pk=submission_id).update(
-        grading_state=GradingState.FAILED
-    )
+    immediately re-gradable (FAILED is a claimable state). Only a claim still
+    held: an error after the grade was saved leaves a graded paper (DONE)."""
+    StudentSubmission.objects.filter(
+        pk=submission_id, grading_state=GradingState.RUNNING
+    ).update(grading_state=GradingState.FAILED)
     # .update() bypasses post_save, so the cache-invalidation receiver
     # (students.signals.clear_student_submission_cache) never fires -
     # without this a failed submission keeps serving its cached
@@ -737,7 +738,16 @@ def _refuse_unreadable_answers(submission):
     raise SubmissionAnswersUnreadableError(ANSWERS_UNREADABLE_FOR_TEACHER)
 
 
-def grade_engine(user, submission, processing_task_id=None, only_if_ungraded=False):
+def grade_engine(
+    user,
+    submission,
+    processing_task_id=None,
+    only_if_ungraded=False,
+    on_saved=None,
+):
+    """Grade one paper and save the result. `on_saved(submission)` runs last in
+    the transaction that saves it, with the tracked task's row locked: what it
+    writes is saved with the grade, or not at all."""
     # FR-A-06 #7 (S6d): nothing to grade against -> 409 RUBRIC_MISSING,
     # before the claim, the AI call and any charge. Every grading path
     # comes through here, including scheduled and automatic runs, which
@@ -771,13 +781,15 @@ def grade_engine(user, submission, processing_task_id=None, only_if_ungraded=Fal
     submission.refresh_from_db(fields=["grading_state", "grading_started_at"])
 
     try:
-        return _run_grading_pipeline(user, submission, processing_task_id)
+        return _run_grading_pipeline(user, submission, processing_task_id, on_saved)
     except BaseException:
         _mark_grading_claim_failed(submission.id)
         raise
 
 
-def _populate_and_save_grade(submission, grading, processing_task_id, run=None):
+def _populate_and_save_grade(
+    submission, grading, processing_task_id, run=None, on_saved=None
+):
     """
     Write an AI grading result onto the submission and persist it,
     together with the grade's label (BE-I-04): what produced this grade.
@@ -976,6 +988,8 @@ def _populate_and_save_grade(submission, grading, processing_task_id, run=None):
         # H-279: a re-grade of a released grade is held for the teacher.
         if not _hold_if_released(submission):
             submission.save(update_fields=GRADING_RESULT_FIELDS)
+        if on_saved is not None:
+            on_saved(submission)
 
 
 # The formatted-grade follow-up lives in assignments.tasks, which imports
@@ -1002,7 +1016,7 @@ def _formatted_grade_task():
     return celery_app.signature(FORMATTED_GRADE_TASK_NAME)
 
 
-def _run_grading_pipeline(user, submission, processing_task_id):
+def _run_grading_pipeline(user, submission, processing_task_id, on_saved=None):
     ensure_task_not_cancelled(processing_task_id)
     answer_json = submission.get_answer()
     submission.ai_graded_at = timezone.now()
@@ -1035,7 +1049,7 @@ def _run_grading_pipeline(user, submission, processing_task_id):
             run=run,
         )
 
-        _populate_and_save_grade(submission, grading, processing_task_id, run)
+        _populate_and_save_grade(submission, grading, processing_task_id, run, on_saved)
 
     # H4: follow-up tasks (formatted grade + AI summary refresh) dispatch
     # only after the grade's save has actually COMMITTED - via on_commit,
