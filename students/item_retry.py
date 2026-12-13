@@ -250,6 +250,10 @@ def retry_item(item, requested_by, request=None):
     estimate = _kept_estimate(item) if door is not None else None
 
     with transaction.atomic():
+        if door is not None and estimate:
+            # The wallet's lock comes before the row's, as in billing: a
+            # sibling that settles now would otherwise deadlock with this.
+            door.lock_wallet_before(item)
         _claim(item, requested_by)
         if door is not None and estimate:
             # A FAILURE item holds nothing; its old job keeps its numbers.

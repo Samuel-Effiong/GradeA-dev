@@ -333,6 +333,15 @@ class DoorHold:
             if getattr(self.billed, "credit_wallet", None) is None:
                 self.active = False
 
+    def lock_wallet_before(self, row):
+        """For a retry, before it locks `row`: the wallets it will move
+        credits on (this door's, and the one `row`'s old job billed)."""
+        billed, old_job = self.billed, row.job
+        credit_holds.lock_wallets_of(
+            billed.credit_wallet.pk if billed else None,
+            old_job.wallet_id if old_job else None,
+        )
+
     def hold(self, row, estimate):
         """True when the file may be launched."""
         if not self.active or not estimate:

@@ -310,6 +310,20 @@ def close_if_nothing_waits(task):
     )
 
 
+def lock_wallet_before_item(job_id):
+    """For a caller that will end a task row and then give its hold back
+    (release_unused_item_hold, close_if_nothing_waits): the wallet's lock
+    comes before the row's, as everywhere in billing. Call it first in the
+    transaction. Nothing for a row with no job or of any other job type."""
+    if job_id is None:
+        return
+    job = AIJob.objects.filter(
+        pk=job_id, job_type__in=LAST_ITEM_JOB_TYPES, wallet__isnull=False
+    ).first()
+    if job is not None:
+        holds._lock_wallet_of(job)
+
+
 def release_unused_item_hold(task):
     """D6-c: a held batch paper that ended before its metered unit (a refusal,
     the skip of a paper graded meanwhile, a cancel, the S7c stop, a launch
@@ -517,13 +531,20 @@ def backstop_unstarted(now=None):
             job_id=job.pk, hold_state=HoldState.HELD, started_at__isnull=True
         ).values_list("pk", flat=True)
         for row_pk in list(rows):
-            if _backstop_item(job, row_pk, ReasonCode.PROVIDER_FAILURE.value):
+            if holds.sweep_step(
+                f"unstarted item {row_pk}",
+                partial(_backstop_item, job, row_pk, ReasonCode.PROVIDER_FAILURE.value),
+            ):
                 failed += 1
-        if job.job_type == AIJobType.UPLOAD:
-            seal_door_job(job)
-        else:
-            after_batch_item(AIJob.objects.filter(pk=job.pk).first())
+        holds.sweep_step(f"stalled job {job.pk}", partial(_close_stalled, job))
     return failed
+
+
+def _close_stalled(job):
+    if job.job_type == AIJobType.UPLOAD:
+        seal_door_job(job)
+    else:
+        after_batch_item(AIJob.objects.filter(pk=job.pk).first())
 
 
 def _backstop_item(job, row_pk, reason_code):
