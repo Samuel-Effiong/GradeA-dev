@@ -357,6 +357,25 @@ def _close_cancelled_queue(processing_task):
     close_if_nothing_waits(processing_task)
 
 
+def reopen_failed_task(processing_task):
+    """Clear a failure recorded while the task's worker was still running, so
+    the worker can end it as finished. Call it with the row locked, in the
+    transaction that saves the task's result. True if there was one; a
+    cancelled row is never reopened."""
+    return bool(
+        BackgroundProcessingTask.objects.filter(
+            pk=processing_task.pk, status=BackgroundTaskStatus.FAILURE
+        ).update(
+            status=BackgroundTaskStatus.STARTED,
+            error="",
+            reason_code="",
+            finished_at=None,
+            dismissed_at=None,
+            updated_at=timezone.now(),
+        )
+    )
+
+
 def mark_processing_task_success(processing_task_id, meta=None):
     processing_task = update_processing_task(
         processing_task_id,

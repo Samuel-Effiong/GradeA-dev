@@ -36,7 +36,7 @@ from AutoGrader.reason_codes import (
 from AutoGrader.safe_logging import describe_error_for_log
 from AutoGrader.tasks import send_email_task
 from billing.errors import InsufficientCreditsError
-from billing.holds import holds_for_new_work, metered_unit
+from billing.holds import holds_for_new_work, metered_unit, note_saved_after_failure
 from billing.refusals import PERMANENT_AI_REFUSALS, log_refusal
 from classrooms.models import (
     EnrollmentStatusType,
@@ -97,6 +97,7 @@ from students.task_tracking import (
     mark_processing_task_success,
     metered_task_id,
     record_refused_item,
+    reopen_failed_task,
     update_processing_task,
 )
 from users.models import CustomUser, UserTypes
@@ -1396,8 +1397,13 @@ def _finish_assignment_upload(processing_task_id, session_id, file_name, outcome
 
     Runs in the transaction that saves the assignment (owner, 2026-12-13), so
     no cancel or crash can come between them: a cancel before it stops the
-    save, and one after it finds a finished task."""
-    lock_processing_task_for_final_save(processing_task_id)
+    save, and one after it finds a finished task.
+
+    A row marked failed while this worker was still running (a status check
+    can do that) ends as finished too: the assignment is there."""
+    task = lock_processing_task_for_final_save(processing_task_id)
+    if task and reopen_failed_task(task):
+        note_saved_after_failure()
     update_processing_task(
         processing_task_id,
         status=BackgroundTaskStatus.SUCCESS,

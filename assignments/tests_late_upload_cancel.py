@@ -37,8 +37,8 @@ from billing.models import AIJob, CreditWallet
 from billing.testing.holds import assert_hold_ledger
 from students.exceptions import TaskCancelledError
 from students.item_retry import _claim
-from students.models import BatchUploadSession
-from students.task_tracking import TASK_STOPPED_MESSAGE, mark_processing_task_failure
+from students.models import BackgroundProcessingTask, BatchUploadSession
+from students.task_tracking import TASK_STOPPED_MESSAGE
 
 CHARGE = TOKENS[GOOD_FILES["a.png"]]
 FINISHED = "This task had already finished before the cancellation request reached it"
@@ -258,20 +258,15 @@ class LateCancelTests(_Base):
         self.assert_charged(CHARGE)
 
     def test_cancelling_a_retry_never_deletes_what_the_first_run_saved(self):
-        # The row was marked failed while its worker was still running (a
-        # status check can do that): the worker saved, and the row kept its
-        # end. The teacher retries, then cancels the retry.
+        # A row from before such a save ended as SUCCESS: marked failed while
+        # its worker was still running, with the assignment the worker saved.
+        # The teacher retries, then cancels the retry.
         (row,) = self.send("a.png")
-
-        def marked_failed(width):
-            mark_processing_task_failure(
-                row.id, None, fallback_message=TASK_STOPPED_MESSAGE
-            )
-            return ai_response(TOKENS[width])
-
-        self.provider.behaviour[GOOD_FILES["a.png"]] = marked_failed
         self.assertIsNone(self.work())
         made = Assignment.objects.get()
+        BackgroundProcessingTask.objects.filter(pk=row.pk).update(
+            status="FAILURE", error=TASK_STOPPED_MESSAGE
+        )
         row.refresh_from_db()
         self.assertEqual((row.status, row.assignment_id), ("FAILURE", made.pk))
         _claim(row, self.teacher)

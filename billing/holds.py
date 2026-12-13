@@ -378,6 +378,7 @@ def settle(
     school=None,
     record_id=None,
     close_status=None,
+    saved_after_failure=False,
 ):
     """Charge `actual` once per settlement key (plan §3.2 settle).
 
@@ -393,6 +394,11 @@ def settle(
     job-counter UPDATE also closes the job, when the job row read under its
     lock is open: finish_job's conditional status write, for a SINGLE_CALL
     job whose remainder this settle has already returned in full.
+
+    saved_after_failure: the item was marked failed while its run went on,
+    and the run then saved its work (note_saved_after_failure). If it was
+    counted as failed it is counted as completed instead, and a job that had
+    ended FAILED is SETTLED, as any job with a settlement is.
     """
     if actual < 0:
         raise ValueError("actual cost cannot be negative")
@@ -443,7 +449,11 @@ def settle(
         unbilled = actual - chargeable
 
         _move_wallet(locked.pk, -(drawn + leftover))
-        closing = close_status is not None and job_row.status in OPEN_STATUSES
+        recount = saved_after_failure and already_counted and job_row.failed_items > 0
+        if recount and job_row.status == AIJobStatus.FAILED:
+            closing, close_status = True, AIJobStatus.SETTLED
+        else:
+            closing = close_status is not None and job_row.status in OPEN_STATUSES
         close = close_status if closing else F("status")
         if closing and close_status == AIJobStatus.SETTLED:
             transaction.on_commit(partial(emit_estimate_gap, job_row.pk))
@@ -458,7 +468,8 @@ def settle(
             released_credits=F("released_credits") + leftover,
             overrun_charged=F("overrun_charged") + overrun_charged,
             unbilled_credits=F("unbilled_credits") + unbilled,
-            completed_items=F("completed_items") + (0 if already_counted else 1),
+            completed_items=F("completed_items") + int(recount or not already_counted),
+            failed_items=F("failed_items") - int(recount),
         )
         if item_row is not None:
             BackgroundProcessingTask.objects.filter(pk=item_row.pk).update(
@@ -975,6 +986,15 @@ def current_unit():
     return _active_unit.get()
 
 
+def note_saved_after_failure():
+    """The running unit's item was marked failed while it ran, and its work
+    is now being saved: its settlement counts it as completed. Nothing for a
+    run under a successor job, whose old job keeps the failed try it counted."""
+    unit = current_unit()
+    if unit is not None and unit.root().item is not None:
+        unit.root().saved_after_failure = True
+
+
 class CreditHoldReturnedError(ProviderFailureError):
     """A late message exits before any call (plan §3.2, R3-3b): its credit
     hold was returned, or its row already settled. PROVIDER_FAILURE is the
@@ -1011,6 +1031,7 @@ class Unit:
         self.owns_job = False
         self.attach_item = None
         self.late_door_row = None
+        self.saved_after_failure = False
         self.settle_kwargs = None
         self.billed = None
 
@@ -1139,6 +1160,7 @@ class Unit:
             item=self.item,
             key=self.key,
             record_id=self.usage_id,
+            saved_after_failure=self.saved_after_failure,
             **(self.settle_kwargs or {}),
         )
         if self.owns_job:
