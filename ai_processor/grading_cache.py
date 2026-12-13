@@ -273,6 +273,17 @@ def get_cached_evaluation(
     return reused
 
 
+def forget_evaluation(question, answer_html, **said):
+    """Removes the saved evaluation of exactly this question and answer, if
+    there is one. Takes what build_cache_key takes. Never raises."""
+    if not _enabled():
+        return
+    try:
+        cache.delete(build_cache_key(question, answer_html, **said))
+    except Exception:
+        logger.exception("[Grading] answer cache delete failed.")
+
+
 def store_evaluation(
     question,
     answer_html,

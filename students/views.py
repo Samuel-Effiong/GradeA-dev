@@ -1127,6 +1127,8 @@ class StudentSubmissionViewSet(
             one_off=True,
             enabled=True,
             args=json.dumps([str(request.user.id), str(submission.id)]),
+            # A second delivery of this message must not grade twice.
+            kwargs=json.dumps({"scheduled_for": scheduled_time.isoformat()}),
         )
 
         submission.scheduled_grading_at = scheduled_time

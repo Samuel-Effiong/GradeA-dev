@@ -1,6 +1,6 @@
 import logging
 import random
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 
 from celery import shared_task, states
@@ -666,6 +666,23 @@ def _audit_unreachable_course_refusal(teacher_id, assignment, processing_task_id
     )
 
 
+def _graded_since(submission, scheduled_for):
+    """Whether the paper's newest result - graded, held for approval, or typed
+    by the teacher - is later than the time this run was scheduled for. Then
+    this is a second delivery of a scheduled grading, which has no tracked
+    task to tell it so, or the teacher got there first."""
+    newest = [
+        moment
+        for moment in (
+            submission.graded_at,
+            submission.pending_graded_at,
+            submission.regraded_at,
+        )
+        if moment is not None
+    ]
+    return bool(newest) and max(newest) > datetime.fromisoformat(scheduled_for)
+
+
 def _finish_grading(processing_task_id, batch_id, submission):
     """End a paper's grading: the task's SUCCESS and the batch result.
 
@@ -718,6 +735,7 @@ def grade_engine_async(
     batch_id=None,
     processing_task_id=None,
     only_if_ungraded=False,
+    scheduled_for=None,
 ):
     if already_succeeded(processing_task_id):
         return {"status": states.SUCCESS, "submission_id": submission_id}
@@ -746,6 +764,11 @@ def grade_engine_async(
             submission.scheduled_grading_at = None
             submission.grading_task_name = None
             submission.save(update_fields=["scheduled_grading_at", "grading_task_name"])
+
+        if scheduled_for and _graded_since(submission, scheduled_for):
+            raise SubmissionGradedMeanwhileError(
+                f"Submission {submission.id} was graded after it was scheduled."
+            )
 
         user = CustomUser.objects.get(id=user_id)
         # H-38, checked when the run starts, not only when it was requested:
