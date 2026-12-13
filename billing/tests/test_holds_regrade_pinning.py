@@ -126,7 +126,9 @@ class HeldRegradeBillingTests(TestCase):
         summary_record = SettlementRecord.objects.exclude(pk=grading_record.pk).get()
         self.assertEqual(summary_record.credits_charged, SUMMARY_TOKENS)
         job = summary_record.job
-        self.assertEqual(job.job_type, "SINGLE_CALL")
+        # The summary is a metered unit (a failed one is not charged), so its
+        # one call runs under the unit's job.
+        self.assertEqual(job.job_type, "SINGLE_ITEM")
         self.assertEqual(job.requested_by_id, self.teacher.id)
         self.assertEqual(job.wallet_id, wallet_of(self.teacher).pk)
         self.assertEqual(self.launch.call_count, 1)
