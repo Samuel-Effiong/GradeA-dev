@@ -752,6 +752,17 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "Open that assignment, or change the title.",
         retryable=False,
     ),
+    # DRAFT WORDING, not yet approved (with the owner since 2026-12-13): a
+    # typed create that repeats one the AI is still reading. `task_id` is
+    # that one's task, sent only to the teacher who started it.
+    ReasonCode.ASSIGNMENT_STILL_PROCESSING: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        "We're still working on an assignment with this title and text.",
+        "Wait for it to finish, or change the title.",
+        retryable=False,
+        params=frozenset({"task_id"}),
+    ),
     # Owner 2026-12-03, approved word for word: the AI could not turn a
     # teacher's typed text into an assignment, or the save refused what it
     # returned. Typed paths only; uploads keep their own codes.

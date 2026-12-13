@@ -75,6 +75,14 @@ class AssignmentAlreadyExistsError(CodedError):
     status_code = REASON_CODES[ReasonCode.ASSIGNMENT_ALREADY_EXISTS].http_status
 
 
+class AssignmentStillProcessingError(CodedError):
+    """ASSIGNMENT_STILL_PROCESSING (409, owner 2026-12-13): a typed create
+    with the course, title and text of one the AI is still reading."""
+
+    reason_code = ReasonCode.ASSIGNMENT_STILL_PROCESSING
+    status_code = REASON_CODES[ReasonCode.ASSIGNMENT_STILL_PROCESSING].http_status
+
+
 class AssignmentExtractionFailedError(CodedError):
     """ASSIGNMENT_EXTRACTION_FAILED (502, owner 2026-12-03): the AI could
     not turn typed text into an assignment, or the save refused its reply.

@@ -37,6 +37,8 @@ def course_of(work: Any) -> Optional[Course]:
         ("course",),
         ("submission", "assignment", "course"),
         ("assignment", "course"),
+        # A typed create's, until its assignment exists.
+        ("pending_assignment", "course"),
         ("batch_session", "course"),
         ("batch_session", "assignment", "course"),
     ):

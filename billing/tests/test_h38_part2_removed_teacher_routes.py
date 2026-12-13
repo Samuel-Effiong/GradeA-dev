@@ -35,6 +35,7 @@ from assignments.models import (
     AssignmentGenerationRole,
     AssignmentGenerationSession,
     AssignmentStatus,
+    PendingAssignment,
 )
 from billing.models import (
     CreditBucket,
@@ -1491,7 +1492,7 @@ class ActiveTeacherSharedStudentTests(SharedStudentBase):
                 format="json",
             )
         self.assertEqual(response.status_code, 202, response.content)
-        created = Assignment.objects.get(title="Legit async")
+        created = PendingAssignment.objects.get(title="Legit async")
         self.assertEqual(str(created.course_id), str(self.course_id))
         mock_launch.assert_called_once()
 

@@ -10,6 +10,8 @@ the constraint inside a savepoint and gets the same coded 409. A missing
 title is never a duplicate: the constraint treats NULLs as distinct.
 """
 
+from contextlib import contextmanager
+
 from django.db import IntegrityError, transaction
 
 from .exceptions import AssignmentAlreadyExistsError
@@ -18,29 +20,44 @@ from .models import Assignment
 CONSTRAINT = "unique_assignment_per_course"
 
 
+def clean_title(title):
+    """The title as Assignment's pre_save hook stores it."""
+    from .services import _strip_html_from_title
+
+    return _strip_html_from_title(title) if title else title
+
+
 def already_exists(assignment) -> bool:
     if assignment.title is None:
         return False
     return Assignment.objects.filter(
         course=assignment.course,
-        title=assignment.title,
+        title=clean_title(assignment.title),
         raw_input_hash=assignment.raw_input_hash,
     ).exists()
 
 
-def _is_this_constraint(error: IntegrityError) -> bool:
+def constraint_of(error: IntegrityError):
+    """The name of the database constraint `error` broke, or None."""
     diag = getattr(error.__cause__, "diag", None)
-    return getattr(diag, "constraint_name", None) == CONSTRAINT
+    return getattr(diag, "constraint_name", None)
+
+
+@contextmanager
+def duplicate_refused(*, when=True):
+    """Around a new assignment's save: breaking CONSTRAINT is the coded
+    refusal. `when` False leaves the error as it is."""
+    try:
+        yield
+    except IntegrityError as error:
+        if when and constraint_of(error) == CONSTRAINT:
+            raise AssignmentAlreadyExistsError() from error
+        raise
 
 
 def save_new_assignment(assignment) -> None:
     """Save a new typed assignment, or raise AssignmentAlreadyExistsError."""
     if already_exists(assignment):
         raise AssignmentAlreadyExistsError()
-    try:
-        with transaction.atomic():
-            assignment.save()
-    except IntegrityError as error:
-        if _is_this_constraint(error):
-            raise AssignmentAlreadyExistsError() from error
-        raise
+    with duplicate_refused(), transaction.atomic():
+        assignment.save()

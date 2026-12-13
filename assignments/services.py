@@ -1259,9 +1259,14 @@ class AssignmentProcessingService:
         while the AI still reads the teacher's own text. A status the
         teacher asked for before the assignment had questions is applied
         here, once it has them (Q3 = A2, assignments.publishing)."""
+        from . import pending
+        from .duplicates import duplicate_refused
         from .publishing import apply_requested_status
         from .serializers import AssignmentSerializer
 
+        # create-async's assignment is not saved yet (assignments.pending):
+        # the save below makes it, and its task succeeds with it.
+        is_new = assignment._state.adding
         # Extraction and save are one unit: if either fails, nothing is
         # charged (owner, 2026-12-13; NFR-CRD-04).
         with metered_unit(
@@ -1280,8 +1285,12 @@ class AssignmentProcessingService:
                 processing_task_id=processing_task_id,
             )
 
-            with transaction.atomic():
+            with transaction.atomic(), duplicate_refused(when=is_new):
                 lock_processing_task_for_final_save(processing_task_id)
+                if is_new:
+                    pending.lock_for_save(
+                        assignment, assignment_data, user, processing_task_id
+                    )
                 serializer = AssignmentSerializer(
                     assignment, data=assignment_data, partial=True
                 )
@@ -1297,6 +1306,8 @@ class AssignmentProcessingService:
                 serializer.is_valid(raise_exception=True)
                 serializer.save()
                 apply_requested_status(assignment)
+                if is_new:
+                    pending.finish(assignment, user, processing_task_id)
 
         if assignment.submissions.exists():
             from students.services import notify_students_of_assignment_edit

@@ -31,7 +31,11 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from assignments.models import Assignment, AssignmentGenerationMessage
+from assignments.models import (
+    Assignment,
+    AssignmentGenerationMessage,
+    PendingAssignment,
+)
 from assignments.serializers import AssignmentTextSerializer
 from assignments.tests_security import (
     REFUSED,
@@ -183,7 +187,7 @@ class CreateIntoForeignCourseTest(CourseOwnershipFixture):
             )
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        created = Assignment.objects.get(title="Own Async Quiz")
+        created = PendingAssignment.objects.get(title="Own Async Quiz")
         self.assertEqual(created.course_id, self.course_b.id)
         mock_launch.assert_called_once()
 

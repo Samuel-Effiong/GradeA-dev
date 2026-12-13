@@ -440,7 +440,8 @@ class RealTaskSkipTests(TestCase):
         # check (R2) and the credit request sweep (B1c) joined the 21. 25: the
         # upload quote purge and the stuck-measure sweep (upload quote).
         # 26: the overage price detector (D10, owner 2026-11-30).
-        self.assertEqual(len(beta_guarded), 26)
+        # 27: the sweep of typed creates that stopped (owner 2026-12-13).
+        self.assertEqual(len(beta_guarded), 27)
         for task, lock in guarded:
             with self.subTest(task):
                 assert lock is not None

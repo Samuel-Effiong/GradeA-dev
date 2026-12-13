@@ -279,6 +279,11 @@ class ReasonCode(models.TextChoices):
     ASSIGNMENT_NOT_PROCESSED = "ASSIGNMENT_NOT_PROCESSED", "Assignment not processed"
     # Owner 2026-12-03: typed assignments (bug 2 and "proper format").
     ASSIGNMENT_ALREADY_EXISTS = "ASSIGNMENT_ALREADY_EXISTS", "Assignment already exists"
+    # Owner 2026-12-13: the same typed create is still being processed.
+    ASSIGNMENT_STILL_PROCESSING = (
+        "ASSIGNMENT_STILL_PROCESSING",
+        "Assignment still processing",
+    )
     ASSIGNMENT_EXTRACTION_FAILED = (
         "ASSIGNMENT_EXTRACTION_FAILED",
         "Assignment extraction failed",

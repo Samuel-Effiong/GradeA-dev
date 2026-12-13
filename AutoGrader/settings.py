@@ -1061,6 +1061,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "students.tasks.requeue_stuck_quote_measures",
         "schedule": crontab(minute="*/5"),
     },
+    # Typed creates whose task stopped (owner 2026-12-13, assignments/pending.py).
+    "sweep-pending-assignments": {
+        "task": "assignments.tasks.sweep_pending_assignments",
+        "schedule": crontab(minute="*/15"),
+    },
     "process-annual_plan-credit-grants": {
         "task": "billing.tasks.process_annual_plan_credit_grants",
         "schedule": crontab(minute=0, hour=2),
@@ -1306,6 +1311,7 @@ BEAT_HEALTH_EXPECTATIONS = {
     "sweep-credit-requests": (timedelta(minutes=5), timedelta(minutes=30)),
     "purge-upload-quotes": (timedelta(minutes=5), timedelta(minutes=30)),
     "requeue-stuck-quote-measures": (timedelta(minutes=5), timedelta(minutes=30)),
+    "sweep-pending-assignments": (timedelta(minutes=15), timedelta(hours=1)),
     "purge-kept-uploads-hourly": (timedelta(hours=1), timedelta(hours=3)),
     "check-credit-hold-invariants-daily": (timedelta(days=1), timedelta(days=2)),
     "reconcile-subscription-prices-daily": (timedelta(days=1), timedelta(days=2)),
