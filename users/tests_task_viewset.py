@@ -437,7 +437,7 @@ class TaskViewSetTest(APITestCase):
 
     @patch("students.task_tracking.celery_app.control.revoke")
     @patch("students.task_tracking.AsyncResult.revoke")
-    def test_cancel_batch_assignment_upload_deletes_saved_upload_artifact(
+    def test_cancel_batch_assignment_upload_keeps_the_saved_assignment(
         self, mock_async_revoke, mock_control_revoke
     ):
         session = BatchUploadSession.objects.create(
@@ -450,7 +450,7 @@ class TaskViewSetTest(APITestCase):
         assignment = Assignment.objects.create(
             course=self.course,
             title="Uploaded assignment artifact",
-            questions=[{"question_number": 1, "question_text": "Delete me"}],
+            questions=[{"question_number": 1, "question_text": "Keep me"}],
         )
         processing_task = BackgroundProcessingTask.objects.create(
             requested_by=self.teacher,
@@ -466,11 +466,12 @@ class TaskViewSetTest(APITestCase):
         response = self.client.post(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertFalse(Assignment.objects.filter(id=assignment.id).exists())
+        # Owner, 2026-12-13: a saved upload is the teacher's, however it ended.
+        self.assertTrue(Assignment.objects.filter(id=assignment.id).exists())
 
         processing_task.refresh_from_db()
         self.assertEqual(processing_task.status, BackgroundTaskStatus.CANCELLED)
-        self.assertIsNone(processing_task.assignment_id)
+        self.assertEqual(processing_task.assignment_id, assignment.id)
         mock_async_revoke.assert_not_called()
         mock_control_revoke.assert_called_once_with(
             task_id, terminate=True, signal="SIGTERM"

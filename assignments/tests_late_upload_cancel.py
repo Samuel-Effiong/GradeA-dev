@@ -24,6 +24,7 @@ from rest_framework.test import APIClient
 from assignments import tasks
 from assignments.models import Assignment, AssignmentUploadFingerprint
 from assignments.tests_upload_batch_billing import (
+    COMPLETED,
     GOOD_FILES,
     TOKENS,
     BatchUploadBillingFixture,
@@ -34,7 +35,10 @@ from assignments.tests_upload_batch_billing import (
 from billing.holds import sweep_stale_holds
 from billing.models import AIJob, CreditWallet
 from billing.testing.holds import assert_hold_ledger
+from students.exceptions import TaskCancelledError
+from students.item_retry import _claim
 from students.models import BatchUploadSession
+from students.task_tracking import TASK_STOPPED_MESSAGE, mark_processing_task_failure
 
 CHARGE = TOKENS[GOOD_FILES["a.png"]]
 FINISHED = "This task had already finished before the cancellation request reached it"
@@ -252,6 +256,50 @@ class LateCancelTests(_Base):
             self.results(first), [("SUCCESS", str(made.pk)), ("CANCELLED", None)]
         )
         self.assert_charged(CHARGE)
+
+    def test_cancelling_a_retry_never_deletes_what_the_first_run_saved(self):
+        # The row was marked failed while its worker was still running (a
+        # status check can do that): the worker saved, and the row kept its
+        # end. The teacher retries, then cancels the retry.
+        (row,) = self.send("a.png")
+
+        def marked_failed(width):
+            mark_processing_task_failure(
+                row.id, None, fallback_message=TASK_STOPPED_MESSAGE
+            )
+            return ai_response(TOKENS[width])
+
+        self.provider.behaviour[GOOD_FILES["a.png"]] = marked_failed
+        self.assertIsNone(self.work())
+        made = Assignment.objects.get()
+        row.refresh_from_db()
+        self.assertEqual((row.status, row.assignment_id), ("FAILURE", made.pk))
+        _claim(row, self.teacher)
+
+        self.assertEqual(self.cancel(row)["status"], "cancelled")
+        self.assertIsInstance(self.work(), TaskCancelledError)
+
+        self.assertEqual(Assignment.objects.get().pk, made.pk)
+        row.refresh_from_db()
+        self.assertEqual((row.status, row.assignment_id), ("CANCELLED", made.pk))
+        self.assertNotIn("cancelled_assignment_deleted", row.meta)
+        self.assertEqual(
+            self.results(row), [("SUCCESS", str(made.pk)), ("CANCELLED", None)]
+        )
+        claim = AssignmentUploadFingerprint.objects.get()
+        self.assertEqual((claim.status, claim.assignment_id), (COMPLETED, made.pk))
+        self.assertEqual(charges(self.teacher)[0], [CHARGE])
+
+        # The same file again: the kept assignment, at no charge.
+        (again,) = self.send("a.png")
+        self.assertIsNone(self.work())
+        again.refresh_from_db()
+        self.assertEqual(again.status, "SUCCESS")
+        self.assertEqual(self.results(again), [("SUCCESS", str(made.pk))])
+        self.assertEqual(self.provider.calls_for("a.png"), 1)
+        self.assertEqual(charges(self.teacher)[0], [CHARGE])
+        wallet = CreditWallet.objects.get(user=self.teacher)
+        self.assertEqual(wallet.reserved_credits, 0)
 
     def test_a_worker_killed_after_the_save_leaves_a_finished_upload(self):
         (row,) = self.send("a.png")

@@ -552,16 +552,16 @@ def cancellable_final_save(processing_task_id, *, message=None):
 
 
 def _is_cancellable_assignment_artifact(processing_task):
-    return processing_task.task_type in {
-        BackgroundTaskType.ASSIGNMENT_EXTRACTION,
-        BackgroundTaskType.BATCH_ASSIGNMENT_UPLOAD,
-    }
+    return processing_task.task_type == BackgroundTaskType.ASSIGNMENT_EXTRACTION
 
 
 def cleanup_cancelled_task_artifacts(processing_task):
     """
-    Remove assignment rows that exist only because a cancellable create/upload task
+    Remove assignment rows that exist only because a cancellable create task
     had already persisted them before cancellation was observed.
+
+    An upload's assignment is never removed: it is saved only once the AI has
+    read the file, and from then on it is the teacher's (owner, 2026-12-13).
 
     Re-extraction/update tasks are intentionally excluded: those operate on real,
     pre-existing assignments and cancellation must leave the previous assignment
