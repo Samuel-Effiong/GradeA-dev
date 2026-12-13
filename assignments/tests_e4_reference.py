@@ -357,8 +357,7 @@ class FetchAllowlistTests(_Mocked):
 SAVE = "assignment-save-generated-draft"
 
 
-@on
-class GenerateRouteTests(TestCase):
+class GenerateRouteBase(TestCase):
     client: APIClient  # type: ignore[assignment]  # DRF's, set in setUp
 
     def setUp(self):
@@ -381,6 +380,9 @@ class GenerateRouteTests(TestCase):
             )
         return response, call
 
+
+@on
+class GenerateRouteTests(GenerateRouteBase):
     def test_an_unreadable_lesson_is_404_before_any_row_or_call(self):
         theirs = make_lesson(teacher())
         for lesson_id in (str(theirs.pk), str(uuid.uuid4()), "nope"):

@@ -8,6 +8,8 @@ from django.db.models.functions import Now
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from lessons.models import GradeLevel
+
 
 # Create your models here.
 class School(models.Model):
@@ -156,6 +158,21 @@ class Course(models.Model):
     # existing (owner 2026-11-19, option 1); a teacher can switch it off.
     # Read only while GRADE_CATEGORIES_ENABLED is on.
     missing_counts_as_zero = models.BooleanField(default=True, db_default=True)
+    # Owner 2026-12-13: the teacher's own SUBJECT tag, added to every new
+    # assignment in the course (tags.services.add_course_subject). Deleting
+    # the tag empties this; merging it moves this to the kept tag.
+    subject_tag = models.ForeignKey(
+        "tags.Tag",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subject_courses",
+    )
+    # Owner 2026-12-13: the level the AI writes new assignments for. Null
+    # when not set, never "".
+    grade_level = models.CharField(
+        max_length=16, choices=GradeLevel.choices, null=True, blank=True
+    )
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 

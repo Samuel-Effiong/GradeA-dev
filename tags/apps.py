@@ -11,6 +11,7 @@ class TagsConfig(AppConfig):
         # counted as content themselves (tags.services).
         from departments import registry
 
+        from . import signals  # noqa: F401  (registers the receiver)
         from . import services
 
         registry.register(
