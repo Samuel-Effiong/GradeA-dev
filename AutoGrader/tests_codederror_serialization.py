@@ -199,6 +199,11 @@ SYNC_ONLY_EMAIL_CODES = frozenset(
 )
 
 #: What builds those codes' entries: a task must not call them either.
+#: Owner 2026-12-13: this 409 names the task already running, to the teacher
+#: who started it. It is answered in the request only: the one module that
+#: raises it has no task, and no task module may name the functions that do.
+SYNC_ONLY_ID_PARAMS = frozenset({(ReasonCode.ASSIGNMENT_STILL_PROCESSING, "task_id")})
+STILL_PROCESSING_RAISERS = frozenset({"refuse_if_processing", "claim"})
 SYNC_ONLY_ENTRY_BUILDERS = frozenset({"import_roster", "add_teachers_batch"})
 
 REPO = Path(settings.BASE_DIR)
@@ -297,6 +302,8 @@ class StoredFormPersonalDataTests(SimpleTestCase):
             for name in spec.params:
                 if code in SYNC_ONLY_EMAIL_CODES and name == "email":
                     continue
+                if (code, name) in SYNC_ONLY_ID_PARAMS:
+                    continue
                 with self.subTest(code=code, param=name):
                     self.assertNotIn("email", name)
                     self.assertFalse(name == "id" or name.endswith("_id"), name)
@@ -309,6 +316,20 @@ class StoredFormPersonalDataTests(SimpleTestCase):
 
     def test_no_sync_only_email_code_is_raised_or_reached_from_a_task(self):
         self.assertEqual(sync_only_violations(_production_modules()), [])
+
+    def test_the_still_processing_refusal_is_never_raised_in_a_task(self):
+        names = {"AssignmentStillProcessingError", "ASSIGNMENT_STILL_PROCESSING"}
+        raisers = set()
+        for rel, source in _production_modules():
+            tree = ast.parse(source)
+            if _defines_a_task(tree):
+                found = (names | STILL_PROCESSING_RAISERS).intersection(_names_in(tree))
+                self.assertEqual(found, set(), rel)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Raise) and node.exc is not None:
+                    if names.intersection(_names_in(node.exc)):
+                        raisers.add(rel)
+        self.assertEqual(raisers, {"assignments/pending.py"})
 
     def test_the_guard_catches_what_it_is_meant_to(self):
         cases = {
