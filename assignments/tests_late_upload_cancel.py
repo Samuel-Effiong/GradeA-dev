@@ -338,7 +338,14 @@ class LateCancelWithHoldsTests(LateCancelTests):
     def test_a_cancel_before_the_charge_settles_still_settles_it_once(self):
         (row,) = self.send("a.png")
         answers = []
-        with self.before_the_charge_settles(lambda: answers.append(self.cancel(row))):
+
+        def cancel():
+            answers.append(self.cancel(row))
+            row.refresh_from_db()
+            # Its credits stay set aside until they are charged.
+            self.assertEqual((row.hold_state, row.released_credits), ("HELD", 0))
+
+        with self.before_the_charge_settles(cancel):
             self.assertIsNone(self.work())
         self.assertEqual(answers[0]["status"], "completed")
         self.assert_kept(row)
