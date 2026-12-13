@@ -183,6 +183,10 @@ def clear_assignment_cache(sender, instance, **kwargs):
     # would never refresh - it is one of the four families that no
     # invalidation mechanism reached at all before this change.
     _bump_assignment_scopes(instance)
+    # A move changes the lists of the course it left too.
+    moved_from = getattr(instance, "_moved_from_course_id", None)
+    if moved_from is not None:
+        bump_assignment_course_scopes_bulk([moved_from])
     # Rendered PDFs are handled separately and precisely: they live under
     # their own key prefix (see assignments/pdf_cache.py), and this clears
     # only THIS assignment's documents. It is the one exact-prefix delete
