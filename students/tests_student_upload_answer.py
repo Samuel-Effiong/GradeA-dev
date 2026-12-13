@@ -284,6 +284,9 @@ class AnUploadOnAPaperNotYetGradedTest(UploadAnswerBase):
         self.assertIsNotNone(self.row(self.submission).scheduled_grading_at)
 
     def test_a_failed_grading_run_is_not_shown(self):
+        StudentSubmission.objects.filter(pk=self.submission.pk).update(
+            grading_state=GradingState.RUNNING
+        )
         _mark_grading_claim_failed(self.submission.pk)
         self.assertEqual(self.row(self.submission).grading_state, GradingState.FAILED)
 
