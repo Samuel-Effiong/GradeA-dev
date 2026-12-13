@@ -60,6 +60,7 @@ from .answer_completeness import enforce_answer_completeness, infer_answer_statu
 from .evidence import MODE_LOG, MODE_STRICT, enforce_evidence
 from .exceptions import (
     AssignmentGenerationFailedError,
+    AssistantNoAnswerError,
     ReplyWithoutUsageError,
     UnusableReplyError,
     provider_failure,
@@ -471,10 +472,11 @@ logger = logging.getLogger(__name__)
 
 
 @contextlib.contextmanager
-def _uncharged_if_it_fails(reason):
+def _uncharged_if_it_fails(reason, still_charged=None):
     """One try of an AI call as its own metered unit: a try that fails is not
     charged (owner, 2026-12-13; NFR-CRD-04). A refund that itself failed goes up
-    to the caller's unit, which tries it again if the whole operation fails."""
+    to the caller's unit, which tries it again if the whole operation fails, and
+    into the list `still_charged`, if given."""
     spent = None
     try:
         # The caller's unit, if any, holds the task row.
@@ -483,7 +485,24 @@ def _uncharged_if_it_fails(reason):
     except Exception:
         for task_id in unreturned_charges(spent):
             record_billing_task_id(task_id)
+            if still_charged is not None:
+                still_charged.append(task_id)
         raise
+
+
+#: What the provider call raises, and a reply there is nothing to show from.
+_AI_FAILURES = (
+    OpenAIError,
+    httpx.HTTPError,
+    ReplyWithoutUsageError,
+    UnusableReplyError,
+)
+
+
+def _is_ai_failure(error):
+    """Whether a try of custom_ai_prompt failed because of the AI, rather than
+    a fault of ours (custom_ai_prompt wraps what the call raised)."""
+    return isinstance(error, _AI_FAILURES) or isinstance(error.__cause__, _AI_FAILURES)
 
 
 def _current_attempt() -> int:
@@ -6222,6 +6241,8 @@ Now, respond to the following teacher's instruction using the rules above
                 messages=messages,
                 respond_format=False,
             )
+            if not response.choices:
+                raise UnusableReplyError("AI response did not include any choices.")
 
             content = response.choices[0].message.content
         except (AIFeatureNotAvailableError, InsufficientCreditsError):
@@ -6237,7 +6258,7 @@ Now, respond to the following teacher's instruction using the rules above
         if content:
             return content
         else:
-            raise ValueError("content cannot be empty")
+            raise UnusableReplyError("content cannot be empty")
 
     def custom_ai_prompt_retry(
         self,
@@ -6250,10 +6271,14 @@ Now, respond to the following teacher's instruction using the rules above
         max_retries: int = 3,
     ):
         last_error = None
+        ai_failures = 0
+        still_charged: list = []
 
         for attempt in range(max_retries):
             try:
-                with _uncharged_if_it_fails("dashboard assistant try failed"):
+                with _uncharged_if_it_fails(
+                    "dashboard assistant try failed", still_charged
+                ):
                     return self.custom_ai_prompt(
                         user,
                         context,
@@ -6266,12 +6291,19 @@ Now, respond to the following teacher's instruction using the rules above
                 raise
             except Exception as e:
                 last_error = e
+                ai_failures += _is_ai_failure(e)
                 logger.warning(f"Attempt {attempt + 1} failed: {str(e)}")
 
                 if attempt < max_retries - 1:
                     logger.info("Retrying...")
 
-        raise Exception(f"All {max_retries} attempts failed. Last error: {last_error}")
+        message = f"All {max_retries} attempts failed. Last error: {last_error}"
+        # "You weren't charged" must be true: one fault of ours (a charge may
+        # have gone through before it) or one refund that failed, and the plain
+        # error, which says nothing about credits, is the answer.
+        if ai_failures == max_retries and not still_charged:
+            raise AssistantNoAnswerError(message) from last_error
+        raise Exception(message)
 
     def generate_student_summary(self, teacher, student, course):
         """

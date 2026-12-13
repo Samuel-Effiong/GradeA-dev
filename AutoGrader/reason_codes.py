@@ -773,6 +773,16 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "Change your request, then try again.",
         retryable=False,
     ),
+    # Owner 2026-12-13, approved word for word: a dashboard assistant question
+    # whose every try failed because of the AI. The server has already had its
+    # tries. Raise it only where no charge is left standing.
+    ReasonCode.ASSISTANT_ANSWER_FAILED: ReasonSpec(
+        ErrorClass.MODEL,
+        status.HTTP_502_BAD_GATEWAY,
+        "The AI didn't return an answer. You weren't charged.",
+        "Try again. If it keeps happening, contact support and quote the " "reference.",
+        retryable=False,
+    ),
     # Epic C1 tags (plan 11 D6). No remediation: each message already says
     # what to do (SM ruling 3). TAG_NAME_TAKEN names the existing tag's type
     # label and its stored spelling, not what the requester typed.

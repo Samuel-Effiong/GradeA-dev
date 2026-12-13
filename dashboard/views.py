@@ -37,6 +37,7 @@ from rest_framework.decorators import action
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
+from ai_processor.exceptions import AssistantNoAnswerError
 from ai_processor.models import AssistantType, ChatMessage, ChatSession, RoleType
 from ai_processor.services import AI_CONFIDENCE_THRESHOLD, ai_processor
 from assignments.models import Assignment, AssignmentStatus, expected_q, published_q
@@ -52,6 +53,7 @@ from AutoGrader.cache_generation import (
 from AutoGrader.error_messages import describe_user_error
 from AutoGrader.pagination import StandardPageNumberPagination
 from AutoGrader.query_params import boolean_query_param
+from AutoGrader.reason_codes import CodedError, ReasonCode, coded_response
 from billing.job_ref import ai_job_schema, with_ai_job_id
 from billing.models import CONVERSION_FACTOR, CreditBucketType, CreditUsageLog
 from billing.refusals import PERMANENT_AI_REFUSALS, log_refusal, refusal_response
@@ -193,6 +195,14 @@ def dashboard_context_section(title, build, *, user, task_type):
     return f"### {title}\n{body}"
 
 
+ASSISTANT_NO_ANSWER = OpenApiResponse(
+    description=(
+        "ASSISTANT_ANSWER_FAILED: the AI gave no answer in any of up to 3 tries. "
+        "The user was not charged and nothing is added to the chat."
+    )
+)
+
+
 @with_ai_job_id
 def run_dashboard_ai_chat(
     request, prompt, *, assistant_type, role, context, feature, task_type
@@ -220,6 +230,13 @@ def run_dashboard_ai_chat(
     except PERMANENT_AI_REFUSALS as e:
         log_refusal(logger, "Custom AI prompt", e, user_id=str(user.id))
         return refusal_response(e)
+    except AssistantNoAnswerError as e:
+        logger.error(
+            "Custom AI prompt got no answer",
+            exc_info=e,
+            extra={"user_id": str(user.id), "task_type": task_type},
+        )
+        return coded_response(CodedError(ReasonCode.ASSISTANT_ANSWER_FAILED))
     except Exception as e:
         logger.error(
             "Custom AI prompt failed",
@@ -1166,7 +1183,7 @@ class SuperAdminDashboardView(viewsets.ViewSet):
         tags=["Super Admin"],
         summary="Get AI detailed information about analytics ",
         request=CustomAIPrompt,
-        responses={200: ai_job_schema(CustomAIReply)},
+        responses={200: ai_job_schema(CustomAIReply), 502: ASSISTANT_NO_ANSWER},
     )
     @action(
         detail=False,
@@ -2941,7 +2958,7 @@ class SchoolAdminDashboardView(viewsets.ViewSet):
         tags=["School Admin"],
         summary="Get AI detailed information about analytics ",
         request=CustomAIPrompt,
-        responses={200: ai_job_schema(CustomAIReply)},
+        responses={200: ai_job_schema(CustomAIReply), 502: ASSISTANT_NO_ANSWER},
     )
     @action(
         detail=False,
@@ -4089,7 +4106,7 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
         tags=["Teacher Admin"],
         summary="Teacher AI Extraction and Grading Insights",
         request=CustomAIPrompt,
-        responses={200: ai_job_schema(CustomAIReply)},
+        responses={200: ai_job_schema(CustomAIReply), 502: ASSISTANT_NO_ANSWER},
     )
     @action(
         detail=False,

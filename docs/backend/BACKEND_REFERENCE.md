@@ -1436,7 +1436,9 @@ both the context and the user's question in explicit untrusted-content markers
 (`_wrap_dashboard_context_as_untrusted`, `_wrap_dashboard_question_as_untrusted` in
 `ai_processor/services.py`), and calls the model through `execute_graded_task` (billed, except for
 super admins). History is stored in `ChatSession`/`ChatMessage` with one thread per
-(user, assistant_type).
+(user, assistant_type). Each try is its own metered unit, so a failed try is not charged. When every
+try failed because of the AI the answer is `502 ASSISTANT_ANSWER_FAILED`; a fault of ours, or a refund
+that failed, keeps the plain `500`, which says nothing about credits.
 
 ---
 

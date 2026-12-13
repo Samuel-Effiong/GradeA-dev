@@ -15,7 +15,7 @@ class ReplyWithoutUsageError(AttributeError):
 
 
 class UnusableReplyError(Exception):
-    """The AI replied, but with nothing an assignment can be read from."""
+    """The AI replied, but with nothing usable in the reply."""
 
 
 class AssignmentGenerationFailedError(CodedError):
@@ -25,6 +25,13 @@ class AssignmentGenerationFailedError(CodedError):
 
     reason_code = ReasonCode.ASSIGNMENT_GENERATION_FAILED
     status_code = REASON_CODES[ReasonCode.ASSIGNMENT_GENERATION_FAILED].http_status
+
+
+class AssistantNoAnswerError(Exception):
+    """Every try of a dashboard assistant question failed because of the AI (a
+    timeout, a provider fault, an empty reply) and none of them is charged. The
+    dashboards answer ASSISTANT_ANSWER_FAILED (owner, 2026-12-13). Not a
+    CodedError: the beta analytics assistant keeps its own text."""
 
 
 class ProviderFailureError(CodedError):
