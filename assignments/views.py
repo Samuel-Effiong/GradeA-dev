@@ -796,6 +796,12 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             # with the new questions, so a failed one changes nothing.
             instance.course = serializer.validated_data.get("course", instance.course)
             instance.topic = serializer.validated_data.get("topic", instance.topic)
+            instance.due_date = serializer.validated_data.get(
+                "due_date", instance.due_date
+            )
+            instance.auto_grade_on_due_date = serializer.validated_data.get(
+                "auto_grade_on_due_date", instance.auto_grade_on_due_date
+            )
             category_fields.apply(instance, picked)
             set_status(
                 instance,
