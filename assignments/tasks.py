@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import F, Max
 from django.template.loader import render_to_string
 from django.utils import timezone
+from django_celery_beat.models import PeriodicTask
 from rest_framework.exceptions import ParseError
 
 from ai_processor.services import GRADING_ASSIGNMENT_PROMPT, ai_processor
@@ -749,9 +750,21 @@ def grade_engine_async(
         scheduled_at = submission.scheduled_grading_at
         newer = started_for and scheduled_at and scheduled_at > started_for
         if not newer and (scheduled_at or submission.grading_task_name):
+            # A run started early: the waiting message goes with the schedule,
+            # or it would mark and charge again unseen. Not for a scheduled
+            # run (beat still has to save that row), nor for an automatic one
+            # that is about to skip this paper.
+            early = scheduled_at and scheduled_at > timezone.now() and not started_for
+            skips = only_if_ungraded and submission.graded_at is not None
+            waiting = submission.grading_task_name if early and not skips else None
             submission.scheduled_grading_at = None
             submission.grading_task_name = None
-            submission.save(update_fields=["scheduled_grading_at", "grading_task_name"])
+            with transaction.atomic():
+                submission.save(
+                    update_fields=["scheduled_grading_at", "grading_task_name"]
+                )
+                if waiting:
+                    PeriodicTask.objects.filter(name=waiting).delete()
 
         if (
             started_for
