@@ -34,6 +34,7 @@ from students.models import (
     GradingState,
     StudentSubmission,
 )
+from students.services import ensure_gradable
 from users.models import UserTypes
 
 API = averages.API
@@ -263,9 +264,10 @@ class AScheduledRegrade(AfreshBase):
         self.ai_says(8, 10, 0)
         self.sync(self.ann_lab)
 
-    def schedule(self):
-        """Schedules Ann's paper, waits for the time, and gives the message."""
-        at = timezone.now() + timedelta(seconds=1)
+    def schedule(self, wait=True):
+        """Schedules Ann's paper, waits for the time, and gives the message.
+        `wait=False`: for an hour from now, not waited for."""
+        at = timezone.now() + (timedelta(seconds=1) if wait else timedelta(hours=1))
         self.ok(
             self.client_for(self.teacher).post(
                 f"{API}submissions/{self.ann_lab.pk}/schedule-grade-async",
@@ -275,7 +277,8 @@ class AScheduledRegrade(AfreshBase):
         )
         self.ann_lab.refresh_from_db()
         sent = PeriodicTask.objects.get(name=self.ann_lab.grading_task_name)
-        time.sleep(max((at - timezone.now()).total_seconds(), 0) + 0.01)
+        if wait:
+            time.sleep(max((at - timezone.now()).total_seconds(), 0) + 0.01)
         return json.loads(sent.args), json.loads(sent.kwargs), str(uuid.uuid4())
 
     def deliver(self, message):
@@ -299,6 +302,51 @@ class AScheduledRegrade(AfreshBase):
         self.assertEqual(self.ann_lab.grading_state, GradingState.DONE)
         self.assertIsNone(self.ann_lab.scheduled_grading_at)
         self.assertIsNone(self.ann_lab.grading_task_name)
+
+    def test_a_second_delivery_keeps_a_newer_schedule(self):
+        """Or the teacher could not see it, and scheduling once more would
+        leave both to run and be charged."""
+        message = self.schedule()
+        self.deliver(message)
+        self.schedule(wait=False)
+        newer = (self.ann_lab.scheduled_grading_at, self.ann_lab.grading_task_name)
+        self.deliver(message)
+        self.assertEqual(
+            (self.ann_lab.scheduled_grading_at, self.ann_lab.grading_task_name), newer
+        )
+        self.schedule(wait=False)
+        waiting = PeriodicTask.objects.filter(
+            name__startswith=f"grade-submission-{self.ann_lab.pk}-",
+            clocked__clocked_time__gt=timezone.now(),
+        )
+        self.assertEqual(
+            [task.name for task in waiting], [self.ann_lab.grading_task_name]
+        )
+
+    def graded_just_before_the_claim(self, message):
+        """Delivers `message` twice: the first delivery runs whole after the
+        second has looked at the paper, and before the second claims it."""
+        waiting = [message]
+
+        def first(assignment):
+            if waiting:
+                super(AScheduledRegrade, self).deliver(waiting.pop())
+            return ensure_gradable(assignment)
+
+        with patch("students.services.ensure_gradable", side_effect=first):
+            self.deliver(message)
+        self.assertEqual(waiting, [])
+
+    def test_a_grade_saved_just_before_the_claim_is_seen(self):
+        self.graded_just_before_the_claim(self.schedule())
+        self.assertEqual((self.provider.call_count, self.ann_lab.score), (2, 10))
+        self.assertEqual(self.ann_lab.grading_state, GradingState.DONE)
+
+    def test_a_result_held_just_before_the_claim_is_seen(self):
+        self.ok(self.publish(self.ann_lab))
+        self.graded_just_before_the_claim(self.schedule())
+        self.assertEqual(self.provider.call_count, 2)
+        self.assertEqual(float(self.ann_lab.pending_result["score"]), 10)
 
     def test_a_held_result_counts_as_graded(self):
         self.ok(self.publish(self.ann_lab))
