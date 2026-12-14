@@ -13,9 +13,10 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db.models import Count, Prefetch
+from drf_spectacular.utils import extend_schema_field, inline_serializer
 from rest_framework import serializers
 
-from .models import AssignmentTag, OwnerType
+from .models import AssignmentTag, OwnerType, TagType
 from .services import MAX_TAGS_PER_ASSIGNMENT
 
 PREFETCH_TO = "prefetched_tag_links"
@@ -41,6 +42,19 @@ def prefetch_tags(queryset):
     )
 
 
+#: The field in Swagger (docs only: `get_tags` builds the rows itself).
+ASSIGNMENT_TAG = inline_serializer(
+    "AssignmentTagRow",
+    {
+        "id": serializers.UUIDField(),
+        "tag_type": serializers.ChoiceField(choices=TagType.choices),
+        "name": serializers.CharField(),
+    },
+    many=True,
+    help_text="The assignment's tags, by type, then name. Teachers only. "
+    "Change them with PUT /assignments/{id}/tags.",
+)
+
 if TYPE_CHECKING:
     _SerializerBase = serializers.Serializer
 else:
@@ -54,6 +68,7 @@ class AssignmentTagsFieldMixin(_SerializerBase):
             fields["tags"] = serializers.SerializerMethodField()
         return fields
 
+    @extend_schema_field(ASSIGNMENT_TAG)
     def get_tags(self, obj):
         links = getattr(obj, PREFETCH_TO, None)
         if links is None:

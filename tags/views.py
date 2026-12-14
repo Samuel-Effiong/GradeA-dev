@@ -28,8 +28,8 @@ from django.conf import settings
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import extend_schema, extend_schema_view, inline_serializer
-from rest_framework import mixins, serializers, status, viewsets
+from drf_spectacular.utils import extend_schema_view
+from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import GenericAPIView
 from rest_framework.response import Response
@@ -79,23 +79,6 @@ class DarkUntilEnabled(_ViewBase):
         return super().dispatch(request, *args, **kwargs)
 
 
-TAG_BODY = inline_serializer(
-    "TagBody",
-    {
-        "tag_type": serializers.ChoiceField(choices=TagType.choices),
-        "name": serializers.CharField(required=False),
-        "lesson_id": serializers.UUIDField(required=False),
-    },
-)
-TAG_RENAME_BODY = inline_serializer("TagRenameBody", {"name": serializers.CharField()})
-IMPACT_REPLY = inline_serializer(
-    "TagImpact", {"affected_count": serializers.IntegerField()}
-)
-ASSIGNMENT_TAGS_REPLY = inline_serializer(
-    "AssignmentTagsReply", {"tags": TagSerializer(many=True)}
-)
-
-
 def filter_tag_list(queryset, params):
     """The tag list's filters (?tag_type, ?q prefix) and order, shared by a
     teacher's own list and a department's."""
@@ -137,17 +120,13 @@ def _merge_reply(tag, body, actor, scope):
     return Response({"affected_count": count, "tag": TagSerializer(into).data})
 
 
-@extend_schema(tags=["Tags"])
 @extend_schema_view(
-    create=extend_schema(
-        tags=["Tags"],
-        request=TAG_BODY,
-        responses={200: TagSerializer, 201: TagSerializer},
-    ),
-    partial_update=extend_schema(
-        tags=["Tags"], request=TAG_RENAME_BODY, responses=TagSerializer
-    ),
-    impact=extend_schema(tags=["Tags"], responses=IMPACT_REPLY),
+    list=docs.TEACHER["list"],
+    create=docs.TEACHER["create"],
+    partial_update=docs.TEACHER["rename"],
+    destroy=docs.TEACHER["delete"],
+    impact=docs.TEACHER["impact"],
+    merge=docs.TEACHER["merge"],
 )
 class TagViewSet(
     DarkUntilEnabled,
@@ -209,7 +188,6 @@ class TagViewSet(
     def impact(self, request, *args, **kwargs):
         return Response({"affected_count": services.tag_impact(self.get_object())})
 
-    @docs.TEACHER_MERGE
     @action(detail=True, methods=["post"])
     def merge(self, request, *args, **kwargs):
         """Merge this tag into `into_tag_id`, one of the teacher's own tags
@@ -219,7 +197,6 @@ class TagViewSet(
         )
 
 
-@extend_schema(tags=["Tags"])
 class AssignmentTagsView(DarkUntilEnabled, APIView):
     """PUT /assignments/{id}/tags {tag_ids: [...]}: replace the set.
 
@@ -229,7 +206,7 @@ class AssignmentTagsView(DarkUntilEnabled, APIView):
     permission_classes = (IsTeacher,)
     http_method_names = ["put", "options"]
 
-    @extend_schema(request=AssignmentTagsSerializer, responses=ASSIGNMENT_TAGS_REPLY)
+    @docs.ASSIGNMENT_TAGS
     def put(self, request, pk):
         raw = request.data.get("tag_ids") if hasattr(request.data, "get") else None
         if isinstance(raw, list) and len(raw) > services.MAX_TAGS_PER_ASSIGNMENT:

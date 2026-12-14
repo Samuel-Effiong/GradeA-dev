@@ -6,21 +6,29 @@ from .models import Tag, TagType
 
 
 class TagSerializer(serializers.ModelSerializer):
-    """A tag as an assignment shows it, and as create, rename and set
-    return it."""
+    """A tag, as create, rename, merge and set return it."""
 
     class Meta:
         model = Tag
         # C3: lesson_id is the lesson a LESSON tag points at (null otherwise).
         fields = ["id", "tag_type", "name", "lesson_id"]
         read_only_fields = fields
+        extra_kwargs = {
+            "name": {"help_text": "For a LESSON tag, the lesson's title."},
+            "lesson_id": {
+                "help_text": "The lesson a LESSON tag points at; null for the "
+                "other types."
+            },
+        }
 
 
 class TagListSerializer(TagSerializer):
-    """A row of the teacher's tag list: how many assignments carry it
-    (annotated on the queryset; no query per row)."""
+    """A tag, and how many items have it."""
 
-    usage_count = serializers.IntegerField(read_only=True)
+    # Annotated on the queryset (services.with_usage_count): no query per row.
+    usage_count = serializers.IntegerField(
+        read_only=True, help_text="How many items have this tag."
+    )
 
     class Meta(TagSerializer.Meta):
         fields = ["id", "tag_type", "name", "lesson_id", "usage_count"]
@@ -53,12 +61,20 @@ class DeleteQuerySerializer(serializers.Serializer):
 
 
 class AssignmentTagsSerializer(serializers.Serializer):
-    tag_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=True)
+    tag_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        allow_empty=True,
+        help_text="Every tag the assignment should have (up to 50). An id sent "
+        "twice counts once, but the 50 includes it.",
+    )
 
 
 class MergeSerializer(serializers.Serializer):
-    """POST .../merge: the tag to keep, and the count the teacher was shown
-    (GET .../impact), checked on confirm as delete does."""
+    """The tag to keep, and the count the teacher was shown."""
 
-    into_tag_id = serializers.UUIDField()
-    expected_count = serializers.IntegerField(min_value=0)
+    into_tag_id = serializers.UUIDField(
+        help_text="The tag to keep: the same type, and not the tag in the URL."
+    )
+    expected_count = serializers.IntegerField(
+        min_value=0, help_text="The affected_count from GET .../impact."
+    )

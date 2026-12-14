@@ -1495,6 +1495,42 @@ SIMPLE_JWT = {
     # users.services.stamp_last_login, a queryset update that sends no signal.
 }
 
+# The text under the Tags group in Swagger (tags/docs.py has the routes).
+TAGS_OVERVIEW = """A teacher's own tags, used to label and filter assignments.
+
+**Tag types:** `SUBJECT`, `UNIT` and `LESSON`. Subject and Unit tags have a
+name the teacher types. A Lesson tag points at one lesson and always shows that
+lesson's title.
+
+**Who:** signed-in teachers, for their own tags only. Department tags have
+their own routes (see the Department tags groups).
+
+**Replies:** every reply is wrapped. Read the result from `data`. On an error,
+show `message`, and branch on `error.field_errors.reason_code` when there is
+one. The examples show the whole reply; the schemas of successful replies show
+`data` only.
+
+**Tag an assignment**
+1. As the teacher types, call `GET /tags?q=...` (add `tag_type` to suggest one
+   type only).
+2. If no suggestion fits, call `POST /tags`. It returns the existing tag if
+   the teacher already has one with that name, so there is no need to check first.
+3. Call `PUT /assignments/{id}/tags` with **all** the tag ids the assignment
+   should have (up to 50), not only the new one.
+
+An assignment's own replies list its tags in `tags`.
+
+**Filter assignments by tag:** `GET /assignments?tags=<id>,<id>` returns the
+assignments that have all of those tags.
+
+**Delete or merge a tag**
+1. Call `GET /tags/{id}/impact` and show `affected_count` in the confirmation.
+2. Send that number as `expected_count`: in the query string for
+   `DELETE /tags/{id}`, in the body for `POST /tags/{id}/merge`.
+3. On 409 `TAG_CHANGED_SINCE_CHECK` nothing was changed: call impact again,
+   show the new count and ask again.
+"""
+
 SPECTACULAR_SETTINGS = {
     "TITLE": f"Grade A+ Backend - {'Local' if ENVIRONMENT == 'local' else 'Dev' if ENVIRONMENT == 'dev' else 'Prod'}"
     " Environment",
@@ -1504,7 +1540,8 @@ SPECTACULAR_SETTINGS = {
     "SCHEMA_PATH_PREFIX": r"/openapi/v1",
     "SCHEMA_PATH_PREFIX_TRIM": True,
     "COMPONENT_SPLIT_REQUEST": True,
-    # The text under a group's name (lessons/docs.py names the groups).
+    # The text under a group's name (lessons/docs.py and tags/docs.py name
+    # the groups).
     "TAGS": [
         {"name": "Lessons: my lessons (teacher)"},
         {
@@ -1514,6 +1551,7 @@ SPECTACULAR_SETTINGS = {
             "with the lesson's id.",
         },
         {"name": "Lessons: department (school admin)"},
+        {"name": "Tags", "description": TAGS_OVERVIEW},
     ],
     "COMPONENT_NO_READ_ONLY_REQUIRED": True,
     # "PREPROCESSING_HOOKS": [
