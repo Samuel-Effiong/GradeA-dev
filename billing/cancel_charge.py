@@ -23,7 +23,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Sum
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q, Sum
 from django.utils import timezone
 
 from students.exceptions import TaskCancelledError
@@ -244,33 +244,37 @@ def reply(task):
 
 
 def batch_reply(cancelled, others_finished):
-    """REPLY_KEYS for a batch cancelled now (`cancelled`: its tasks). No
-    sentence when nothing was running but other files of the batch had
-    finished: those were charged, so "You weren't charged" isn't true."""
-    pending = any(of(task)[0] for task in cancelled)
-    if not cancelled or (others_finished and not pending):
-        text = None
-    else:
-        text = message(pending, 0)
+    """REPLY_KEYS for a batch cancelled now. `cancelled`: every cancelled task
+    of the batch, also one cancelled on its own before. "You weren't charged"
+    only if that is true of the whole batch; no sentence when nothing is
+    running but a file of it was charged (finished, or cancelled halfway)."""
+    costs = [of(task) for task in cancelled]
+    pending = any(running for running, _ in costs)
+    free = bool(costs) and not others_finished and not any(raw for _, raw in costs)
     return {
         "charge_pending": pending,
-        "credits_charged": None if pending or not cancelled else 0.0,
-        "charge_message": text,
+        "credits_charged": 0.0 if free and not pending else None,
+        "charge_message": message(pending, 0) if free or pending else None,
     }
 
 
 def with_usage_note(logs):
     """CreditUsageLog rows with `for_cancelled_task`: whether the charge is
-    for a task cancelled while the AI worked. Part of the same query."""
+    for a task cancelled while the AI worked. Part of the same query. A charge
+    given back (an earlier try that failed) isn't."""
     from ai_processor.models import AICallRecord
 
     return logs.annotate(
-        for_cancelled_task=Exists(
-            AICallRecord.objects.filter(
-                task_id=OuterRef("task_id"),
-                processing_task_id__in=BackgroundProcessingTask.objects.filter(
-                    status=BackgroundTaskStatus.CANCELLED
-                ).values("pk"),
-            )
+        for_cancelled_task=ExpressionWrapper(
+            Q(is_refunded=False)
+            & Exists(
+                AICallRecord.objects.filter(
+                    task_id=OuterRef("task_id"),
+                    processing_task_id__in=BackgroundProcessingTask.objects.filter(
+                        status=BackgroundTaskStatus.CANCELLED
+                    ).values("pk"),
+                )
+            ),
+            output_field=BooleanField(),
         )
     )

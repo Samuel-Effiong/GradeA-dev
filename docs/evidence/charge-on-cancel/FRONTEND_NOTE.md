@@ -40,17 +40,24 @@ They are in:
 3. For a batch, read `session-results` instead. Each cancelled file has its own
    cost there.
 
-`cancel-session` only knows whether something was still running:
+`cancel-session` answers for the whole batch, including files that were
+cancelled on their own before:
 
-- something was: `charge_pending` is `true`;
-- nothing was, and no file had finished: "Cancelled. You weren't charged.";
-- nothing was, but earlier files had finished (and were charged):
-  `charge_message` is `null`. Show your own "cancelled" text.
+- a cancelled file is still at its AI call: `charge_pending` is `true`;
+- nothing is running, and no file of the batch was charged: "Cancelled. You
+  weren't charged.";
+- nothing is running, but a file was charged (it had finished, or was cancelled
+  halfway): `charge_message` and `credits_charged` are `null`. Show your own
+  "cancelled" text.
 
-A paper cancelled while it is being graded can be graded again once that call
-ends. Until then a new request gets the usual "already being graded" answer. In
-the same way, a file cancelled while it is being read can be uploaded again once
-that call ends.
+## Doing it again right after a cancel
+
+- **Grading:** `grade-async` and grading a whole assignment can be asked again at
+  once. The new task stays `processing` until the cancelled call ends, then grades
+  the paper. Only `POST .../grade`, which answers at once, says "already being
+  graded" until then.
+- **Uploads:** a file cancelled while it is being read can be uploaded again once
+  that call ends.
 
 ## Usage history
 

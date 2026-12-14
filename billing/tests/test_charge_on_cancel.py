@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import httpx
 import openai
+from celery.exceptions import Retry
 from django.db import connection
 from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -42,6 +43,7 @@ from lessons.models import Lesson
 from lessons.tasks import generate_lesson_async
 from students.exceptions import TaskCancelledError
 from students.models import BackgroundProcessingTask, StudentSubmission
+from students.services import GRADING_CLAIM_STALE_AFTER
 from students.task_tracking import create_processing_task
 
 COST = 1250
@@ -514,9 +516,14 @@ class SeveralCallsTests(_Routes):
             self.work()
         self.row.refresh_from_db()
         self.assert_told(self.status(), True, None, NOT_KNOWN)
-        # The message comes again, and says what the books say.
+        # The message comes again at once: the first worker may still be there.
         self.assert_cancelled(self.work(), *self.two_calls)
         self.assertEqual(self.calls, 3)
+        self.assert_told(self.status(), True, None, NOT_KNOWN)
+        # Once it must be gone, the reply says what the books say.
+        BackgroundProcessingTask.objects.filter(pk=self.row.pk).update(
+            cancel_requested_at=timezone.now() - cancel_charge.WORKER_GONE_AFTER
+        )
         self.assert_told(self.status(), False, 2.5, charged_text("2.5 AI credits"))
 
     def test_a_worker_that_never_comes_back_stops_the_waiting(self):
@@ -530,6 +537,232 @@ class SeveralCallsTests(_Routes):
 
 
 class SeveralCallsWithHoldsOffTests(SeveralCallsTests):
+    holds_on = False
+
+
+class GradeAgainTests(_Routes):
+    """Asked to grade a paper while the AI call of a cancelled run still runs
+    on it: it waits for that run to let go, then grades it once."""
+
+    def setUp(self):
+        super().setUp()
+        self.start("grading")
+        self.first = self.row
+
+    def again(self):
+        """Grade it again now; returns the new task's row, as it waits."""
+        row = create_processing_task(
+            requested_by=self.teacher,
+            task_type="submission_grading",
+            assignment=self.assignment,
+            submission=self.paper,
+        )
+        BackgroundProcessingTask.objects.filter(pk=row.pk).update(
+            celery_task_id=f"c-{row.pk}"
+        )
+        self.deliver({"processing_task_id": str(row.pk)})
+        row.refresh_from_db()
+        return row
+
+    def deliver(self, kwargs, args=None, retries=0):
+        """One delivery of a grading message. True if it asked to wait."""
+        self.waited: dict = {}
+
+        def retry(**options):
+            self.waited = options
+            return Retry()
+
+        with patch.object(tasks.grade_engine_async, "retry", side_effect=retry):
+            self.result = tasks.grade_engine_async.apply(
+                args=args or self.args, kwargs=kwargs, retries=retries
+            ).result
+        return bool(self.waited)
+
+    def graded(self):
+        self.paper.refresh_from_db()
+        return self.paper.grading_state, self.paper.graded_at is not None
+
+    def waits_then_grades(self, running_call_fails):
+        seen = []
+
+        def cancelled():
+            self.cancel()
+            seen.extend([self.again(), self.waited, self.calls])
+            if running_call_fails:
+                raise httpx.ReadTimeout("down")
+
+        self.during = {1: cancelled}
+        self.assertIsInstance(self.work(), TaskCancelledError)
+        self.assertEqual(self.graded(), ("FAILED", False))
+        second, waited, calls = seen
+        self.assertTrue(waited)
+        self.assertEqual(calls, 1)  # no second run beside the first
+        self.assertEqual(second.status, "PENDING")  # still processing
+        message = {"processing_task_id": str(second.pk)}
+        self.assertFalse(self.deliver(message, retries=1))
+        second.refresh_from_db()
+        self.assertEqual(second.status, "SUCCESS")
+        self.assertEqual(self.graded(), ("DONE", True))
+        self.assertEqual(self.calls, 2)
+        # The message comes again: nothing more.
+        self.assertFalse(self.deliver(message, retries=1))
+        self.assertEqual(self.calls, 2)
+
+    def test_it_waits_and_then_grades_once(self):
+        self.waits_then_grades(running_call_fails=False)
+        self.assert_books(COST, COST)
+
+    def test_it_waits_for_a_running_call_that_fails_too(self):
+        self.waits_then_grades(running_call_fails=True)
+        self.assert_books(COST)
+
+    def test_a_waiting_one_can_be_cancelled_for_free(self):
+        def cancelled():
+            self.cancel()
+            self.row = self.again()
+            self.cancel()
+            self.assert_told(self.answer, False, 0, NOT_CHARGED)
+
+        self.during[1] = cancelled
+        self.work()
+        message = {"processing_task_id": str(self.row.pk)}
+        self.assertFalse(self.deliver(message, retries=1))
+        self.assertIsInstance(self.result, TaskCancelledError)
+        self.assertEqual((self.calls, self.graded()), (1, ("FAILED", False)))
+        self.assert_books(COST)
+
+    def test_a_real_duplicate_still_skips(self):
+        seen = []
+        self.during[1] = lambda: seen.append((self.again(), self.waited))
+        self.assertIsNone(self.work())
+        ((second, waited),) = seen
+        self.assertEqual((second.status, waited), ("SUCCESS", {}))
+        self.assertTrue(second.meta["skipped"])
+        self.assertEqual(self.calls, 1)
+        self.assert_books(COST)
+
+    def test_of_two_that_wait_one_grades_and_the_other_skips(self):
+        waiting = []
+
+        def cancelled():
+            self.cancel()
+            waiting.extend([self.again(), self.again()])
+
+        def the_other_meanwhile():
+            message = {"processing_task_id": str(waiting[1].pk)}
+            self.assertFalse(self.deliver(message, retries=1))
+
+        self.during = {1: cancelled, 2: the_other_meanwhile}
+        self.work()
+        self.deliver({"processing_task_id": str(waiting[0].pk)}, retries=1)
+        for row in waiting:
+            row.refresh_from_db()
+        self.assertEqual([row.status for row in waiting], ["SUCCESS", "SUCCESS"])
+        self.assertEqual(self.calls, 2)
+        self.assert_books(COST, COST)
+
+    def test_a_scheduled_run_waits_too(self):
+        scheduled = {"scheduled_for": timezone.now().isoformat()}
+
+        def cancelled():
+            self.cancel()
+            self.assertTrue(self.deliver(scheduled))
+
+        self.during[1] = cancelled
+        self.work()
+        self.assertFalse(self.deliver(scheduled, retries=1))
+        self.assertEqual((self.calls, self.graded()), (2, ("DONE", True)))
+        self.assertFalse(self.deliver(scheduled, retries=1))
+        self.assertEqual(self.calls, 2)
+        self.assert_books(COST, COST)
+
+    def test_the_route_that_answers_at_once_says_it_is_being_graded(self):
+        seen = []
+
+        def cancelled():
+            self.cancel()
+            url = reverse("student-submission-grade", kwargs={"pk": self.paper.pk})
+            seen.append(self.as_owner().post(url))
+
+        self.during[1] = cancelled
+        self.work()
+        self.assertEqual([reply.status_code for reply in seen], [409])
+        self.assertIn("already being graded", seen[0].content.decode())
+
+    def test_it_never_waits_for_ever(self):
+        def cancelled():
+            self.cancel()
+            row = self.again()
+            longest = self.waited["max_retries"] * self.waited["countdown"]
+            self.assertGreaterEqual(longest, GRADING_CLAIM_STALE_AFTER.total_seconds())
+            self.assertFalse(
+                self.deliver(
+                    {"processing_task_id": str(row.pk)},
+                    retries=self.waited["max_retries"],
+                )
+            )
+
+        self.during[1] = cancelled
+        self.work()
+        self.assertEqual(self.calls, 1)
+
+
+class GradeAgainWithHoldsOffTests(GradeAgainTests):
+    holds_on = False
+
+
+class SecondDeliveryTests(_Routes):
+    """The message comes again while the cancelled call still runs: the first
+    worker is the one that says what it cost, and settles the hold."""
+
+    def check(self, kind):
+        self.start(kind)
+        reserved = []
+
+        def held():
+            wallet = CreditWallet.objects.get(user=self.teacher)
+            reserved.append(wallet.reserved_credits)
+
+        def cancelled_and_again():
+            self.cancel()
+            held()
+            self.assertIsInstance(self.work(), TaskCancelledError)
+            held()
+            self.assert_told(self.teachers_reply(), True, None, NOT_KNOWN)
+
+        self.during[1] = cancelled_and_again
+        self.assert_cancelled(self.work(), COST)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(reserved[0], reserved[1])
+        self.assert_told(
+            self.teachers_reply(), False, 1.25, charged_text("1.25 AI credits")
+        )
+
+    def teachers_reply(self):
+        return cancel_charge.reply(BackgroundProcessingTask.objects.get(pk=self.row.pk))
+
+    def test_every_route(self):
+        for kind in ROUTES:
+            with self.subTest(route=kind):
+                self.during, self.calls, self.steps = {}, 0, 1
+                BackgroundProcessingTask.objects.all().delete()
+                self.check(kind)
+
+    def test_celerys_own_next_try_ends_it(self):
+        """A try that failed, then a cancel, then the try Celery had planned:
+        no other worker has it."""
+        self.start("student_upload")
+        BackgroundProcessingTask.objects.filter(pk=self.row.pk).update(
+            started_at=timezone.now(), status="STARTED"
+        )
+        self.cancel()
+        self.assertTrue(self.teachers_reply()["charge_pending"])
+        self.task.apply(args=self.args, kwargs=self.kwargs, retries=1)
+        self.assert_told(self.teachers_reply(), False, 0, NOT_CHARGED)
+        self.assert_books()
+
+
+class SecondDeliveryWithHoldsOffTests(SecondDeliveryTests):
     holds_on = False
 
 
@@ -649,8 +882,82 @@ class WhatIsSaidTests(_Routes):
         self.batch(2)
         self.assertIsNone(self.paper_work(0))
         self.cancel_batch()
-        self.assert_told(self.answer, False, 0, None)
+        self.assert_told(self.answer, False, None, None)
         self.assert_books(COST)
+
+    def test_a_paper_cancelled_and_charged_before_counts_in_the_batch(self):
+        self.row = self.batch(3)[0]
+        self.during[1] = self.cancel
+        self.assertIsInstance(self.paper_work(0), TaskCancelledError)
+        self.cancel_batch()
+        self.assert_told(self.answer, False, None, None)
+        self.assertEqual(self.answer["cancelled_count"], 2)
+
+    def test_a_paper_cancelled_before_and_still_running_counts_too(self):
+        self.row = self.batch(3)[0]
+
+        def cancelled():
+            self.cancel()
+            self.cancel_batch()
+
+        self.during[1] = cancelled
+        self.assertIsInstance(self.paper_work(0), TaskCancelledError)
+        self.assert_told(self.answer, True, None, NOT_KNOWN)
+        self.assertEqual(self.answer["cancelled_count"], 2)
+
+    def test_papers_cancelled_before_they_started_leave_a_free_batch(self):
+        self.row = self.batch(2)[0]
+        self.cancel()
+        self.cancel_batch()
+        self.assert_told(self.answer, False, 0, NOT_CHARGED)
+
+    def test_grading_the_batch_again_waits_for_the_cancelled_paper(self):
+        first = self.batch(2)[0]
+        seen = []
+
+        def cancelled():
+            self.cancel_batch()
+            before = len(self.messages)
+            self.dispatch()
+            seen.append(before)
+            args, kwargs = self.messages[before]
+            with patch.object(self.task, "retry", return_value=Retry()) as retry:
+                self.task.apply(args=args, kwargs=kwargs)
+            retry.assert_called_once()
+
+        self.during[1] = cancelled
+        self.assertIsInstance(self.paper_work(0), TaskCancelledError)
+        (before,) = seen
+        self.assertIsNone(self.paper_work(before))
+        self.assertIsNone(self.paper_work(before + 1))
+        rows = BackgroundProcessingTask.objects.filter(
+            task_type="batch_submission_grading"
+        ).exclude(batch_session_id=first.batch_session_id)
+        self.assertEqual([row.status for row in rows], ["SUCCESS"] * 2)
+        job = self.job()
+        self.assertEqual(
+            (job.status, job.completed_items, job.failed_items), ("SETTLED", 2, 0)
+        )
+        self.batch_id = rows[0].batch_session_id
+        cancelled_list, done = self.items()
+        self.assertEqual((len(cancelled_list), len(done)), (0, 2))
+        self.assert_books(COST, COST, COST)
+
+    @override_settings(BILLING_HOLDS_ENABLED=False)
+    def test_a_charge_given_back_has_no_note(self):
+        """The first try failed (given back); the second was cancelled."""
+        self.start("student_upload")
+        self.steps = 2
+
+        def down():
+            raise httpx.ReadTimeout("down")
+
+        self.during = {2: down, 4: self.cancel}
+        self.assertIsInstance(self.work(), TaskCancelledError)
+        self.assertEqual(charges(self.teacher), ([COST, COST], [COST]))
+        self.assertEqual(
+            sorted(map(str, self.usage())), [USAGE_NOTE, USAGE_NOTE, "None"]
+        )
 
     def test_the_usage_history_takes_no_query_per_row(self):
         def queries():

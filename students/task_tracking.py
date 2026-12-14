@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager
 
+from celery import current_task
 from celery.result import AsyncResult
 from django.db import transaction
 from django.db.models import Q
@@ -290,6 +291,8 @@ def claim_processing_task_start(processing_task_id, *, stale_after, meta=None):
             task = BackgroundProcessingTask.objects.get(id=processing_task_id)
             task.meta = merge_task_meta(task.meta, meta)
             task.save(update_fields=["meta", "updated_at"])
+    if won:
+        _note_begun_here(processing_task_id)
     return bool(won)
 
 
@@ -323,12 +326,54 @@ def metered_task_id(processing_task_id):
 
 
 def mark_processing_task_started(processing_task_id, meta=None):
-    return update_processing_task(
+    task = update_processing_task(
         processing_task_id,
         status=BackgroundTaskStatus.STARTED,
         meta=meta,
         started=True,
     )
+    if task is not None and task.status == BackgroundTaskStatus.STARTED:
+        _note_begun_here(processing_task_id)
+    return task
+
+
+def wait_processing_task(processing_task_id):
+    """Back to PENDING: the worker did nothing yet and will ask again later,
+    so a cancel meanwhile is one before the start. A row cancelled just now is
+    left as it is; the next delivery finds it."""
+    if processing_task_id:
+        BackgroundProcessingTask.objects.filter(
+            pk=processing_task_id, status=BackgroundTaskStatus.STARTED
+        ).update(
+            status=BackgroundTaskStatus.PENDING,
+            started_at=None,
+            updated_at=timezone.now(),
+        )
+
+
+#: Our own attribute on Celery's request, which lives as long as a delivery.
+_BEGUN = "begun_processing_task"
+
+
+def _note_begun_here(processing_task_id):
+    """Remember, for this delivery of the message only, that it is the one
+    that works on the task."""
+    if current_task:
+        setattr(current_task.request, _BEGUN, str(processing_task_id))
+
+
+def _another_worker_may_have_it(processing_task_id):
+    """Whether this is a second delivery of a cancelled task whose first
+    worker may still be at its AI call. That worker settles the hold and says
+    what the cancel cost. A try Celery planned itself (retries > 0) follows
+    one that ended."""
+    if not current_task or current_task.request.retries:
+        return False
+    begun = getattr(current_task.request, _BEGUN, None)
+    if begun == str(processing_task_id):
+        return False
+    task = get_processing_task_by_id(processing_task_id)
+    return task is not None and cancel_charge.of(task)[0]
 
 
 def _discard_kept_file(processing_task):
@@ -517,6 +562,8 @@ def record_parked_item(
 
 
 def mark_processing_task_cancelled(processing_task_id, meta=None):
+    if _another_worker_may_have_it(processing_task_id):
+        return get_processing_task_by_id(processing_task_id)
     processing_task = update_processing_task(
         processing_task_id,
         status=BackgroundTaskStatus.CANCELLED,

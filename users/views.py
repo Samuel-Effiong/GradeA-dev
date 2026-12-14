@@ -3093,7 +3093,10 @@ class TaskViewSet(viewsets.ViewSet):
                 "cancelled_count": len(cancelled),
                 "message": "Batch session cancellation requested successfully.",
                 **cancel_charge.batch_reply(
-                    cancelled,
+                    # Also the ones cancelled on their own before.
+                    session.processing_tasks.filter(
+                        status=BackgroundTaskStatus.CANCELLED
+                    ),
                     others_finished=session.processing_tasks.filter(
                         status=BackgroundTaskStatus.SUCCESS
                     ).exists(),

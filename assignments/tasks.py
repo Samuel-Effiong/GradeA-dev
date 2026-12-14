@@ -72,12 +72,15 @@ from students.models import (
 )
 from students.services import (
     GRADING_TASK_TIME_LIMIT_SECONDS,
+    GRADING_WAIT_SECONDS,
+    GRADING_WAIT_TRIES,
     emit_grading_completed,
     grade_engine,
     graded_since,
     grading_result_stamp,
     held_result_stamp,
     held_view,
+    last_claimed_by_a_cancelled_run,
     update_submission_from_raw_text,
     upload_answers_engine,
 )
@@ -101,6 +104,7 @@ from students.task_tracking import (
     record_refused_item,
     reopen_failed_task,
     update_processing_task,
+    wait_processing_task,
 )
 from users.models import CustomUser, UserTypes
 
@@ -867,7 +871,19 @@ def grade_engine_async(
             "submission_id": submission_id,
             "message": "This submission was already graded - run skipped.",
         }
-    except SubmissionGradingInProgressError:
+    except SubmissionGradingInProgressError as exc:
+        if (
+            self.request.retries < GRADING_WAIT_TRIES
+            and last_claimed_by_a_cancelled_run(submission_id)
+        ):
+            # That run will save no grade: wait until it lets go of the paper,
+            # then grade it. Nothing was called or charged yet.
+            wait_processing_task(processing_task_id)
+            raise self.retry(
+                exc=exc,
+                countdown=GRADING_WAIT_SECONDS,
+                max_retries=GRADING_WAIT_TRIES,
+            ) from exc
         # C3: this is a redelivered/duplicate task racing a still-running
         # original - a clean skip, not a failure. Return SUCCESS so Celery
         # doesn't retry it and the user isn't shown an error for a run that

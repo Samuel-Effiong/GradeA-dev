@@ -1781,6 +1781,11 @@ A cancel while the AI works costs what it had already done; a cancel before that
 costs nothing (owner, 2026-12-13). The teacher pays, also for a student's cancel, and students never
 see the cost. `billing/cancel_charge.py` is the one place that decides.
 
+A cancelled grading keeps its claim on the paper until its AI call ends. A new grading of that paper
+waits (its row goes back to PENDING and Celery tries every 15 seconds, until the claim is stale at most)
+and then grades it; a duplicate of a run that was not cancelled is skipped, as before. A second delivery
+of a cancelled task leaves the hold and the cost to the first worker, for up to an hour.
+
 ---
 
 ## 12. State Machines
