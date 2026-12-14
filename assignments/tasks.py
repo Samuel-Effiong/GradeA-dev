@@ -73,6 +73,7 @@ from students.services import (
     GRADING_TASK_TIME_LIMIT_SECONDS,
     emit_grading_completed,
     grade_engine,
+    graded_since,
     grading_result_stamp,
     held_result_stamp,
     held_view,
@@ -666,23 +667,6 @@ def _audit_unreachable_course_refusal(teacher_id, assignment, processing_task_id
     )
 
 
-def _graded_since(submission, scheduled_for):
-    """Whether the paper's newest result - graded, held for approval, or typed
-    by the teacher - is later than the time this run was scheduled for. Then
-    this is a second delivery of a scheduled grading, which has no tracked
-    task to tell it so, or the teacher got there first."""
-    newest = [
-        moment
-        for moment in (
-            submission.graded_at,
-            submission.pending_graded_at,
-            submission.regraded_at,
-        )
-        if moment is not None
-    ]
-    return bool(newest) and max(newest) > datetime.fromisoformat(scheduled_for)
-
-
 def _finish_grading(processing_task_id, batch_id, submission):
     """End a paper's grading: the task's SUCCESS and the batch result.
 
@@ -740,6 +724,7 @@ def grade_engine_async(
     if already_succeeded(processing_task_id):
         return {"status": states.SUCCESS, "submission_id": submission_id}
     saved = audited = False
+    started_for = datetime.fromisoformat(scheduled_for) if scheduled_for else None
 
     def finish(graded):
         nonlocal saved
@@ -759,13 +744,21 @@ def grade_engine_async(
             id=submission_id
         )
 
-        # Clear scheduling info if it exists
-        if submission.scheduled_grading_at or submission.grading_task_name:
+        # Clear scheduling info if it exists, but never a later schedule: a
+        # second delivery of an older one would hide it from the teacher.
+        scheduled_at = submission.scheduled_grading_at
+        newer = started_for and scheduled_at and scheduled_at > started_for
+        if not newer and (scheduled_at or submission.grading_task_name):
             submission.scheduled_grading_at = None
             submission.grading_task_name = None
             submission.save(update_fields=["scheduled_grading_at", "grading_task_name"])
 
-        if scheduled_for and _graded_since(submission, scheduled_for):
+        if (
+            started_for
+            and StudentSubmission.objects.filter(
+                graded_since(started_for), pk=submission_id
+            ).exists()
+        ):
             raise SubmissionGradedMeanwhileError(
                 f"Submission {submission.id} was graded after it was scheduled."
             )
@@ -807,6 +800,7 @@ def grade_engine_async(
             processing_task_id=processing_task_id,
             on_saved=finish,
             **({"only_if_ungraded": True} if only_if_ungraded else {}),
+            **({"scheduled_for": started_for} if started_for else {}),
         )
 
         # It already says SUCCESS: this returns a hold no AI call used, once

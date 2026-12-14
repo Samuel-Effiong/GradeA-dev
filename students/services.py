@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.db.models import Value
+from django.db.models import Q, Value
 from django.db.models.functions import Concat
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -308,7 +308,21 @@ GRADING_TASK_TIME_LIMIT_SECONDS = 25 * 60
 GRADING_CLAIM_STALE_AFTER = timedelta(seconds=GRADING_TASK_TIME_LIMIT_SECONDS + 5 * 60)
 
 
-def _claim_submission_for_grading(submission_id, only_if_ungraded=False):
+def graded_since(moment):
+    """The papers whose newest result - graded, held for approval, or typed
+    by the teacher - is later than `moment`. For a scheduled grading, the
+    time it was scheduled for: then this is a second delivery of its message,
+    which has no tracked task to tell it so, or the teacher got there first."""
+    return (
+        Q(graded_at__gt=moment)
+        | Q(pending_graded_at__gt=moment)
+        | Q(regraded_at__gt=moment)
+    )
+
+
+def _claim_submission_for_grading(
+    submission_id, only_if_ungraded=False, scheduled_for=None
+):
     """
     Atomically claim a submission for grading (C3). Returns True if the
     claim was acquired.
@@ -326,13 +340,16 @@ def _claim_submission_for_grading(submission_id, only_if_ungraded=False):
     H-215a: with only_if_ungraded the same UPDATE also requires graded_at
     to be empty, so an automatic run never grades a paper graded since it
     was queued. The check and the claim are one statement, so a grade
-    committed before the claim is always seen.
+    committed before the claim is always seen. `scheduled_for` does the same
+    for a paper graded since that time.
     """
     now = timezone.now()
     stale_cutoff = now - GRADING_CLAIM_STALE_AFTER
     candidates = StudentSubmission.objects.filter(pk=submission_id)
     if only_if_ungraded:
         candidates = candidates.filter(graded_at__isnull=True)
+    if scheduled_for:
+        candidates = candidates.exclude(graded_since(scheduled_for))
     claimed = candidates.exclude(
         grading_state=GradingState.RUNNING,
         grading_started_at__gt=stale_cutoff,
@@ -745,10 +762,12 @@ def grade_engine(
     processing_task_id=None,
     only_if_ungraded=False,
     on_saved=None,
+    scheduled_for=None,
 ):
     """Grade one paper and save the result. `on_saved(submission)` runs last in
     the transaction that saves it, with the tracked task's row locked: what it
-    writes is saved with the grade, or not at all."""
+    writes is saved with the grade, or not at all. `scheduled_for`: the time of
+    a scheduled run, which skips a paper graded since."""
     # FR-A-06 #7 (S6d): nothing to grade against -> 409 RUBRIC_MISSING,
     # before the claim, the AI call and any charge. Every grading path
     # comes through here, including scheduled and automatic runs, which
@@ -759,7 +778,9 @@ def grade_engine(
         _refuse_unreadable_answers(submission)
 
     if not _claim_submission_for_grading(
-        submission.id, only_if_ungraded=only_if_ungraded
+        submission.id,
+        only_if_ungraded=only_if_ungraded,
+        scheduled_for=scheduled_for,
     ):
         # H-215a: an automatic run that lost the claim because the paper
         # was graded meanwhile skips it; otherwise another run holds it.
@@ -771,6 +792,15 @@ def grade_engine(
         ):
             raise SubmissionGradedMeanwhileError(
                 f"Submission {submission.id} was graded after it was queued."
+            )
+        if (
+            scheduled_for
+            and StudentSubmission.objects.filter(
+                graded_since(scheduled_for), pk=submission.id
+            ).exists()
+        ):
+            raise SubmissionGradedMeanwhileError(
+                f"Submission {submission.id} was graded after it was scheduled."
             )
         raise SubmissionGradingInProgressError(
             f"Submission {submission.id} is already being graded."
