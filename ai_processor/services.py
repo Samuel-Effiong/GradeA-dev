@@ -4316,9 +4316,15 @@ Do not include any explanatory text before or after the JSON
         answer, which is the more useful behavior for consistency across
         students who all intended to be graded the same way.
 
+        A re-grade (`run.marks_afresh`) reuses nothing: a teacher who asks
+        for a paper to be graded again wants it marked, not the same marks
+        back (owner, 2026-12-13).
+
         Returns (cached_evaluations, remaining_questions, remaining_answers).
         """
         if not questions or not getattr(settings, "GRADING_ANSWER_CACHE_ENABLED", True):
+            return [], questions, answers
+        if run is not None and run.marks_afresh:
             return [], questions, answers
 
         answer_by_key = {
@@ -4427,12 +4433,22 @@ Do not include any explanatory text before or after the JSON
             ):
                 continue
             key = self._question_number_key(evaluation.get("question_number"))
-            if key in disagreed_keys:
-                continue
             question = question_by_key.get(key)
             if question is None:
                 continue
             answer = answer_by_key.get(key, {})
+            if key in disagreed_keys:
+                # A re-grade did not read the saved mark, so there may be an
+                # older one: it must not outlive a fresh mark in dispute.
+                if run is not None and run.marks_afresh:
+                    grading_cache.forget_evaluation(
+                        question,
+                        answer.get("answer_html", ""),
+                        model_name=MAIN_MODEL,
+                        context=context,
+                        **self._answer_as_said(answer),
+                    )
+                continue
             # `graded_by` was assigned by _stamp_graded_by from the
             # response our code read, never taken from the reply.
             graded_by = evaluation.get("graded_by")

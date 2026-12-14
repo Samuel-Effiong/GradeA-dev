@@ -33,11 +33,6 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-import ai_processor.tests_reply_repeated_evaluation as reply
-from ai_processor.services import AIProcessor
-from ai_processor.tests_grading_cache import _ai_response as provider_reply
-from ai_processor.tests_grading_cache import _evaluation as provider_evaluation
-from ai_processor.tests_grading_cache import _payload as provider_payload
 from assignments.models import Assignment, AssignmentStatus, AssignmentTypes
 from assignments.tasks import grade_engine_async
 from billing.models import CreditBucket, CreditBucketType, CreditWallet
@@ -716,50 +711,3 @@ class TheStoredFinalGrade(RegradeAverageBase):
         self.essay.save()
         self.grade_async(self.ann_quiz, 5, 4)
         self.assertEqual(self.final(), 50.0)  # the Essay alone
-
-
-@override_settings(GRADING_SECOND_OPINION_ENABLED=False)
-class AnAIRegradeOfAnUnchangedPaper(RegradeAverageBase):
-    """The AI provider is mocked here, not the grading code above it. The
-    provider's second answer (10) differs from its first (8)."""
-
-    def provider_calls_and_scores(self):
-        lab = Assignment.objects.create(
-            title="Lab",
-            course=self.course,
-            assignment_type=AssignmentTypes.ESSAY,
-            status=AssignmentStatus.PUBLISHED,
-            total_points=10,
-            questions=[reply.essay(1)],
-        )
-        paper = StudentSubmission.objects.create(
-            student=self.ann, assignment=lab, answers=[reply.answer(1)]
-        )
-        scores = []
-        with patch.object(AIProcessor, "execute_graded_task") as provider:
-            for mark in (8, 10):
-                provider.return_value = provider_reply(
-                    provider_payload([provider_evaluation(1, score=mark)])
-                )
-                self.ok(
-                    self.client_for(self.teacher).post(
-                        f"{API}submissions/{paper.pk}/grade"
-                    )
-                )
-                paper.refresh_from_db()
-                final = StudentCourse.objects.get(
-                    student=self.ann, course=self.course
-                ).final_grade
-                scores.append((number(paper.score), number(final)))
-        return provider.call_count, scores
-
-    def test_the_saved_marks_are_reused_so_nothing_changes(self):
-        calls, scores = self.provider_calls_and_scores()
-        self.assertEqual(calls, 1)
-        self.assertEqual(scores, [(8.0, 55.0), (8.0, 55.0)])  # 22/40
-
-    @override_settings(GRADING_ANSWER_CACHE_ENABLED=False)
-    def test_without_saved_marks_the_second_answer_counts(self):
-        calls, scores = self.provider_calls_and_scores()
-        self.assertEqual(calls, 2)
-        self.assertEqual(scores, [(8.0, 55.0), (10.0, 60.0)])  # 24/40

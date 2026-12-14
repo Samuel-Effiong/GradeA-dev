@@ -47,6 +47,9 @@ deployed environment, see AutoGrader/settings.py CACHES) with a TTL
 never becomes an unbounded store — just long enough to cover a
 grade-all run across a whole class.
 
+NOT READ on a re-grade (owner, 2026-12-13): a paper that already has a
+grade is marked afresh, and its new marks are saved over the old ones.
+
 Deliberately NOT used for: deterministic-tier evaluations (already exact
 by construction — caching them buys nothing), or second-opinion calls
 (those exist specifically to be an independent read; consulting a cache
@@ -268,6 +271,17 @@ def get_cached_evaluation(
     reused["from_cache"] = True
     reused["graded_by"] = served_model or UNNAMED_MODEL
     return reused
+
+
+def forget_evaluation(question, answer_html, **said):
+    """Removes the saved evaluation of exactly this question and answer, if
+    there is one. Takes what build_cache_key takes. Never raises."""
+    if not _enabled():
+        return
+    try:
+        cache.delete(build_cache_key(question, answer_html, **said))
+    except Exception:
+        logger.exception("[Grading] answer cache delete failed.")
 
 
 def store_evaluation(

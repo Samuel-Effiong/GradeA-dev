@@ -1,6 +1,6 @@
 import logging
 import random
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 
 from celery import shared_task, states
@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import F, Max
 from django.template.loader import render_to_string
 from django.utils import timezone
+from django_celery_beat.models import PeriodicTask
 from rest_framework.exceptions import ParseError
 
 from ai_processor.services import GRADING_ASSIGNMENT_PROMPT, ai_processor
@@ -73,6 +74,7 @@ from students.services import (
     GRADING_TASK_TIME_LIMIT_SECONDS,
     emit_grading_completed,
     grade_engine,
+    graded_since,
     grading_result_stamp,
     held_result_stamp,
     held_view,
@@ -718,10 +720,12 @@ def grade_engine_async(
     batch_id=None,
     processing_task_id=None,
     only_if_ungraded=False,
+    scheduled_for=None,
 ):
     if already_succeeded(processing_task_id):
         return {"status": states.SUCCESS, "submission_id": submission_id}
     saved = audited = False
+    started_for = datetime.fromisoformat(scheduled_for) if scheduled_for else None
 
     def finish(graded):
         nonlocal saved
@@ -741,11 +745,36 @@ def grade_engine_async(
             id=submission_id
         )
 
-        # Clear scheduling info if it exists
-        if submission.scheduled_grading_at or submission.grading_task_name:
+        # Clear scheduling info if it exists, but never a later schedule: a
+        # second delivery of an older one would hide it from the teacher.
+        scheduled_at = submission.scheduled_grading_at
+        newer = started_for and scheduled_at and scheduled_at > started_for
+        if not newer and (scheduled_at or submission.grading_task_name):
+            # A run started early: the waiting message goes with the schedule,
+            # or it would mark and charge again unseen. Not for a scheduled
+            # run (beat still has to save that row), nor for an automatic one
+            # that is about to skip this paper.
+            early = scheduled_at and scheduled_at > timezone.now() and not started_for
+            skips = only_if_ungraded and submission.graded_at is not None
+            waiting = submission.grading_task_name if early and not skips else None
             submission.scheduled_grading_at = None
             submission.grading_task_name = None
-            submission.save(update_fields=["scheduled_grading_at", "grading_task_name"])
+            with transaction.atomic():
+                submission.save(
+                    update_fields=["scheduled_grading_at", "grading_task_name"]
+                )
+                if waiting:
+                    PeriodicTask.objects.filter(name=waiting).delete()
+
+        if (
+            started_for
+            and StudentSubmission.objects.filter(
+                graded_since(started_for), pk=submission_id
+            ).exists()
+        ):
+            raise SubmissionGradedMeanwhileError(
+                f"Submission {submission.id} was graded after it was scheduled."
+            )
 
         user = CustomUser.objects.get(id=user_id)
         # H-38, checked when the run starts, not only when it was requested:
@@ -784,6 +813,7 @@ def grade_engine_async(
             processing_task_id=processing_task_id,
             on_saved=finish,
             **({"only_if_ungraded": True} if only_if_ungraded else {}),
+            **({"scheduled_for": started_for} if started_for else {}),
         )
 
         # It already says SUCCESS: this returns a hold no AI call used, once
