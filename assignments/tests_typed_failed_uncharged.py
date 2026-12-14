@@ -207,21 +207,24 @@ class Typed(UnchargedMixin):
         self.assertEqual((row.status, row.assignment.title), ("SUCCESS", "New"))
         self.assertSpent(self.teacher, 700)
 
-    def test_create_async_that_makes_no_assignment_is_uncharged(self):
+    def test_create_async_that_makes_no_assignment_costs_only_a_cancel(self):
         def lose_the_course(row):
             Course.objects.filter(pk=self.course.pk).update(teacher=None)
 
         ends = {
-            "refused": (None, refused_by_the_save(), "FAILURE"),
-            "cancelled": (cancel_processing_task, GOOD, "CANCELLED"),
-            "course lost": (lose_the_course, GOOD, "FAILURE"),
+            "refused": (None, refused_by_the_save(), "FAILURE", 0),
+            # The AI had done its work (owner, 2026-12-13).
+            "cancelled": (cancel_processing_task, GOOD, "CANCELLED", 100),
+            "course lost": (lose_the_course, GOOD, "FAILURE", 0),
         }
-        for name, (during, answer, status) in ends.items():
+        spent = 0
+        for name, (during, answer, status, cost) in ends.items():
+            spent += cost
             with self.subTest(name):
                 row = self.create_async(reply(answer, 100), while_reading=during)
                 self.assertEqual(row.status, status)
                 self.assertFalse(Assignment.objects.exists())
-                self.assertSpent(self.teacher)
+                self.assertSpent(self.teacher, spent)
 
 
 @override_settings(BILLING_HOLDS_ENABLED=True)

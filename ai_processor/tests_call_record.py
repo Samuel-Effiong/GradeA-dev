@@ -442,9 +442,8 @@ class TheRowOfACallThatWasNotCharged(Base):
         self.assertNotIn("provider text", repr(row.__dict__))
 
     @patch.object(AIProcessor, AI_MODEL)
-    def test_a_cancellation_after_the_answer_keeps_the_usage_and_no_charge(
-        self, ai_model
-    ):
+    def test_a_cancellation_during_the_call_is_charged_for_it(self, ai_model):
+        # Owner, 2026-12-13: the AI's work is paid for (billing.cancel_charge).
         armed = []
 
         def answer(*args, **kwargs):
@@ -458,14 +457,11 @@ class TheRowOfACallThatWasNotCharged(Base):
                 raise TaskCancelledError("Task cancelled by user.")
 
         with patch("ai_processor.services.ensure_task_not_cancelled", cancel):
-            with self.assertRaises(TaskCancelledError):
-                self.run_call()
+            self.run_call()
         row = self.only_row()
-        self.assertEqual(row.outcome, CallOutcome.CANCELLED_AFTER_REPLY)
-        self.assertEqual(row.total_tokens, 640)
-        self.assertEqual(row.model_answered, "answer/model")
-        self.assertEqual(row.charged_credits, 0)
-        self.assertEqual(CreditUsageLog.objects.count(), 0)
+        self.assertEqual(row.outcome, CallOutcome.CHARGED)
+        self.assertEqual((row.total_tokens, row.charged_credits), (640, 640))
+        self.assertEqual(CreditUsageLog.objects.get().amount, 640)
 
     @patch.object(AIProcessor, AI_MODEL)
     def test_a_balance_that_changed_after_the_answer_is_recorded(self, ai_model):

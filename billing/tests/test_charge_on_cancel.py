@@ -408,7 +408,9 @@ class ChargeOnCancelTests(_Routes):
                 raise httpx.ReadTimeout("down")
 
             # Every try: an answer upload is tried again by Celery.
-            self.during = {n: down for n in range(2, 12, 2)}
+            # A lesson is one call.
+            first = 1 if kind == "lesson" else 2
+            self.during = {n: down for n in range(first, 12, 2)}
             error = self.work()
             self.assertIsNotNone(error)
             self.assertNotIsInstance(error, TaskCancelledError)

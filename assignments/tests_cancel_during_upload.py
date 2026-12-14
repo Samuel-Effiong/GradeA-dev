@@ -128,8 +128,9 @@ class SavedAfterItWasMarkedFailedTests(_Base):
         row.refresh_from_db()
         self.assertEqual(row.status, "CANCELLED")
         self.assertFalse(Assignment.objects.exists())
-        self.assert_charged()
-        self.assert_counts(row, completed=0, failed=1, status="FAILED")
+        # The teacher pays for the call (owner, 2026-12-13).
+        self.assert_charged(TOKENS[GOOD_FILES["a.png"]])
+        self.assert_counts(row, completed=0, failed=1)
 
     def assert_counts(self, row, *, completed, failed, status="SETTLED"):
         if not self.holds_on:

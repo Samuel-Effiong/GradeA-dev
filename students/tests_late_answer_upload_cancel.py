@@ -324,9 +324,9 @@ class LateAnswerUploadCancelTests(_Uploads):
         self.assertEqual(answers[0]["status"], "cancelled")
         row.refresh_from_db()
         self.assertEqual(row.status, "CANCELLED")
-        self.assert_books()
+        self.assert_books(ACTUAL)  # the AI's work (owner, 2026-12-13)
 
-    def test_a_cancel_before_the_save_saves_and_charges_nothing(self):
+    def test_a_cancel_before_the_save_saves_nothing_and_charges_the_call(self):
         (row,) = self.batch()
         self.cancel_during_the_call(row)
         self.assertFalse(

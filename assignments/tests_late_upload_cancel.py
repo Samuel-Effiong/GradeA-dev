@@ -340,7 +340,7 @@ class LateCancelTests(_Base):
         self.assertFalse(AssignmentUploadFingerprint.objects.exists())
         self.assert_charged()
 
-    def test_a_cancel_before_the_save_makes_nothing_and_charges_nothing(self):
+    def test_a_cancel_before_the_save_makes_nothing_and_charges_the_call(self):
         (row,) = self.send("a.png")
 
         def while_the_ai_works(width):
@@ -354,12 +354,13 @@ class LateCancelTests(_Base):
         self.assertEqual(row.status, "CANCELLED")
         self.assertEqual(self.results(row), [("CANCELLED", None)])
         self.assertFalse(Assignment.objects.exists())
-        self.assert_charged()
+        # The AI's work is paid for (owner, 2026-12-13).
+        self.assert_charged(CHARGE)
         # The same file can be uploaded again.
         self.provider.behaviour.clear()
         (again,) = self.send("a.png")
         self.assertIsNone(self.work())
-        self.assert_kept(again)
+        self.assert_kept(again, charged=(CHARGE, CHARGE))
 
     def test_an_already_uploaded_file_is_safe_from_any_cancel(self):
         self.send("a.png")

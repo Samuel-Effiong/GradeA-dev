@@ -387,6 +387,9 @@ class NothingReadsOrExposesTheTable(SimpleTestCase):
         # aggregates only and returns plain values (billing.tests.
         # test_estimates_band.OnlyPlainValuesTests).
         "billing/estimates.py",
+        # What a cancelled task was charged: matches the billing ids of its
+        # calls to the usage log, and returns a sum and a yes or no.
+        "billing/cancel_charge.py",
     }
 
     def test_no_other_code_names_the_model(self):

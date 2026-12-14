@@ -1771,10 +1771,15 @@ flowchart TD
     F --> G[cleanup_cancelled_task_artifacts]
     G -->|extraction/upload task<br/>with no submissions| H[Detach tracking rows, delete the Assignment]
     G -->|re-extraction task| I[Leave the pre-existing assignment intact]
-    F --> J[AsyncResult.revoke terminate SIGTERM<br/>+ app.control.revoke]
-    J --> K[Worker: next ensure_task_not_cancelled raises TaskCancelledError]
+    F --> J[Not started: hold returned, message revoked, free<br/>Started: never killed, charge_pending]
+    J --> K[Worker: the running AI call ends, then ensure_task_not_cancelled raises TaskCancelledError]
     K --> L[cancellable_final_save re-checks under a row lock<br/>so a late save cannot race the cancel]
+    K --> M[billing.cancel_charge: the calls that finished are charged,<br/>once, at their real cost]
 ```
+
+A cancel while the AI works costs what it had already done; a cancel before that, and any failure,
+costs nothing (owner, 2026-12-13). The teacher pays, also for a student's cancel, and students never
+see the cost. `billing/cancel_charge.py` is the one place that decides.
 
 ---
 

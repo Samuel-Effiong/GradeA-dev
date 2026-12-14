@@ -139,14 +139,12 @@ class RevokeAppBindingTest(TestCase):
             requested_by=self.teacher,
             celery_task_id=task_id,
             task_type=BackgroundTaskType.SUBMISSION_GRADING,
-            status=BackgroundTaskStatus.STARTED,
+            status=BackgroundTaskStatus.PENDING,
         )
 
         cancel_processing_task(processing_task)
 
-        mock_control_revoke.assert_called_once_with(
-            task_id, terminate=True, signal="SIGTERM"
-        )
+        mock_control_revoke.assert_called_once_with(task_id)
         mock_async_result_cls.return_value.revoke.assert_not_called()
 
 
@@ -509,9 +507,14 @@ class BrokerOutageDuringStatusAndCancelTest(TestCase):
         self, mock_async_result_cls, mock_control_revoke
     ):
         task = self._started_task()
+        BackgroundProcessingTask.objects.filter(pk=task.pk).update(
+            status=BackgroundTaskStatus.PENDING
+        )
         mock_control_revoke.side_effect = RedisConnectionError("broker unreachable")
 
         result = cancel_processing_task(task)
+
+        mock_control_revoke.assert_called_once()
 
         self.assertEqual(result.status, BackgroundTaskStatus.CANCELLED)
         task.refresh_from_db()
