@@ -383,8 +383,12 @@ def last_claimed_by_a_cancelled_run(submission_id):
     a new run waits for it; any other run holding it will grade the paper.
 
     The claim names no run, but its time does: made while the cancelled task
-    existed and before its cancel. A task cancelled before a worker took it,
-    or while it waited itself, has no started_at and claimed nothing."""
+    existed, soon after it started and before its cancel. A task cancelled
+    before a worker took it, or while it waited itself, has no started_at and
+    claimed nothing. "Soon" leaves out a dead task cancelled late, whose stale
+    claim a live run took over. Left out too: a task delivered again long after
+    its first worker died, then cancelled. A new run skips then: no grade, but
+    never a second charge."""
     claimed_at = (
         StudentSubmission.objects.filter(pk=submission_id)
         .values_list("grading_started_at", flat=True)
@@ -399,7 +403,9 @@ def last_claimed_by_a_cancelled_run(submission_id):
                 BackgroundTaskType.BATCH_SUBMISSION_GRADING,
             ),
             status=BackgroundTaskStatus.CANCELLED,
-            started_at__isnull=False,
+            # A NULL never matches. Half: a claim is seconds from the start, and
+            # a held paper's started_at is set again just after its claim.
+            started_at__gt=claimed_at - GRADING_CLAIM_STALE_AFTER / 2,
             created_at__lte=claimed_at,
             cancel_requested_at__gte=claimed_at,
         ).exists()

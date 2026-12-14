@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from functools import partial
 
 from celery import shared_task, states
+from celery.exceptions import Reject, Retry
 from django.conf import settings
 from django.db import InterfaceError
 from django.db import OperationalError as DatabaseOperationalError
@@ -811,14 +812,33 @@ def grade_engine_async(
         # itself; a second full save here would race formatted_grade_async's
         # write to the same row and clobber formatted_grade (H4).
         # H-215a: the flag is passed only when set.
-        submission = grade_engine(
-            user,
-            submission,
-            processing_task_id=processing_task_id,
-            on_saved=finish,
-            **({"only_if_ungraded": True} if only_if_ungraded else {}),
-            **({"scheduled_for": started_for} if started_for else {}),
-        )
+        try:
+            submission = grade_engine(
+                user,
+                submission,
+                processing_task_id=processing_task_id,
+                on_saved=finish,
+                **({"only_if_ungraded": True} if only_if_ungraded else {}),
+                **({"scheduled_for": started_for} if started_for else {}),
+            )
+        except SubmissionGradingInProgressError as exc:
+            if (
+                self.request.retries >= GRADING_WAIT_TRIES
+                or not last_claimed_by_a_cancelled_run(submission_id)
+            ):
+                raise
+            # That run will save no grade: wait until it lets go of the paper,
+            # then grade it. Nothing was called or charged yet.
+            wait_processing_task(processing_task_id)
+            try:
+                raise self.retry(
+                    exc=exc,
+                    countdown=GRADING_WAIT_SECONDS,
+                    max_retries=GRADING_WAIT_TRIES,
+                ) from exc
+            except Reject as unsent:
+                # The queue is down, so nothing would run it: a failure.
+                raise unsent.reason from unsent
 
         # It already says SUCCESS: this returns a hold no AI call used, once
         # the charge has settled.
@@ -871,19 +891,9 @@ def grade_engine_async(
             "submission_id": submission_id,
             "message": "This submission was already graded - run skipped.",
         }
-    except SubmissionGradingInProgressError as exc:
-        if (
-            self.request.retries < GRADING_WAIT_TRIES
-            and last_claimed_by_a_cancelled_run(submission_id)
-        ):
-            # That run will save no grade: wait until it lets go of the paper,
-            # then grade it. Nothing was called or charged yet.
-            wait_processing_task(processing_task_id)
-            raise self.retry(
-                exc=exc,
-                countdown=GRADING_WAIT_SECONDS,
-                max_retries=GRADING_WAIT_TRIES,
-            ) from exc
+    except Retry:
+        raise
+    except SubmissionGradingInProgressError:
         # C3: this is a redelivered/duplicate task racing a still-running
         # original - a clean skip, not a failure. Return SUCCESS so Celery
         # doesn't retry it and the user isn't shown an error for a run that

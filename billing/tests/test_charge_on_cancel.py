@@ -17,12 +17,13 @@ from unittest.mock import patch
 
 import httpx
 import openai
-from celery.exceptions import Retry
+from celery.exceptions import Reject, Retry
 from django.db import connection
 from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 from rest_framework.test import APIClient
 
 from ai_processor.services import AIProcessor, _ProviderClient, ai_processor
@@ -705,6 +706,65 @@ class GradeAgainTests(_Routes):
         self.during[1] = cancelled
         self.work()
         self.assertEqual(self.calls, 1)
+
+    def test_a_wait_that_cannot_be_sent_is_a_failure(self):
+        """The queue is down: nothing would ever run the waiting task."""
+
+        def cancelled():
+            self.cancel()
+            down = Reject(OperationalError("redis down"), requeue=False)
+            with patch.object(tasks.grade_engine_async, "retry", side_effect=down):
+                self.row = create_processing_task(
+                    requested_by=self.teacher,
+                    task_type="submission_grading",
+                    assignment=self.assignment,
+                    submission=self.paper,
+                )
+                tasks.grade_engine_async.apply(
+                    args=self.args, kwargs={"processing_task_id": str(self.row.pk)}
+                )
+
+        self.during[1] = cancelled
+        self.work()
+        self.row.refresh_from_db()
+        self.assertEqual(
+            (self.row.status, self.row.error),
+            (
+                "FAILURE",
+                "We couldn't grade this submission. Please try again, or "
+                "contact support if this continues.",
+            ),
+        )
+        self.assertEqual(self.calls, 1)
+        self.assert_books(COST)
+
+    def test_a_dead_task_cancelled_late_is_not_the_live_run(self):
+        """Its worker died; another run took the stale claim, and grades."""
+        BackgroundProcessingTask.objects.filter(pk=self.first.pk).update(
+            status="STARTED",
+            created_at=timezone.now() - GRADING_CLAIM_STALE_AFTER,
+            started_at=timezone.now() - GRADING_CLAIM_STALE_AFTER,
+        )
+        seen = []
+
+        def cancelled():
+            self.row = self.first
+            self.cancel()
+            seen.extend([self.again(), self.waited])
+
+        self.during[1] = cancelled
+        live = create_processing_task(
+            requested_by=self.teacher,
+            task_type="submission_grading",
+            assignment=self.assignment,
+            submission=self.paper,
+        )
+        self.kwargs = {"processing_task_id": str(live.pk)}
+        self.assertIsNone(self.work())
+        duplicate, waited = seen
+        self.assertEqual((duplicate.status, waited), ("SUCCESS", {}))
+        self.assertEqual(self.calls, 1)
+        self.assert_books(COST)
 
 
 class GradeAgainWithHoldsOffTests(GradeAgainTests):

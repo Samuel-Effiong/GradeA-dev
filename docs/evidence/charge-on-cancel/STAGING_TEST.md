@@ -30,6 +30,9 @@ already sent to the provider finishes after a cancel, and is billed once.
    shows no grade.
 5. **Grade that paper again at once**, while the cancelled call still runs. The new
    task stays `processing`, then grades the paper. It is charged once.
+   This also proves the 15-second retry on a real worker and queue: the worker's
+   log shows the retry, and the grading starts within about 15 seconds of the
+   cancelled call ending.
 6. **Cancel a task before a worker takes it**, if the queue allows it: "Cancelled.
    You weren't charged." and the balance doesn't move. No AI cost.
 7. Compare the balance with step 1: the difference is the sum of the charges in
