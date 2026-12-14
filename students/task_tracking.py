@@ -25,6 +25,7 @@ from AutoGrader.reason_codes import (
     reason_of,
 )
 from AutoGrader.safe_logging import describe_error_for_log
+from billing import cancel_charge
 from billing.errors import InsufficientCreditsError
 from billing.refusals import is_permanent_refusal, log_refusal
 
@@ -190,6 +191,15 @@ def update_processing_task(
 
         if not task:
             return None
+
+        if (
+            task.status == BackgroundTaskStatus.CANCELLED
+            and status in TERMINAL_TASK_STATUSES
+        ):
+            # The worker is done with it: what the cancel cost is known.
+            ended = cancel_charge.at_worker_end(task)
+            if ended is not None:
+                meta = merge_task_meta(meta, {cancel_charge.META_KEY: ended})
 
         if task.status in TERMINAL_TASK_STATUSES and status not in {
             None,
@@ -685,7 +695,12 @@ def cancel_processing_task(processing_task):
     if not cancelled:
         return processing_task
 
-    if processing_task.celery_task_id:
+    if processing_task.celery_task_id and not cancel_charge.was_started(
+        processing_task
+    ):
+        # It only drops a message no worker has taken yet. A started task is
+        # never stopped in the middle: its running AI call is paid for and its
+        # cost is known only from the reply (owner, 2026-12-13).
         # The revoke is an accelerator, not the cancellation itself: the
         # CANCELLED row above is already committed, and every task observes
         # it cooperatively through ensure_task_not_cancelled /
@@ -694,11 +709,7 @@ def cancel_processing_task(processing_task):
         try:
             # One broadcast. AsyncResult.revoke() is literally
             # app.control.revoke(id, ...) - this used to send both.
-            celery_app.control.revoke(
-                processing_task.celery_task_id,
-                terminate=True,
-                signal="SIGTERM",
-            )
+            celery_app.control.revoke(processing_task.celery_task_id)
         except BROKER_UNAVAILABLE_ERRORS as exc:
             logger.error(
                 "Could not revoke celery task %s for cancelled processing task %s "
@@ -731,7 +742,11 @@ def _cancel_locked(task_id, job_id):
             return processing_task, False
 
         now = timezone.now()
-        update_fields = ["status", "cancel_requested_at", "updated_at"]
+        update_fields = ["status", "cancel_requested_at", "meta", "updated_at"]
+        processing_task.meta = merge_task_meta(
+            processing_task.meta,
+            {cancel_charge.META_KEY: cancel_charge.at_cancel(processing_task)},
+        )
         processing_task.status = BackgroundTaskStatus.CANCELLED
         processing_task.cancel_requested_at = now
 
@@ -742,7 +757,9 @@ def _cancel_locked(task_id, job_id):
         processing_task.save(update_fields=update_fields)
         _drop_pending_assignment(processing_task)
         cleanup_cancelled_task_artifacts(processing_task)
-        _release_unused_hold(processing_task)
+        if not cancel_charge.was_started(processing_task):
+            # A started one's worker pays from it, or gives it back.
+            _release_unused_hold(processing_task)
         _close_cancelled_queue(processing_task)
     return processing_task, True
 

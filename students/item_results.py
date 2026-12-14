@@ -19,6 +19,7 @@ from AutoGrader.reason_codes import (
     UPLOAD_FILE_AGAIN_REMEDIATION,
     credit_refusal_remediation,
 )
+from billing import cancel_charge
 
 from .item_retry import (
     UPLOAD_ITEM_TYPES,
@@ -171,6 +172,8 @@ def item_result(task, context, kept_ids=None, *, counts=None, lifetime_purged_id
         # (uuid.UUID(reference) == AuditEvent.trace_id).
         "reference": str(task.trace_id) if task.trace_id else None,
         "replaced_existing": bool(replaced) if replaced is not None else None,
+        # What a cancelled item cost its teacher (billing.cancel_charge).
+        **cancel_charge.reply(task),
     }
 
 

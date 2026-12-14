@@ -77,6 +77,7 @@ from AutoGrader.reason_codes import add_coded_envelope
 from AutoGrader.safe_logging import describe_error_for_log
 from AutoGrader.staff_only import staff_only_keys
 from AutoGrader.tasks import send_email_task
+from billing import cancel_charge
 from billing import intent_signals as signal_rules
 from billing.services import AnalyticsService
 from classrooms.models import (
@@ -2900,7 +2901,7 @@ class TaskViewSet(viewsets.ViewSet):
         },
     )
     @action(detail=False, methods=["get"], url_path="status/(?P<task_id>[^/.]+)")
-    @staff_only_keys("kept_until")
+    @staff_only_keys("kept_until", *cancel_charge.REPLY_KEYS)
     def task_status(self, request, task_id=None):
         """
         Retrieve the status of a background task by its ID, enriched with context.
@@ -2924,7 +2925,7 @@ class TaskViewSet(viewsets.ViewSet):
 
         normalize_processing_task_status(processing_task)
         processing_task.refresh_from_db()
-        meta = dict(processing_task.meta or {})
+        meta = cancel_charge.client_meta(processing_task.meta)
         if processing_task.error:
             meta.setdefault("error", processing_task.error)
         status_value = self._map_status(processing_task.status)
@@ -2946,6 +2947,7 @@ class TaskViewSet(viewsets.ViewSet):
             )
             .values_list("kept_until", flat=True)
             .first(),
+            **cancel_charge.reply(processing_task),
         }
 
         serializer = TaskStatusSerializer(data)
@@ -2968,8 +2970,12 @@ class TaskViewSet(viewsets.ViewSet):
         summary="Cancel a background task",
         description=(
             "Cancel a background task by its Celery task id. "
-            "If the task is already running, the worker is terminated "
-            "and any remaining pipeline steps will refuse to save results. "
+            "If the AI is already working, the call it is on is left to "
+            "finish, no new one starts and the result isn't saved. The "
+            "teacher pays for what the AI had done by then, also when a "
+            "student cancels their own upload: while charge_pending is true, "
+            "poll tasks/status for credits_charged. A student's reply has "
+            "none of the charge fields. "
             "If the task had already reached a final state (completed, "
             "failed, or already cancelled) before this request arrived, "
             "the response reports that real final status instead of "
@@ -2993,6 +2999,7 @@ class TaskViewSet(viewsets.ViewSet):
         },
     )
     @action(detail=False, methods=["post"], url_path="cancel/(?P<task_id>[^/.]+)")
+    @staff_only_keys(*cancel_charge.REPLY_KEYS)
     def cancel(self, request, task_id=None):
         processing_task = get_processing_task(task_id, requested_by=request.user)
         # H-38: a task whose course its owner can no longer reach answers
@@ -3019,6 +3026,7 @@ class TaskViewSet(viewsets.ViewSet):
                 "task_id": task_id,
                 "status": status_value,
                 "message": message,
+                **cancel_charge.reply(processing_task),
             }
         )
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -3052,6 +3060,7 @@ class TaskViewSet(viewsets.ViewSet):
         methods=["post"],
         url_path="cancel-session/(?P<session_id>[^/.]+)",
     )
+    @staff_only_keys(*cancel_charge.REPLY_KEYS)
     def cancel_session(self, request, session_id=None):
         session = get_object_or_404(
             BatchUploadSession, id=session_id, teacher=request.user
@@ -3083,6 +3092,12 @@ class TaskViewSet(viewsets.ViewSet):
                 "session_id": session.id,
                 "cancelled_count": len(cancelled),
                 "message": "Batch session cancellation requested successfully.",
+                **cancel_charge.batch_reply(
+                    cancelled,
+                    others_finished=session.processing_tasks.filter(
+                        status=BackgroundTaskStatus.SUCCESS
+                    ).exists(),
+                ),
             }
         )
         return Response(serializer.data, status=status.HTTP_200_OK)

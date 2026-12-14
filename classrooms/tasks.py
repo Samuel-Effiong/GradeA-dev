@@ -82,6 +82,7 @@ def student_summary_async(
                 teacher=teacher,
                 student=student,
                 course=course,
+                processing_task_id=processing_task_id,
             )
 
             enrollment.ai_summary = summary

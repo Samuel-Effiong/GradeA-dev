@@ -41,7 +41,7 @@ def record_billing_task_id(task_id):
     execute_graded_task keeps today's charge-and-keep behaviour untouched.
     """
     ids = _active_task_ids.get()
-    if ids is not None and task_id:
+    if ids is not None and task_id and task_id not in ids:
         ids.append(task_id)
 
 
@@ -92,13 +92,27 @@ def billing_refund_scope(*, reason="task failed"):
     Nesting: if this scope is opened inside another already-open scope, a
     successful exit hands its ids up to the outer scope, so an outer
     failure can still reclaim them.
+
+    A block ended by the user's cancel isn't a failure: its charges stand
+    (billing.cancel_charge), and go up to the outer scope in the same way.
     """
+    from . import cancel_charge
+
     outer = _active_task_ids.get()
     ids = []
     token = _active_task_ids.set(ids)
     try:
         yield ids
-    except BaseException:
+    except BaseException as exc:
+        if cancel_charge.ended_by_cancel(exc):
+            if outer is not None:
+                outer.extend(ids)
+            else:
+                cancel_charge.note_charges(ids)
+            cancelled = cancel_charge.as_cancelled(exc)
+            if cancelled is not exc:
+                raise cancelled from exc
+            raise
         _refund_all(ids, reason=reason)
         raise
     else:
