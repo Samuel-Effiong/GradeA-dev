@@ -1784,7 +1784,8 @@ see the cost. `billing/cancel_charge.py` is the one place that decides.
 A cancelled grading keeps its claim on the paper until its AI call ends. A new grading of that paper
 waits (its row goes back to PENDING and Celery tries every 15 seconds, until the claim is stale at most)
 and then grades it; a duplicate of a run that was not cancelled is skipped, as before. A second delivery
-of a cancelled task leaves the hold and the cost to the first worker, for up to an hour.
+of a cancelled task leaves the hold and the cost to the first worker, for up to an hour. If that worker
+died before it could settle, the cancelled work is free with holds on (owner, 2026-12-14).
 
 ---
 

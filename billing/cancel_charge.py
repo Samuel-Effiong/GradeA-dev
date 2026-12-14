@@ -7,6 +7,8 @@
 * Cancelled after the save: the task had finished, so it is charged as usual.
 * A failure that isn't a cancel: nothing (NFR-CRD-04). So a run that failed
   before the cancel arrived costs nothing.
+* A worker that dies after the cancel, before it could settle: with holds on,
+  nothing (owner, 2026-12-14).
 
 The teacher pays, also when a student cancels their own upload.
 
