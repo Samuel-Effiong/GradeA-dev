@@ -80,6 +80,20 @@ MESSAGES = {
     ),
 }
 
+_NUMBERED = "Question {n}: "
+
+
+def flag_message(kind, question_number):
+    """The sentence of one kind. With no question number, the same sentence
+    without its "Question {n}: ": "Question None" is never printed."""
+    sentence = MESSAGES[kind]
+    number = "" if question_number is None else str(question_number).strip()
+    if sentence.startswith(_NUMBERED) and not number:
+        bare = sentence.removeprefix(_NUMBERED)
+        return bare[0].upper() + bare[1:]
+    return sentence.format(n=question_number)
+
+
 #: The reason type a flag is filed under in StudentSubmission.review_reasons.
 REVIEW_REASON_TYPE = "extraction_flag"
 
@@ -135,7 +149,7 @@ def _flag(kind, question_number, detail):
     return {
         "kind": kind,
         "question_number": question_number,
-        "message": MESSAGES[kind].format(n=question_number),
+        "message": flag_message(kind, question_number),
         "detail": detail,
     }
 

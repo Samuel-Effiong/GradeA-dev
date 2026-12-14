@@ -25,6 +25,7 @@ Run with:
 
 import ast
 import json
+from typing import Any
 
 from django.urls import reverse
 from django.utils import timezone
@@ -34,6 +35,7 @@ from rest_framework.test import APITestCase
 from assignments.models import Assignment, AssignmentStatus
 from classrooms.models import Course, EnrollmentStatusType, Session, StudentCourse
 from students.models import StudentSubmission
+from students.review_state import AI_REPLY_CORRECTED_MESSAGE
 from users.models import CustomUser, UserTypes
 
 #: Words that appear only in the parts of FULL_FEEDBACK a student must not
@@ -296,7 +298,7 @@ class StudentSubmissionListReviewFieldsTest(StudentFeedbackRoutesBase):
     question. The list hid `score` until release and returned these fields
     as stored, released or not."""
 
-    REVIEW_STATE = {
+    REVIEW_STATE: dict[str, Any] = {
         "needs_review": True,
         # R1: a reason a teacher is still sent (the second AI's are not).
         "review_reasons": [
@@ -354,8 +356,17 @@ class StudentSubmissionListReviewFieldsTest(StudentFeedbackRoutesBase):
         self.set_grade(is_published=False, **self.REVIEW_STATE)
         row = self.get_row(user=self.teacher)
         self.assertIs(row["needs_review"], True)
+        # As stored, with the message and level added when it is sent.
+        [stored] = self.REVIEW_STATE["review_reasons"]
         self.assertEqual(
-            as_plain(row["review_reasons"]), self.REVIEW_STATE["review_reasons"]
+            as_plain(row["review_reasons"]),
+            [
+                {
+                    **stored,
+                    "message": AI_REPLY_CORRECTED_MESSAGE,
+                    "level": "assignment",
+                }
+            ],
         )
         self.assertEqual(row["review_severity"], 2.2)
         self.assertEqual(row["review_tier"], "critical")

@@ -49,10 +49,6 @@ ALLOWED = {
         "school admins and superadmins only, never a student: the removed "
         "classmate fan-out never covered these keys"
     ),
-    "dashboard/views.py::SuperAdminDashboardView": (
-        "superadmins only, never a student: the removed classmate fan-out "
-        "never covered these keys"
-    ),
     "dashboard/views.py::SchoolAdminDashboardView": (
         "school admins only, never a student: the removed classmate fan-out "
         "never covered these keys (an enrolment still bumps their school)"

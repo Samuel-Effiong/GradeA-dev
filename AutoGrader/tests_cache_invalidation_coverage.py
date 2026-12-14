@@ -80,8 +80,17 @@ FAMILIES = {
     "superadmins:user_id__<>:view__usage": ("SCOPE_GLOBAL",),
     "superadmins:user_id__<>:view__ai_performance": ("SCOPE_GLOBAL",),
     "superadmins:user_id__<>:view__scaling_signals": ("SCOPE_GLOBAL",),
-    "superadmins:user_id__<>:view__schools:<>:<>": ("SCOPE_ANY_SCHOOL",),
-    "superadmins:user_id__<>:view__teachers:<>:<>": ("SCOPE_ANY_USER",),
+    # Schools and teachers show the mean final grade, so a grade must refresh
+    # them: SCOPE_GLOBAL added (owner, 2026-12-13). On their own table's
+    # counter alone they kept the old average for as long as a day.
+    "superadmins:user_id__<>:view__schools:<>:<>": (
+        "SCOPE_ANY_SCHOOL",
+        "SCOPE_GLOBAL",
+    ),
+    "superadmins:user_id__<>:view__teachers:<>:<>": (
+        "SCOPE_ANY_USER",
+        "SCOPE_GLOBAL",
+    ),
     "superadmins:user_id__<>:view__students": ("SCOPE_GLOBAL",),
     # dashboard/views.py - school admin (23-25)
     "schooladmins:user_id__<>:view__summary:session__<>:risk1": (

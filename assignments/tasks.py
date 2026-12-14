@@ -1104,6 +1104,41 @@ ANSWER_UPLOAD_FALLBACK = (
 )
 
 
+def _finish_answer_upload(
+    processing_task_id, session_id, file_name, assignment_id, submission, outcome
+):
+    """End an answer upload: the task's SUCCESS and the batch result.
+
+    Runs in the transaction that saves the answers (owner, 2026-12-13), as
+    _finish_assignment_upload does: a cancel before it stops the save, and one
+    after it finds a finished task. A row marked failed while this worker was
+    still running ends as finished too: the answers are there."""
+    task = lock_processing_task_for_final_save(processing_task_id)
+    if task and reopen_failed_task(task):
+        note_saved_after_failure()
+    update_processing_task(
+        processing_task_id,
+        status=BackgroundTaskStatus.SUCCESS,
+        meta={
+            "step": "Answers extracted successfully",
+            "submission_id": str(submission.id),
+            "assignment_id": assignment_id,
+            # F3 (S6c): true when this upload overwrote an existing ungraded
+            # submission; S7a lifts it into the per-item result.
+            "replaced_existing": bool(outcome.get("replaced_existing")),
+        },
+        finished=True,
+        error="",
+    )
+    if session_id:
+        BatchUploadSession.objects.get(id=session_id).update_result(
+            file_name,
+            "SUCCESS",
+            batch_type=BatchUploadType.SUBMISSION,
+            submission_id=submission.id,
+        )
+
+
 # soft/hard limits sized against ai_processor.services.PDFService.MAX_PAGE_COUNT
 # (300) and ANSWERS_EXTRACTION_PAGES_PER_CHUNK (3) - see the comments on
 # both for the real-endpoint timing this is derived from. Re-derive this
@@ -1126,7 +1161,24 @@ def upload_answers_engine_async(
     file_name=None,
     processing_task_id=None,
 ):
+    if already_succeeded(processing_task_id):
+        return {"status": states.SUCCESS}
     user = None
+    saved = False
+    outcome: dict = {}
+
+    def finish(submission):
+        nonlocal saved
+        _finish_answer_upload(
+            processing_task_id,
+            session_id,
+            file_name,
+            assignment_id,
+            submission,
+            outcome,
+        )
+        saved = True
+
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
@@ -1173,7 +1225,6 @@ def upload_answers_engine_async(
         # FR-A-07 (S7c): stop before the billed extraction if the batch
         # already ran out of credits.
         ensure_batch_has_credits(processing_task_id)
-        outcome: dict = {}
         submission = upload_answers_engine(
             assignment=assignment,
             content=content,
@@ -1182,28 +1233,12 @@ def upload_answers_engine_async(
             processing_task_id=processing_task_id,
             file_name=file_name or getattr(uploaded_file, "name", None),
             upload_outcome=outcome,
+            on_saved=finish,
         )
 
-        if session_id:
-            session = BatchUploadSession.objects.get(id=session_id)
-            session.update_result(
-                file_name,
-                "SUCCESS",
-                batch_type=BatchUploadType.SUBMISSION,
-                submission_id=submission.id,
-            )
-
-        mark_processing_task_success(
-            processing_task_id,
-            meta={
-                "step": "Answers extracted successfully",
-                "submission_id": str(submission.id),
-                "assignment_id": assignment_id,
-                # F3 (S6c): true when this upload overwrote an existing
-                # ungraded submission; S7a lifts it into the per-item result.
-                "replaced_existing": bool(outcome.get("replaced_existing")),
-            },
-        )
+        # It already says SUCCESS: this lets go of the kept file and of a hold
+        # no AI call used, once the charge has settled.
+        mark_processing_task_success(processing_task_id)
         return {
             "status": states.SUCCESS,
             "submission_id": str(submission.id),
@@ -1271,6 +1306,16 @@ def upload_answers_engine_async(
             )
         return {"status": states.FAILURE, "message": ANSWER_UPLOAD_FALLBACK}
     except Exception as exc:
+        if saved and (not processing_task_id or already_succeeded(processing_task_id)):
+            # The answers are saved and the task finished: what went wrong
+            # after that is ours to look at. It isn't a failed upload, and a
+            # retry would read, count and charge the file again.
+            logger.error(
+                "Answer upload task %s: an error after its answers were saved: %s",
+                processing_task_id,
+                describe_error_for_log(exc),
+            )
+            raise
         if self.request.retries < self.max_retries:
             # Not a failure yet. Marking FAILURE here (as this used to)
             # made the tracked row terminal, so the retry's own success

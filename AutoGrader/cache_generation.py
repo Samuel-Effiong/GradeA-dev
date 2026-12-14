@@ -75,15 +75,13 @@ SCOPE_GLOBAL = "global"
 SCOPE_DEPARTMENT = "dpt"
 
 #: ENTITY-CLASS scopes: "any row of this model changed", rather than "this
-#: particular row changed". They exist for the superadmin dashboards whose
-#: dependency really is a whole table but NOT the whole dataset.
+#: particular row changed", for a response that reads one whole table and
+#: nothing else.
 #:
-#: `super-admin/dashboard/schools` reads only `School`; `.../teachers` reads
-#: only `CustomUser`. Hanging those off SCOPE_GLOBAL - which every mutation
-#: in the system bumps - would invalidate them on activity they do not
-#: depend on at all. A per-table counter keeps them precisely invalidated
-#: AND genuinely cacheable, because both tables are low-churn (measured in
-#: production: School 0.03 writes/day, CustomUser 0.8/day).
+#: No response is that narrow today. `super-admin/dashboard/schools` and
+#: `.../teachers` were keyed on these alone, as if each read one table, but
+#: both show the mean final grade, so a grade left the old figure up for as
+#: long as a day. Since 2026-12-13 (owner) their keys carry SCOPE_GLOBAL too.
 #:
 #: Abbreviated for the same reason as the scopes above: `anysch`/`anyusr`
 #: contain neither "school" nor "user", so no legacy wildcard pattern can

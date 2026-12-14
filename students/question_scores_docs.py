@@ -295,6 +295,11 @@ REPLY_EXAMPLE = {
                 "repeated_questions": [2],
                 "repeated_dropped": 1,
                 "unmatched_dropped": 0,
+                "message": (
+                    "The AI's marking had an error that we corrected. "
+                    "Please check this grade."
+                ),
+                "level": "assignment",
             },
         ],
         "review_severity": None,

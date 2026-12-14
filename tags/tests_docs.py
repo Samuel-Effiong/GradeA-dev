@@ -4,10 +4,14 @@ GENERATED schema, and every example against what the route really answers
 
 import importlib
 import json
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from django.db import transaction
 from django.test import TestCase, override_settings
+from drf_spectacular.extensions import OpenApiSerializerExtension
+from rest_framework.serializers import Serializer
+from rest_framework.utils.serializer_helpers import BindingDict
 
 from lessons.tests_s6_department import doc
 from students.tests_question_scores_docs import generated_schema
@@ -32,6 +36,36 @@ OPERATIONS = {
 INTERNAL = ("unknown URL does", "refused before authentication and before")
 
 
+def schema_as_published():
+    """The schema as the app publishes it with the tags on, whatever ran
+    before in this process. Two things another test can leave behind:
+
+    * PolymorphicAssignmentExtension, which the app never loads: only its
+      own test does, and it then replaces the assignment list's fields.
+    * The fields of a serializer INSTANCE named in extend_schema (the
+      assignment list's). It keeps those of the first schema built, perhaps
+      with the tags off. A property on the class is read before that saved
+      copy and saves none, so nothing is left behind here either.
+    """
+
+    def fields(serializer):
+        found = BindingDict(serializer)
+        for key, value in serializer.get_fields().items():
+            found[key] = value
+        return found
+
+    active = [
+        extension
+        for extension in OpenApiSerializerExtension._registry
+        if extension.__name__ != "PolymorphicAssignmentExtension"
+    ]
+    with (
+        patch.object(OpenApiSerializerExtension, "_registry", active),
+        patch.object(Serializer, "fields", property(fields)),
+    ):
+        return generated_schema()
+
+
 @ON
 class TheGeneratedSchema(TestCase):
     schema: dict
@@ -39,7 +73,7 @@ class TheGeneratedSchema(TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.schema = generated_schema()
+        cls.schema = schema_as_published()
 
     def op(self, name):
         path, method = OPERATIONS[name]

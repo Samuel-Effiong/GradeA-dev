@@ -660,7 +660,7 @@ class LevelOnTeacherReviewReasonsTest(Base):
             [
                 ("answers_unreadable", None, "assignment"),
                 ("answer_not_found", None, "question"),
-                ("ai_reply_corrected", None, None),
+                ("ai_reply_corrected", None, "assignment"),
                 ("extraction_flag", SUBMISSION_MISMATCH, "assignment"),
                 ("extraction_flag", OFF_TOPIC, "question"),
                 ("extraction_flag", ANSWER_NOT_FOUND, "question"),

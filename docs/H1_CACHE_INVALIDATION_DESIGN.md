@@ -658,6 +658,11 @@ not from the family name — the rule established after three matrix errors.
 
 **1. Families 19 and 20 do NOT need bounded staleness at all.**
 
+> **Corrected 2026-12-13 (owner).** The premise below was wrong: both pages
+> also read `Course` and `StudentCourse` (the mean final grade), so a grade
+> left the old average up for as long as 24 hours. Their keys now carry the
+> `global` generation too.
+
 They were lumped in with the rest because they are labelled "superadmin".
 But 19 reads *only* `School` and 20 reads *only* `CustomUser`. Those are
 low-churn tables. Given an entity-class counter — "any school changed",

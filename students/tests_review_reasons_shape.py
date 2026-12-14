@@ -1,6 +1,6 @@
 """
 What a teacher is sent in `review_reasons` (owner, 2026-12-13): real reasons
-only, each one an object with a `type`.
+only, each one an object with a `type`, a `message` and a `level`.
 
 When a teacher resolves a review, the resolution ({"resolved", "by", "at"})
 is added to the same stored list, and it used to be sent with the reasons.
@@ -11,19 +11,29 @@ Run with:
     python manage.py test students.tests_review_reasons_shape
 """
 
+import ast
 import copy
+import importlib
 import json
 from io import StringIO
+from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import SimpleTestCase
 from django.urls import reverse
 from rest_framework import status
 
-from ai_processor.extraction_flags import OFF_TOPIC
-from ai_processor.extraction_schemas import NOT_FOUND_IN_DOCUMENT
+from ai_processor.extraction_flags import MESSAGES, OFF_TOPIC, flags_from_extraction
+from ai_processor.extraction_schemas import (
+    FLAG_OFF_TOPIC,
+    ILLEGIBLE,
+    NOT_FOUND_IN_DOCUMENT,
+    REVIEW_REQUIRED_STATUSES,
+)
 from students.exceptions import SubmissionAnswersUnreadableError
 from students.models import StudentSubmission
 from students.review_state import (
@@ -32,6 +42,7 @@ from students.review_state import (
     ANSWER_NOT_FOUND_REASON,
     ANSWERS_UNREADABLE,
     EXTRACTION_FLAG,
+    SCORE_MISMATCH,
     teacher_review_reasons,
 )
 from students.services import REPLY_CORRECTED, _refuse_unreadable_answers
@@ -41,7 +52,7 @@ from students.tests_post_grading_submission_lock import VALID_GRADE
 from students.tests_review_flags import QUESTION_KIND_REPLIES, Base
 
 #: One stored reason of every type the code files.
-REASONS = {
+REASONS: dict[str, dict[str, Any]] = {
     EXTRACTION_FLAG: {
         "type": EXTRACTION_FLAG,
         "kind": OFF_TOPIC,
@@ -63,6 +74,11 @@ REASONS = {
         "repeated_dropped": 1,
         "unmatched_dropped": 0,
     },
+    SCORE_MISMATCH: {
+        "type": SCORE_MISMATCH,
+        "total_score": 18,
+        "questions_total": 15,
+    },
 }
 CONFIRMED = {"resolved": "confirmed", "by": "t", "at": "2026-12-13T09:00:00+00:00"}
 OVERRIDDEN = {"resolved": "overridden", "by": "t", "at": "2026-12-13T10:00:00+00:00"}
@@ -81,6 +97,10 @@ class ShapeTestCase(SimpleTestCase):
             self.assertIsInstance(entry.get("type"), str, entry)
             self.assertTrue(entry["type"], entry)
             self.assertNotIn("resolved", entry)
+            self.assertIsInstance(entry.get("message"), str, entry)
+            self.assertTrue(entry["message"].strip(), entry)
+            self.assertNotIn("None", entry["message"])
+            self.assertIn(entry.get("level"), ("assignment", "question"), entry)
         self.assertEqual([entry["type"] for entry in sent], types)
 
 
@@ -113,6 +133,164 @@ class EveryEntryHasATypeTest(ShapeTestCase):
         for stored in (None, [], [CONFIRMED], [CONFIRMED, OVERRIDDEN]):
             with self.subTest(stored=stored):
                 self.assertIsNone(teacher_review_reasons(stored))
+
+
+NOT_FOUND_13 = "Question 13: no answer to this question could be found in the upload."
+ILLEGIBLE_13 = (
+    "Question 13: part or all of this answer could not be read clearly "
+    "from the upload."
+)
+SOME_UNREADABLE = "Some answers on this paper couldn't be read."
+ALL_UNREADABLE = "The answers on this paper couldn't be read."
+CORRECTED = "The AI's marking had an error that we corrected. Please check this grade."
+
+
+class TheSentencesTest(SimpleTestCase):
+    """The owner's wording (2026-12-13), added when a reason is sent."""
+
+    def sent(self, **reason):
+        [entry] = teacher_review_reasons([reason])
+        return entry
+
+    def not_found(self, **extra):
+        return self.sent(
+            **{
+                "type": ANSWER_NOT_FOUND_REASON,
+                "question_number": 13,
+                "answer_status": NOT_FOUND_IN_DOCUMENT,
+                **extra,
+            }
+        )
+
+    def test_each_sentence_and_level(self):
+        cases = [
+            (self.not_found(), NOT_FOUND_13, "question"),
+            (self.not_found(answer_status=ILLEGIBLE), ILLEGIBLE_13, "question"),
+            (
+                self.sent(type=ANSWERS_UNREADABLE, left_out=2),
+                SOME_UNREADABLE,
+                "question",
+            ),
+            (
+                self.sent(type=ANSWERS_UNREADABLE, left_out=ALL_LEFT_OUT),
+                ALL_UNREADABLE,
+                "assignment",
+            ),
+            (self.sent(type=AI_REPLY_CORRECTED), CORRECTED, "assignment"),
+        ]
+        for entry, message, level in cases:
+            with self.subTest(message):
+                self.assertEqual((entry["message"], entry["level"]), (message, level))
+
+    def test_every_status_that_is_filed_has_its_own_sentence(self):
+        self.assertEqual(
+            set(REVIEW_REQUIRED_STATUSES), {ILLEGIBLE, NOT_FOUND_IN_DOCUMENT}
+        )
+
+    def test_a_stored_message_wins_unless_it_is_empty(self):
+        self.assertEqual(self.not_found(message="Stored.")["message"], "Stored.")
+        for empty in (None, "", "  "):
+            with self.subTest(empty=empty):
+                self.assertEqual(self.not_found(message=empty)["message"], NOT_FOUND_13)
+
+    def test_a_missing_question_number_is_never_printed(self):
+        for answer_status, sentence in (
+            (NOT_FOUND_IN_DOCUMENT, NOT_FOUND_13),
+            (ILLEGIBLE, ILLEGIBLE_13),
+        ):
+            bare = sentence.removeprefix("Question 13: ")
+            bare = bare[0].upper() + bare[1:]
+            for number in (None, "", " "):
+                with self.subTest(answer_status, number=number):
+                    entry = self.not_found(
+                        answer_status=answer_status, question_number=number
+                    )
+                    self.assertEqual(entry["message"], bare)
+
+    def test_an_upload_flag_stored_or_made_without_a_number(self):
+        stored = self.sent(
+            type=EXTRACTION_FLAG,
+            kind=OFF_TOPIC,
+            question_number=None,
+            message=MESSAGES[OFF_TOPIC].format(n=None),
+        )
+        made = flags_from_extraction(
+            {"answers": [answer(None, html="x", flag=FLAG_OFF_TOPIC)]}
+        )
+        for entry in (stored, *made):
+            self.assertEqual(
+                entry["message"],
+                "The answer does not appear to be about this question.",
+            )
+
+    def test_a_type_the_code_does_not_know_is_sent_as_it_is(self):
+        for reason in (
+            {"type": "something_old", "note": "x"},
+            {"type": EXTRACTION_FLAG, "kind": "SOMETHING_OLD"},
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(teacher_review_reasons([reason]), [reason])
+
+
+class EveryTypeTheCodeFilesTest(ShapeTestCase):
+    """Reads the code for the reasons it files, so a new type added without
+    a sentence and a level fails here."""
+
+    APPS = ("ai_processor", "assignments", "classrooms", "dashboard", "students")
+
+    #: Where reasons are made: read whole, helpers included.
+    FILING = ("students.services", "students.score_mismatch")
+
+    def functions(self):
+        for app in self.APPS:
+            for path in sorted((Path(settings.BASE_DIR) / app).rglob("*.py")):
+                if "test" in path.name or {"migrations", "tests"} & set(path.parts):
+                    continue
+                source = path.read_text()
+                parts = path.relative_to(settings.BASE_DIR).with_suffix("").parts
+                name = ".".join(parts)
+                if "review_reasons" not in source and name not in self.FILING:
+                    continue
+                for node in ast.walk(ast.parse(source)):
+                    if isinstance(node, ast.FunctionDef) and (
+                        name in self.FILING or "review_reasons" in ast.unparse(node)
+                    ):
+                        yield name, node
+
+    def filed_types(self):
+        found = set()
+        for module, function in self.functions():
+            for node in ast.walk(function):
+                if not isinstance(node, ast.Dict):
+                    continue
+                for key, value in zip(node.keys, node.values, strict=True):
+                    if not (isinstance(key, ast.Constant) and key.value == "type"):
+                        continue
+                    if isinstance(value, ast.Constant):
+                        kind = value.value
+                    else:
+                        assert isinstance(value, ast.Name), ast.unparse(node)
+                        kind = getattr(importlib.import_module(module), value.id)
+                    if kind != "text":  # a prompt's part, not a reason
+                        found.add(kind)
+        return found
+
+    def test_each_has_a_sentence_and_a_level(self):
+        filed = self.filed_types()
+        # The scan finds them; REASONS above has an example of each.
+        self.assertEqual(filed, set(REASONS))
+        for kind in filed:
+            with self.subTest(kind):
+                example = {k: v for k, v in REASONS[kind].items() if k != "message"}
+                self.assert_shape(teacher_review_reasons([example]), [kind])
+
+    def test_each_kind_of_upload_flag(self):
+        for kind in MESSAGES:
+            with self.subTest(kind):
+                self.assert_shape(
+                    teacher_review_reasons([{"type": EXTRACTION_FLAG, "kind": kind}]),
+                    [EXTRACTION_FLAG],
+                )
 
 
 class ThroughTheRoutesTest(ShapeTestCase, Base):
@@ -164,6 +342,14 @@ class ThroughTheRoutesTest(ShapeTestCase, Base):
             self.assertTrue(submission.needs_review, kind)
             self.assertEqual([r["type"] for r in submission.review_reasons], [kind])
             yield kind, submission
+
+    def score_mismatch(self):
+        return self.graded(
+            question_evaluations=[
+                {"question_number": 1, "score_awarded": 4, "max_points": 5},
+                {"question_number": 2, "score_awarded": 2, "max_points": 5},
+            ]
+        )
 
     # -- the teacher's routes ---------------------------------------------
 
@@ -296,3 +482,48 @@ class ThroughTheRoutesTest(ShapeTestCase, Base):
         alignment = json.loads(out.getvalue())["teacher_alignment"]
         self.assertEqual(alignment["confirmed_a_vindicated"], 1)
         self.assertEqual(alignment["overridden"], 1)
+
+    def test_a_held_regrade_has_the_same_shape(self):
+        for kind in (
+            ANSWER_NOT_FOUND_REASON,
+            ANSWERS_UNREADABLE,
+            AI_REPLY_CORRECTED,
+            EXTRACTION_FLAG,
+        ):
+            with self.subTest(kind):
+                submission = getattr(self, kind)()
+                StudentSubmission.objects.filter(pk=submission.pk).update(
+                    is_published=True,
+                    pending_result={
+                        "score": 3,
+                        "review_reasons": submission.review_reasons,
+                    },
+                )
+                cache.clear()
+                held = self.read(submission)["detail"]["pending_result"]
+                self.assertEqual(held["score"], 3)
+                self.assert_shape(held["review_reasons"], [kind])
+                submission.refresh_from_db()
+                # Stored as grading wrote it: no level was added.
+                self.assertNotIn(
+                    "level", submission.pending_result["review_reasons"][0]
+                )
+                # The student is sent neither list.
+                self.client.force_authenticate(user=submission.student)
+                page = self.client.get(
+                    reverse("student-submission-detail", kwargs={"pk": submission.pk})
+                )
+                self.assertEqual(page.status_code, status.HTTP_200_OK)
+                data = plain(page.data)
+                self.assertIsNone(data.get("review_reasons"))
+                self.assertIsNone(data.get("pending_result"))
+                for sentence in (SOME_UNREADABLE, CORRECTED):
+                    self.assertNotIn(sentence, json.dumps(data))
+                rows = self.client.get(reverse("student-submission-list"))
+                rows = plain(rows.data)
+                for row in rows["results"] if isinstance(rows, dict) else rows:
+                    self.assertIsNone(row["review_reasons"])
+
+    def test_no_held_regrade_is_null(self):
+        submission = self.answer_not_found()
+        self.assertIsNone(self.read(submission)["detail"]["pending_result"])
