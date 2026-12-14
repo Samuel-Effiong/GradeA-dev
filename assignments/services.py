@@ -1250,6 +1250,7 @@ class AssignmentProcessingService:
         generate_raw_input=False,
         upload=False,
         processing_task_id=None,
+        on_saved=None,
     ):
         """Re-extract `assignment` from `content` and save the result.
 
@@ -1258,7 +1259,10 @@ class AssignmentProcessingService:
         document is then the standard one uploads store, rubric included,
         while the AI still reads the teacher's own text. A status the
         teacher asked for before the assignment had questions is applied
-        here, once it has them (Q3 = A2, assignments.publishing)."""
+        here, once it has them (Q3 = A2, assignments.publishing).
+
+        `on_saved()` runs last in the transaction that saves it: if it
+        raises, nothing is saved."""
         from . import pending
         from .duplicates import duplicate_refused
         from .publishing import apply_requested_status
@@ -1308,6 +1312,8 @@ class AssignmentProcessingService:
                 apply_requested_status(assignment)
                 if is_new:
                     pending.finish(assignment, user, processing_task_id)
+                if on_saved is not None:
+                    on_saved()
 
         if assignment.submissions.exists():
             from students.services import notify_students_of_assignment_edit

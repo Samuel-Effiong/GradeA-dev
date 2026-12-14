@@ -639,6 +639,20 @@ def finish_saved_task(processing_task_id, meta):
     )
 
 
+def log_error_after_save(processing_task_id, saved, error):
+    """Whether `error` came once the task's work was saved and the task had
+    finished: it is logged, by its type, for us to look at. It is neither a
+    failed task nor a reason to run, and charge, it again."""
+    if not saved or (processing_task_id and not already_succeeded(processing_task_id)):
+        return False
+    logger.error(
+        "Background task %s: an error after its work was saved: %s",
+        processing_task_id,
+        describe_error_for_log(error),
+    )
+    return True
+
+
 @contextmanager
 def cancellable_final_save(processing_task_id, *, message=None):
     """

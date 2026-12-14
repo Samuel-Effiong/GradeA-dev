@@ -9,9 +9,12 @@ from classrooms.models import Course, StudentCourse
 from classrooms.summary_freshness import summary_out_of_date
 from students.exceptions import TaskCancelledError
 from students.task_tracking import (
+    TaskAlreadyFinishedError,
     already_succeeded,
     cancellable_final_save,
     ensure_task_not_cancelled,
+    finish_saved_task,
+    log_error_after_save,
     mark_processing_task_cancelled,
     mark_processing_task_failure,
     mark_processing_task_started,
@@ -42,6 +45,7 @@ def student_summary_async(
     """
     if already_succeeded(processing_task_id):
         return {"status": "SUCCESS", "student_id": str(student_id)}
+    saved = False
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
@@ -93,32 +97,36 @@ def student_summary_async(
             # this write.
             with cancellable_final_save(processing_task_id):
                 enrollment.save(update_fields=["ai_summary", "ai_summary_generated_at"])
+                result = {
+                    "student_id": str(student_id),
+                    "student_name": enrollment.student.get_full_name(),
+                    "course": enrollment.course.name,
+                    "ai_summary": summary,
+                    "generated_at": enrollment.ai_summary_generated_at,
+                    "summary_out_of_date": summary_out_of_date(enrollment),
+                }
+                # The success meta deliberately mirrors the returned dict.
+                # Before this task was tracked, the frontend polled it through
+                # TaskViewSet.task_status's AsyncResult fallback and read the
+                # summary out of `meta` (which was str(task.info), i.e. this
+                # dict). Tracked tasks report `meta` from the tracking row
+                # instead, so carrying the same keys here keeps that polled
+                # response equivalent. Saved with the summary, or not at all
+                # (owner, 2026-12-13).
+                finish_saved_task(
+                    processing_task_id,
+                    {
+                        "step": "Student summary generated",
+                        **{
+                            key: (value.isoformat() if key == "generated_at" else value)
+                            for key, value in result.items()
+                        },
+                    },
+                )
+            saved = True
 
-        result = {
-            "student_id": str(student_id),
-            "student_name": enrollment.student.get_full_name(),
-            "course": enrollment.course.name,
-            "ai_summary": summary,
-            "generated_at": enrollment.ai_summary_generated_at,
-            "summary_out_of_date": summary_out_of_date(enrollment),
-        }
-
-        # The success meta deliberately mirrors the returned dict. Before
-        # this task was tracked, the frontend polled it through
-        # TaskViewSet.task_status's AsyncResult fallback and read the summary
-        # out of `meta` (which was str(task.info), i.e. this dict). Tracked
-        # tasks report `meta` from the tracking row instead, so carrying the
-        # same keys here keeps that polled response equivalent.
-        mark_processing_task_success(
-            processing_task_id,
-            meta={
-                "step": "Student summary generated",
-                **{
-                    key: (value.isoformat() if key == "generated_at" else value)
-                    for key, value in result.items()
-                },
-            },
-        )
+        # It already says SUCCESS: this returns a hold no AI call used.
+        mark_processing_task_success(processing_task_id)
 
         return result
 
@@ -127,7 +135,11 @@ def student_summary_async(
             processing_task_id, meta={"step": "Student summary cancelled"}
         )
         raise
+    except TaskAlreadyFinishedError:
+        return {"status": "SUCCESS", "student_id": str(student_id)}
     except Exception as exc:
+        if log_error_after_save(processing_task_id, saved, exc):
+            raise
         mark_processing_task_failure(
             processing_task_id,
             exc,

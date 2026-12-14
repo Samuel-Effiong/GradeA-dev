@@ -1846,7 +1846,7 @@ SUBMITTED_TEXT = "The submitted text"
 
 
 def update_submission_from_raw_text(
-    user, submission, raw_input, processing_task_id=None
+    user, submission, raw_input, processing_task_id=None, on_saved=None
 ):
     """
     Re-extract a submission's answers from edited raw (ProseMirror) text and
@@ -1860,6 +1860,9 @@ def update_submission_from_raw_text(
     extraction and the write share one refund scope, so a failure after the
     charge - a malformed result, a refusal under the lock, the save itself -
     reclaims the credit rather than charging for an edit that never landed.
+
+    `on_saved()` runs last in the transaction that saves them: if it raises,
+    nothing is saved.
     """
     assignment = submission.assignment
     if assignment.status != AssignmentStatus.PUBLISHED:
@@ -1933,6 +1936,8 @@ def update_submission_from_raw_text(
                         *READING_LABEL_FIELDS,
                     ]
                 )
+                if on_saved is not None:
+                    on_saved()
     return locked
 
 
