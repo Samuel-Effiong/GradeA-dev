@@ -340,7 +340,23 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
 
     @extend_schema(
         summary="List my open submissions credit estimates",
-        parameters=[OpenApiParameter("open", bool, required=False)],
+        description=(
+            "The teacher's own estimates, oldest first, for picking up one "
+            "that was left open. Each row is a summary; read one by its id "
+            "for its files and figures."
+        ),
+        parameters=[
+            OpenApiParameter(
+                "open",
+                bool,
+                required=False,
+                description=(
+                    "`true` (the default): only estimates that can still be "
+                    "confirmed. `false`: the confirmed, cancelled and expired "
+                    "ones too."
+                ),
+            )
+        ],
         responses=SUMMARY_REPLY,
     )
     def get(self, request):
@@ -379,12 +395,27 @@ class UploadQuoteDetail(DarkUntilEnabled, APIView):
     def get_throttles(self):
         return [UploadQuoteReadThrottle()]
 
-    @extend_schema(summary="Read a submissions credit estimate", responses=QUOTE_REPLY)
+    @extend_schema(
+        summary="Read a submissions credit estimate",
+        description=(
+            "The estimate, its figures and each file's state. Poll it after a "
+            "create or an add until `ready` is true; `estimate` is null until "
+            "then. `measured` of `total` files are finished. 404 when there is "
+            "no such estimate or it isn't this teacher's."
+        ),
+        responses=QUOTE_REPLY,
+    )
     def get(self, request, pk):
         return Response(service.payload(own_quote(request, pk)))
 
     @extend_schema(
         summary="Cancel a submissions credit estimate",
+        description=(
+            "Cancels the estimate and deletes its files. Nothing is graded and "
+            "no credits are used. Repeating it is safe: the reply is the "
+            "estimate's `state`. 409 `QUOTE_CLOSED` once it has been confirmed; "
+            "404 when there is no such estimate or it isn't this teacher's."
+        ),
         responses=inline_serializer(
             "UploadQuoteCancelled", {"state": serializers.CharField()}
         ),
