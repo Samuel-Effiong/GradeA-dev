@@ -159,6 +159,16 @@ RAW_FEEDBACK_READERS = {
     ): "internal: reads the model name that served a grading, for the audit "
     "event (staff only); returns nothing to anyone (merge-down b12b: slice "
     "C's function, read by the guard the batches brought)",
+    (
+        "students/score_mismatch.py",
+        "_mismatch",
+    ): "teacher: adds up the question scores to compare them with the total; "
+    "the two numbers go into the teacher's review reason only",
+    (
+        "students/score_mismatch.py",
+        "needs_queue",
+    ): "internal: reads the hand-edit marker to decide the review queue; "
+    "returns true or false, and flagged_for_review uses it for teachers only",
 }
 
 #: Rule 2. (file, class) -> who it serves.

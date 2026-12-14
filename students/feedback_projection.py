@@ -34,6 +34,7 @@ import ast
 from ai_processor.extraction_flags import mismatch_in
 
 from .review_state import answers_unreadable
+from .score_mismatch import needs_queue
 
 #: The fields of one question's evaluation that a student is shown.
 #: Everything else - flag_for_review, graded_by, snapped_from,
@@ -357,14 +358,16 @@ def flagged_for_review(submission, *, for_teacher=False) -> bool:
 
     R1 (owner, 2026-11-12): any one question's flag counts, as before; and
     for the teacher only, so do stored answers that could not be read,
-    some or all of them (H-165). The student is sent what they were sent
-    before."""
+    some or all of them (H-165), and a total that doesn't match its
+    questions' scores, unless the teacher changed it (owner, 2026-12-13).
+    The student is sent what they were sent before."""
     if not getattr(submission, "needs_review", False):
         return False
     if upload_flags(submission):
         return True
-    return for_teacher and answers_unreadable(
-        getattr(submission, "review_reasons", None)
+    return for_teacher and (
+        answers_unreadable(getattr(submission, "review_reasons", None))
+        or needs_queue(submission)
     )
 
 

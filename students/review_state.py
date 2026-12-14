@@ -25,6 +25,9 @@ from ai_processor.extraction_flags import TIER_OF as EXTRACTION_FLAG_TIER
 from ai_processor.extraction_flags import flag_message
 from ai_processor.extraction_schemas import ILLEGIBLE
 
+from . import score_mismatch
+from .score_mismatch import SCORE_MISMATCH
+
 ANSWER_NOT_FOUND_REASON = "answer_not_found"
 ANSWERS_UNREADABLE = "answers_unreadable"
 #: `left_out` of an answers_unreadable reason when nothing could be read.
@@ -109,7 +112,7 @@ def _tier_and_key(reason):
     if kind == EXTRACTION_FLAG:
         tier = extraction_flag_tier(reason)
         return tier, review_sort_key(tier, 1.0 if tier == "critical" else None)
-    # ai_reply_corrected, and any reason this code does not know: moderate,
+    # ai_reply_corrected, score_mismatch, and any reason this code does not know: moderate,
     # nothing measures how far off it may be.
     return "moderate", review_sort_key("moderate", None)
 
@@ -148,8 +151,8 @@ def reason_level(reason):
         )
     if kind == ANSWER_NOT_FOUND_REASON:
         return QUESTION_LEVEL
-    if kind == AI_REPLY_CORRECTED:
-        # Its sentence is about the grade as a whole.
+    if kind in (AI_REPLY_CORRECTED, SCORE_MISMATCH):
+        # The sentence is about the grade as a whole.
         return ASSIGNMENT_LEVEL
     return None
 
@@ -181,6 +184,8 @@ def reason_message(reason):
         )
     if kind == AI_REPLY_CORRECTED:
         return AI_REPLY_CORRECTED_MESSAGE
+    if kind == SCORE_MISMATCH:
+        return score_mismatch.message(reason)
     return None
 
 
@@ -206,6 +211,23 @@ def teacher_review_reasons(reasons):
             {**reason, **{k: value for k, value in added.items() if value is not None}}
         )
     return sent or None
+
+
+def review_reasons_for_teacher(row):
+    """teacher_review_reasons of a submission (or a held re-grade), with the
+    score_mismatch its own numbers call for now. A stored one only keeps the
+    paper in the queue: it is never sent, so it can't go stale."""
+    reasons = row.review_reasons
+    found = score_mismatch.reason_for(row)
+    if isinstance(reasons, list):
+        reasons = [
+            reason
+            for reason in reasons
+            if not (isinstance(reason, dict) and reason.get("type") == SCORE_MISMATCH)
+        ]
+    elif found is not None:
+        reasons = []
+    return teacher_review_reasons(reasons if found is None else [*reasons, found])
 
 
 def answers_unreadable(reasons):

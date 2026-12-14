@@ -42,6 +42,7 @@ from students.review_state import (
     ANSWER_NOT_FOUND_REASON,
     ANSWERS_UNREADABLE,
     EXTRACTION_FLAG,
+    SCORE_MISMATCH,
     teacher_review_reasons,
 )
 from students.services import REPLY_CORRECTED, _refuse_unreadable_answers
@@ -72,6 +73,11 @@ REASONS: dict[str, dict[str, Any]] = {
         "repeated_questions": [1],
         "repeated_dropped": 1,
         "unmatched_dropped": 0,
+    },
+    SCORE_MISMATCH: {
+        "type": SCORE_MISMATCH,
+        "total_score": 18,
+        "questions_total": 15,
     },
 }
 CONFIRMED = {"resolved": "confirmed", "by": "t", "at": "2026-12-13T09:00:00+00:00"}
@@ -232,22 +238,22 @@ class EveryTypeTheCodeFilesTest(ShapeTestCase):
 
     APPS = ("ai_processor", "assignments", "classrooms", "dashboard", "students")
 
+    #: Where reasons are made: read whole, helpers included.
+    FILING = ("students.services", "students.score_mismatch")
+
     def functions(self):
         for app in self.APPS:
             for path in sorted((Path(settings.BASE_DIR) / app).rglob("*.py")):
                 if "test" in path.name or {"migrations", "tests"} & set(path.parts):
                     continue
                 source = path.read_text()
-                if "review_reasons" not in source:
-                    continue
                 parts = path.relative_to(settings.BASE_DIR).with_suffix("").parts
                 name = ".".join(parts)
+                if "review_reasons" not in source and name not in self.FILING:
+                    continue
                 for node in ast.walk(ast.parse(source)):
                     if isinstance(node, ast.FunctionDef) and (
-                        # Where grading and uploads file reasons: all of it,
-                        # helpers included.
-                        name == "students.services"
-                        or "review_reasons" in ast.unparse(node)
+                        name in self.FILING or "review_reasons" in ast.unparse(node)
                     ):
                         yield name, node
 
@@ -336,6 +342,14 @@ class ThroughTheRoutesTest(ShapeTestCase, Base):
             self.assertTrue(submission.needs_review, kind)
             self.assertEqual([r["type"] for r in submission.review_reasons], [kind])
             yield kind, submission
+
+    def score_mismatch(self):
+        return self.graded(
+            question_evaluations=[
+                {"question_number": 1, "score_awarded": 4, "max_points": 5},
+                {"question_number": 2, "score_awarded": 2, "max_points": 5},
+            ]
+        )
 
     # -- the teacher's routes ---------------------------------------------
 

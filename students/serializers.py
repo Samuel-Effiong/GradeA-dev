@@ -1,5 +1,6 @@
 import copy
 import uuid
+from types import SimpleNamespace
 
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -22,7 +23,7 @@ from .feedback_projection import (
 from .flag_serializers import UPLOAD_MISMATCH_HELP, ReviewFlagSerializer
 from .formatted_feedback import feedback_out_of_date
 from .models import GradingState, StudentSubmission
-from .review_state import teacher_review_reasons
+from .review_state import review_reasons_for_teacher
 from .second_opinion_serializers import (
     ManualOverrideSerializer,
     QuestionEvaluationSerializer,
@@ -36,10 +37,13 @@ from .services import (
 REVIEW_REASONS_HELP = (
     "Why the submission needs a teacher's review, or null when there is no "
     "reason. A list of objects, each with a `type` (extraction_flag, "
-    "answer_not_found, answers_unreadable or ai_reply_corrected), a `message` "
+    "answer_not_found, answers_unreadable, ai_reply_corrected or "
+    "score_mismatch), a `message` "
     "to show the teacher, and a `level`: `assignment` for the whole paper, "
     "`question` for one or more of its answers. The other keys depend on the "
-    "type. Always null for a student."
+    "type. A score_mismatch (the total is not the sum of the question scores) "
+    "has `total_score` and `questions_total`, and is sent with `needs_review` "
+    "false when the teacher changed the total. Always null for a student."
 )
 
 
@@ -47,22 +51,26 @@ REVIEW_REASONS_HELP = (
 class TeacherReviewReasonsField(serializers.Field):
     """R1: `review_reasons` as a teacher is sent it - none of the second
     AI's entries (still on rows graded before R1, kept for the record), and
-    each reason with its `message` and its `level`
-    (students/review_state.py). Null when nothing is left."""
+    each reason with its `message` and its `level`, and the mismatch of the
+    row's own scores (students/review_state.py). Null when nothing is left."""
 
     def __init__(self, **kwargs):
         kwargs["read_only"] = True
         kwargs.setdefault("help_text", REVIEW_REASONS_HELP)
         super().__init__(**kwargs)
 
-    def to_representation(self, value):
-        return teacher_review_reasons(value)
+    def get_attribute(self, instance):
+        return instance
+
+    def to_representation(self, instance):
+        return review_reasons_for_teacher(instance)
 
 
 @extend_schema_field(OpenApiTypes.ANY)
 class TeacherPendingResultField(serializers.Field):
     """H-279: the held re-grade as a teacher is sent it: as stored, its own
-    `review_reasons` in the shape of the submission's."""
+    `review_reasons` in the shape of the submission's, its scores compared
+    with each other and never with the released ones."""
 
     def __init__(self, **kwargs):
         kwargs["read_only"] = True
@@ -73,7 +81,14 @@ class TeacherPendingResultField(serializers.Field):
             return value
         return {
             **value,
-            "review_reasons": teacher_review_reasons(value["review_reasons"]),
+            "review_reasons": review_reasons_for_teacher(
+                SimpleNamespace(
+                    review_reasons=value["review_reasons"],
+                    score=value.get("score"),
+                    feedback=value.get("feedback"),
+                    graded_at=value.get("graded_at"),
+                )
+            ),
         }
 
 

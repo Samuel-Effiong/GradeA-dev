@@ -41,6 +41,7 @@ from classrooms.tasks import student_summary_async
 from users.models import CustomUser, UserTypes
 from users.services import get_opted_in_school_admins
 
+from . import score_mismatch
 from .exceptions import (
     SUBMISSION_BUSY_FOR_STUDENT,
     SUBMISSION_CLOSED_FOR_STUDENT,
@@ -957,6 +958,12 @@ def _populate_and_save_grade(
         if number is not None and key(number) in in_source_1:
             continue
         reasons.append(_extraction_flag_reason(flag))
+
+    # Source 6 (owner, 2026-12-13): the total doesn't match the sum of the
+    # question scores. The pipeline adds them up itself, so this is never
+    # expected here.
+    if score_mismatch.needs_queue(submission):
+        reasons.append(score_mismatch.reason_for(submission))
 
     if reasons:
         submission.needs_review = True
