@@ -273,6 +273,8 @@ class TheLauncherLine(Base):
 class TheCancelLine(Base):
     def test_an_unreachable_broker_at_revoke_logs_ids_and_the_class_only(self):
         task = self.a_running_task_with_a_celery_id()
+        # Only a task no worker has started is revoked.
+        type(task).objects.filter(pk=task.pk).update(status="PENDING", started_at=None)
 
         with Captured() as logs:
             with patch("students.task_tracking.celery_app") as app:

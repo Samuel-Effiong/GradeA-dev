@@ -196,12 +196,13 @@ class CancelAgainstGradingTests(_Checks, BatchBase):
         row = self.grade("ensure_call_fits", delay)
         self.assertEqual(row.status, "CANCELLED")
         self.assertIsNone(row.submission.graded_at)
-        self.assert_books(self.teacher, [])
+        # The call that was starting is paid for (owner, 2026-12-13).
+        self.assert_books(self.teacher, [ACTUAL])
 
-    def test_a_cancel_at_the_credit_check_charges_nothing(self):
+    def test_a_cancel_at_the_credit_check_charges_that_call(self):
         self.at_the_credit_check(SHORT)
 
-    def test_a_cancel_at_the_credit_check_charges_nothing_after_a_long_wait(self):
+    def test_a_cancel_at_the_credit_check_charges_that_call_after_a_long_wait(self):
         self.at_the_credit_check(LONG)
 
 
@@ -225,7 +226,7 @@ class CancelAgainstUploadTests(_Checks, UploadBase):
         self.assertEqual((row.status, row.hold_state), ("CANCELLED", "RETURNED"))
         self.assertEqual(self.results(row), [("CANCELLED", None)])
         self.assertFalse(Assignment.objects.exists())
-        self.assert_books(self.teacher, [])
+        self.assert_books(self.teacher, [TOKENS[GOOD_FILES["a.png"]]])
 
     def test_a_cancel_at_the_credit_check_stops_the_upload(self):
         self.at_the_credit_check(SHORT)

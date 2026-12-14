@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from functools import partial
 
 from celery import shared_task, states
+from celery.exceptions import Reject, Retry
 from django.conf import settings
 from django.db import InterfaceError
 from django.db import OperationalError as DatabaseOperationalError
@@ -72,17 +73,21 @@ from students.models import (
 )
 from students.services import (
     GRADING_TASK_TIME_LIMIT_SECONDS,
+    GRADING_WAIT_SECONDS,
+    GRADING_WAIT_TRIES,
     emit_grading_completed,
     grade_engine,
     graded_since,
     grading_result_stamp,
     held_result_stamp,
     held_view,
+    last_claimed_by_a_cancelled_run,
     update_submission_from_raw_text,
     upload_answers_engine,
 )
 from students.task_access import teacher_may_reach
 from students.task_tracking import (
+    TaskAlreadyFinishedError,
     already_succeeded,
     cancellable_final_save,
     claim_processing_task_start,
@@ -90,9 +95,11 @@ from students.task_tracking import (
     create_processing_task,
     ensure_batch_has_credits,
     ensure_task_not_cancelled,
+    finish_saved_task,
     get_processing_task_by_id,
     launch_processing_task,
     lock_processing_task_for_final_save,
+    log_error_after_save,
     mark_processing_task_cancelled,
     mark_processing_task_failure,
     mark_processing_task_started,
@@ -101,6 +108,7 @@ from students.task_tracking import (
     record_refused_item,
     reopen_failed_task,
     update_processing_task,
+    wait_processing_task,
 )
 from users.models import CustomUser, UserTypes
 
@@ -368,6 +376,20 @@ def update_assignment_background_task(
     """
     if already_succeeded(processing_task_id):
         return {"status": states.SUCCESS, "assignment_id": assignment_id}
+    saved = False
+
+    def finish():
+        # In the transaction that saves it (owner, 2026-12-13).
+        nonlocal saved
+        finish_saved_task(
+            processing_task_id,
+            {
+                "step": "Assignment updated and re-extracted successfully",
+                "assignment_id": str(assignment_id),
+            },
+        )
+        saved = True
+
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
@@ -399,15 +421,11 @@ def update_assignment_background_task(
             keep_existing_title=True,
             generate_raw_input=True,
             processing_task_id=processing_task_id,
+            on_saved=finish,
         )
 
-        mark_processing_task_success(
-            processing_task_id,
-            meta={
-                "step": "Assignment updated and re-extracted successfully",
-                "assignment_id": str(assignment.id),
-            },
-        )
+        # It already says SUCCESS: this returns a hold no AI call used.
+        mark_processing_task_success(processing_task_id)
         return {
             "status": states.SUCCESS,
             "assignment_id": assignment_id,
@@ -420,7 +438,11 @@ def update_assignment_background_task(
         processing_task = get_processing_task_by_id(processing_task_id)
         cleanup_cancelled_task_artifacts(processing_task)
         raise
+    except TaskAlreadyFinishedError:
+        return {"status": states.SUCCESS, "assignment_id": assignment_id}
     except Exception as exc:
+        if log_error_after_save(processing_task_id, saved, exc):
+            raise
         mark_processing_task_failure(
             processing_task_id,
             exc,
@@ -449,6 +471,20 @@ def extract_answer_background_task(
     then recorded as a failure.
     """
     user = None
+    saved = False
+
+    def finish():
+        # In the transaction that saves them (owner, 2026-12-13).
+        nonlocal saved
+        finish_saved_task(
+            processing_task_id,
+            {
+                "step": "Answers extracted successfully",
+                "submission_id": str(submission_id),
+            },
+        )
+        saved = True
+
     try:
         ensure_task_not_cancelled(processing_task_id)
         # The tracked row is the idempotency claim (there is no RUNNING
@@ -485,16 +521,15 @@ def extract_answer_background_task(
         user = CustomUser.objects.get(id=user_id)
 
         submission = update_submission_from_raw_text(
-            user, submission, raw_input, processing_task_id=processing_task_id
+            user,
+            submission,
+            raw_input,
+            processing_task_id=processing_task_id,
+            on_saved=finish,
         )
 
-        mark_processing_task_success(
-            processing_task_id,
-            meta={
-                "step": "Answers extracted successfully",
-                "submission_id": str(submission.id),
-            },
-        )
+        # It already says SUCCESS: this returns a hold no AI call used.
+        mark_processing_task_success(processing_task_id)
         return {
             "status": states.SUCCESS,
             "submission_id": str(submission.id),
@@ -533,7 +568,11 @@ def extract_answer_background_task(
             "message": describe_background_task_error(shown),
             **_refusal_code(exc),
         }
+    except TaskAlreadyFinishedError:
+        return {"status": states.SUCCESS, "submission_id": str(submission_id)}
     except Exception as exc:
+        if log_error_after_save(processing_task_id, saved, exc):
+            raise
         if self.request.retries < self.max_retries:
             update_processing_task(
                 processing_task_id,
@@ -807,14 +846,33 @@ def grade_engine_async(
         # itself; a second full save here would race formatted_grade_async's
         # write to the same row and clobber formatted_grade (H4).
         # H-215a: the flag is passed only when set.
-        submission = grade_engine(
-            user,
-            submission,
-            processing_task_id=processing_task_id,
-            on_saved=finish,
-            **({"only_if_ungraded": True} if only_if_ungraded else {}),
-            **({"scheduled_for": started_for} if started_for else {}),
-        )
+        try:
+            submission = grade_engine(
+                user,
+                submission,
+                processing_task_id=processing_task_id,
+                on_saved=finish,
+                **({"only_if_ungraded": True} if only_if_ungraded else {}),
+                **({"scheduled_for": started_for} if started_for else {}),
+            )
+        except SubmissionGradingInProgressError as exc:
+            if (
+                self.request.retries >= GRADING_WAIT_TRIES
+                or not last_claimed_by_a_cancelled_run(submission_id)
+            ):
+                raise
+            # That run will save no grade: wait until it lets go of the paper,
+            # then grade it. Nothing was called or charged yet.
+            wait_processing_task(processing_task_id)
+            try:
+                raise self.retry(
+                    exc=exc,
+                    countdown=GRADING_WAIT_SECONDS,
+                    max_retries=GRADING_WAIT_TRIES,
+                ) from exc
+            except Reject as unsent:
+                # The queue is down, so nothing would run it: a failure.
+                raise unsent.reason from unsent
 
         # It already says SUCCESS: this returns a hold no AI call used, once
         # the charge has settled.
@@ -867,6 +925,8 @@ def grade_engine_async(
             "submission_id": submission_id,
             "message": "This submission was already graded - run skipped.",
         }
+    except Retry:
+        raise
     except SubmissionGradingInProgressError:
         # C3: this is a redelivered/duplicate task racing a still-running
         # original - a clean skip, not a failure. Return SUCCESS so Celery
@@ -1388,6 +1448,7 @@ def formatted_grade_async(
 ):
     if already_succeeded(processing_task_id):
         return {"status": states.SUCCESS, "submission_id": submission_id}
+    saved = False
     try:
         ensure_task_not_cancelled(processing_task_id)
         mark_processing_task_started(
@@ -1463,32 +1524,25 @@ def formatted_grade_async(
                         _reconcile_formatted_grade_numbers(formatted_grade, submission)
                     )
                     submission.save(update_fields=["formatted_grade"])
+                # A superseded run is charged too: the AI did its work.
+                message = (
+                    FORMATTED_GRADE_SUPERSEDED
+                    if superseded
+                    else "Grade formatted successfully"
+                )
+                # With the save, or not at all (owner, 2026-12-13).
+                finish_saved_task(
+                    processing_task_id,
+                    {"step": message, "submission_id": str(submission.id)},
+                )
+            saved = True
 
-        if superseded:
-            mark_processing_task_success(
-                processing_task_id,
-                meta={
-                    "step": FORMATTED_GRADE_SUPERSEDED,
-                    "submission_id": str(submission.id),
-                },
-            )
-            return {
-                "status": states.SUCCESS,
-                "submission_id": submission_id,
-                "message": FORMATTED_GRADE_SUPERSEDED,
-            }
-
-        mark_processing_task_success(
-            processing_task_id,
-            meta={
-                "step": "Grade formatted successfully",
-                "submission_id": str(submission.id),
-            },
-        )
+        # It already says SUCCESS: this returns a hold no AI call used.
+        mark_processing_task_success(processing_task_id)
         return {
             "status": states.SUCCESS,
             "submission_id": submission_id,
-            "message": "Grade formatted successfully",
+            "message": message,
         }
     except TaskCancelledError:
         mark_processing_task_cancelled(
@@ -1496,7 +1550,11 @@ def formatted_grade_async(
             meta={"step": "Formatted grade generation cancelled"},
         )
         raise
+    except TaskAlreadyFinishedError:
+        return {"status": states.SUCCESS, "submission_id": submission_id}
     except Exception as exc:
+        if log_error_after_save(processing_task_id, saved, exc):
+            raise
         mark_processing_task_failure(
             processing_task_id,
             exc,

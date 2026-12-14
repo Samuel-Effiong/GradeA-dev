@@ -39,7 +39,8 @@ class TaskViewSetTest(APITestCase):
             description="A course for task cleanup tests.",
         )
 
-    # cancel_processing_task revokes exactly once, through app.control.revoke;
+    # cancel_processing_task revokes a task no worker has started, exactly
+    # once and without killing anything, through app.control.revoke;
     # AsyncResult.revoke (which is that same call) is no longer invoked as
     # well, so its mock must stay untouched (section 7 pass, R-8).
     @patch("students.task_tracking.celery_app.control.revoke")
@@ -63,9 +64,7 @@ class TaskViewSetTest(APITestCase):
         processing_task.refresh_from_db()
         self.assertEqual(processing_task.status, BackgroundTaskStatus.CANCELLED)
         mock_async_revoke.assert_not_called()
-        mock_control_revoke.assert_called_once_with(
-            task_id, terminate=True, signal="SIGTERM"
-        )
+        mock_control_revoke.assert_called_once_with(task_id)
 
     @patch("students.task_tracking.celery_app.control.revoke")
     @patch("students.task_tracking.AsyncResult.revoke")
@@ -203,9 +202,8 @@ class TaskViewSetTest(APITestCase):
         processing_task.refresh_from_db()
         self.assertEqual(processing_task.status, BackgroundTaskStatus.CANCELLED)
         mock_async_revoke.assert_not_called()
-        mock_control_revoke.assert_called_once_with(
-            task_id, terminate=True, signal="SIGTERM"
-        )
+        # A started task is left to finish its AI call (owner, 2026-12-13).
+        mock_control_revoke.assert_not_called()
 
     def test_task_status_returns_cancelled_for_tracked_cancelled_task(self):
         task_id = str(uuid.uuid4())
@@ -350,7 +348,8 @@ class TaskViewSetTest(APITestCase):
         )
 
         self.assertEqual(mock_async_revoke.call_count, 0)
-        self.assertEqual(mock_control_revoke.call_count, 2)
+        # Only the one no worker had started.
+        self.assertEqual(mock_control_revoke.call_count, 1)
 
     def test_cancel_session_rejects_other_users_session(self):
         session = BatchUploadSession.objects.create(
@@ -398,9 +397,8 @@ class TaskViewSetTest(APITestCase):
             processing_task.meta["deleted_assignment_id"], str(assignment.id)
         )
         mock_async_revoke.assert_not_called()
-        mock_control_revoke.assert_called_once_with(
-            task_id, terminate=True, signal="SIGTERM"
-        )
+        # A started task is left to finish its AI call (owner, 2026-12-13).
+        mock_control_revoke.assert_not_called()
 
     @patch("students.task_tracking.celery_app.control.revoke")
     @patch("students.task_tracking.AsyncResult.revoke")
@@ -431,9 +429,8 @@ class TaskViewSetTest(APITestCase):
         self.assertEqual(processing_task.status, BackgroundTaskStatus.CANCELLED)
         self.assertEqual(processing_task.assignment_id, assignment.id)
         mock_async_revoke.assert_not_called()
-        mock_control_revoke.assert_called_once_with(
-            task_id, terminate=True, signal="SIGTERM"
-        )
+        # A started task is left to finish its AI call (owner, 2026-12-13).
+        mock_control_revoke.assert_not_called()
 
     @patch("students.task_tracking.celery_app.control.revoke")
     @patch("students.task_tracking.AsyncResult.revoke")
@@ -473,6 +470,5 @@ class TaskViewSetTest(APITestCase):
         self.assertEqual(processing_task.status, BackgroundTaskStatus.CANCELLED)
         self.assertEqual(processing_task.assignment_id, assignment.id)
         mock_async_revoke.assert_not_called()
-        mock_control_revoke.assert_called_once_with(
-            task_id, terminate=True, signal="SIGTERM"
-        )
+        # A started task is left to finish its AI call (owner, 2026-12-13).
+        mock_control_revoke.assert_not_called()

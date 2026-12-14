@@ -42,6 +42,7 @@ from audit.enums import AuditAction, ReasonCode
 from students.exceptions import TaskCancelledError
 from students.models import BackgroundProcessingTask, BackgroundTaskStatus
 
+from . import cancel_charge
 from .errors import InsufficientCreditsError, is_individual_teacher
 from .locks import lock_wallet_first
 from .models import (
@@ -379,6 +380,7 @@ def settle(
     record_id=None,
     close_status=None,
     saved_after_failure=False,
+    cancelled=False,
 ):
     """Charge `actual` once per settlement key (plan §3.2 settle).
 
@@ -394,6 +396,9 @@ def settle(
     job-counter UPDATE also closes the job, when the job row read under its
     lock is open: finish_job's conditional status write, for a SINGLE_CALL
     job whose remainder this settle has already returned in full.
+
+    cancelled: the user stopped the item and pays for what the AI had done
+    (billing.cancel_charge). It is counted as failed, as a cancelled item is.
 
     saved_after_failure: the item was marked failed while its run went on,
     and the run then saved its work (note_saved_after_failure). If it was
@@ -468,8 +473,11 @@ def settle(
             released_credits=F("released_credits") + leftover,
             overrun_charged=F("overrun_charged") + overrun_charged,
             unbilled_credits=F("unbilled_credits") + unbilled,
-            completed_items=F("completed_items") + int(recount or not already_counted),
-            failed_items=F("failed_items") - int(recount),
+            completed_items=F("completed_items")
+            + int(recount or not (already_counted or cancelled)),
+            failed_items=F("failed_items")
+            + int(cancelled and not already_counted)
+            - int(recount),
         )
         if item_row is not None:
             BackgroundProcessingTask.objects.filter(pk=item_row.pk).update(
@@ -1151,7 +1159,16 @@ class Unit:
     def absorb(self, child):
         self.tally += child.tally
 
-    def settle_root(self):
+    def cancel_root(self):
+        """The user stopped the work: what the AI had done is charged, as a
+        finished run's is. Nothing used: nothing charged."""
+        if self.job is None or self.tally <= 0:
+            self.fail_root()
+            return 0
+        outcome = self.settle_root(cancelled=True)
+        return outcome.chargeable if outcome.settled else 0
+
+    def settle_root(self, cancelled=False):
         if self.job is None:
             return None
         outcome = settle(
@@ -1161,6 +1178,7 @@ class Unit:
             key=self.key,
             record_id=self.usage_id,
             saved_after_failure=self.saved_after_failure,
+            cancelled=cancelled,
             **(self.settle_kwargs or {}),
         )
         if self.owns_job:
@@ -1195,7 +1213,8 @@ def _record_analytics(teacher, amount, feature):
 @contextlib.contextmanager
 def metered_unit(*, processing_task_id=None, reason="task failed"):
     """A billed multi-call operation (decision 2: a failed AI call is not
-    charged). With the flag off it is billing_refund_scope, unchanged.
+    charged; a cancelled one is, for what it used: billing.cancel_charge).
+    With the flag off it is billing_refund_scope.
 
     A root unit opened with a processing_task_id runs the entry rule
     (Unit.enter) before its body; a nested unit joins its parent.
@@ -1203,6 +1222,13 @@ def metered_unit(*, processing_task_id=None, reason="task failed"):
     While draining (B1b-9 Q9-1) a root keeps the holds path only for a HELD
     task row; any other root runs flag-off, and a unit nested in a flag-off
     root stays flag-off."""
+    with cancel_charge.running_task(processing_task_id):
+        with _metered(processing_task_id, reason) as unit:
+            yield unit
+
+
+@contextlib.contextmanager
+def _metered(processing_task_id, reason):
     from .refunds import billing_refund_scope, refund_scope_open
 
     parent = _active_unit.get()
@@ -1225,6 +1251,15 @@ def metered_unit(*, processing_task_id=None, reason="task failed"):
         yield unit
     except BaseException as exc:
         _active_unit.reset(token)
+        if cancel_charge.ended_by_cancel(exc):
+            if parent is not None:
+                parent.absorb(unit)
+            else:
+                cancel_charge.note_credits(unit.cancel_root())
+            cancelled = cancel_charge.as_cancelled(exc)
+            if cancelled is not exc:
+                raise cancelled from exc
+            raise
         if parent is None:
             unit.fail_root()
             if unit.late_door_row is not None and isinstance(
@@ -1319,7 +1354,7 @@ class _UnitCallHold:
         self.unit = unit
         self.usage_id = str(unit.root().usage_id)
 
-    def finish(self, actual, *, feature, task_type, course, school, before_charge):
+    def finish(self, actual, *, feature, task_type, course, school):
         self.unit.after_call(
             actual, feature=feature, task_type=task_type, course=course, school=school
         )
@@ -1336,12 +1371,11 @@ class _SingleCallHold:
         self.billed = billed
         self.usage_id = str(uuid.uuid4())
 
-    def finish(self, actual, *, feature, task_type, course, school, before_charge):
+    def finish(self, actual, *, feature, task_type, course, school):
         from .refunds import record_billing_task_id
 
         try:
             with transaction.atomic():
-                before_charge()
                 billing_task_id, outcome = finish_single_call(
                     self.job,
                     actual,

@@ -707,7 +707,29 @@ class TaskContextSerializer(serializers.Serializer):
     )
 
 
-class TaskStatusSerializer(serializers.Serializer):
+class CancelChargeFields(serializers.Serializer):
+    """What a cancelled task cost its teacher (billing.cancel_charge). Never in
+    a student's reply: the views drop these keys (staff_only_keys)."""
+
+    charge_pending = serializers.BooleanField(
+        required=False,
+        help_text="Cancelled, and the AI is still finishing the call it was "
+        "on, so the cost isn't known yet. Poll until it is false.",
+    )
+    credits_charged = serializers.FloatField(
+        required=False,
+        allow_null=True,
+        help_text="AI credits charged for a cancelled task (0 if none); null "
+        "while charge_pending, or if it wasn't cancelled.",
+    )
+    charge_message = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="The sentence to show for a cancelled task; null otherwise.",
+    )
+
+
+class TaskStatusSerializer(CancelChargeFields):
     """
     Serializer for reflecting the status of a Celery task.
     """
@@ -733,7 +755,7 @@ class TaskStatusSerializer(serializers.Serializer):
     )
 
 
-class BatchSessionResultTaskEntrySerializer(serializers.Serializer):
+class BatchSessionResultTaskEntrySerializer(CancelChargeFields):
     """Per-task entry in a batch session results list."""
 
     status = serializers.CharField()
@@ -791,13 +813,13 @@ class BatchSessionResultSerializer(serializers.Serializer):
     resumable = serializers.BooleanField()
 
 
-class TaskCancelSerializer(serializers.Serializer):
+class TaskCancelSerializer(CancelChargeFields):
     task_id = serializers.UUIDField()
     status = serializers.CharField()
     message = serializers.CharField()
 
 
-class BatchSessionCancelSerializer(serializers.Serializer):
+class BatchSessionCancelSerializer(CancelChargeFields):
     session_id = serializers.UUIDField()
     cancelled_count = serializers.IntegerField()
     message = serializers.CharField()

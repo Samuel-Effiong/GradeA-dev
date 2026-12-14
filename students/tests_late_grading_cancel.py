@@ -306,7 +306,7 @@ class LateGradingCancelTests(_Grading):
 
     # -- a cancel before the save --------------------------------------------
 
-    def test_a_cancel_before_the_save_grades_and_charges_nothing(self):
+    def test_a_cancel_before_the_save_grades_nothing_and_charges_the_call(self):
         (row,) = self.batch()
         answers = []
         self.during_the_call = lambda: answers.append(self.cancel(row))
@@ -317,7 +317,7 @@ class LateGradingCancelTests(_Grading):
         self.assertIsNone(row.submission.graded_at)
         self.assertEqual(row.submission.grading_state, "FAILED")  # can be regraded
         self.assertEqual(self.results(row), [])
-        self.assert_books()
+        self.assert_books(ACTUAL)  # the AI's work (owner, 2026-12-13)
         self.assertFalse(self.events("GRADING_COMPLETED").exists())
 
     # -- the save and the end of the task are one ----------------------------

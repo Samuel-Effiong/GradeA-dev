@@ -187,6 +187,7 @@ class CallOutcome(models.TextChoices):
     REFUSED_ACCESS = "refused_access", "Refused before the estimate"
     REFUSED_GATE = "refused_gate", "Refused at the balance check"
     PROVIDER_ERROR = "provider_error", "The provider call failed"
+    # Not written since 2026-12-13: a cancelled call is charged.
     CANCELLED_AFTER_REPLY = "cancelled_after_reply", "Cancelled after the reply"
     BALANCE_CHANGED = "balance_changed", "Balance changed after the reply"
     CHARGE_FAILED = "charge_failed", "The charge failed after the reply"

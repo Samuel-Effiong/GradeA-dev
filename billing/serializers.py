@@ -12,6 +12,7 @@ from rest_framework import serializers
 from AutoGrader.error_messages import describe_user_error
 from users.models import CustomUser, UserTypes
 
+from . import cancel_charge
 from .credit_units import display_credits
 from .license_service import LicenseRequestError, LicenseSubscriptionService
 from .models import (
@@ -1152,6 +1153,9 @@ class CreditUsageLogSerializer(serializers.ModelSerializer):
     """
 
     bucket_type = serializers.CharField(source="bucket.bucket_type", read_only=True)
+    note = serializers.SerializerMethodField(
+        help_text="Why a cancelled task was charged; null for any other charge."
+    )
 
     class Meta:
         model = CreditUsageLog
@@ -1163,9 +1167,15 @@ class CreditUsageLogSerializer(serializers.ModelSerializer):
             "feature",
             "task_type",
             "task_id",
+            "note",
             "created_at",
         ]
         read_only_fields = ["created_at"]
+
+    def get_note(self, obj) -> str | None:
+        # Read with the row (cancel_charge.with_usage_note): no query here.
+        cancelled = getattr(obj, "for_cancelled_task", False)
+        return cancel_charge.USAGE_NOTE if cancelled else None
 
 
 class CreditWalletSummarySerializer(serializers.ModelSerializer):

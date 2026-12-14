@@ -41,6 +41,7 @@ from billing.access_control import (
     can_ai_be_used_for_assignment,
     can_user_access_ai,
 )
+from billing.cancel_charge import stop_if_cancelled
 from billing.errors import InsufficientCreditsError, is_individual_teacher
 from billing.holds import metered_unit
 from billing.refunds import record_billing_task_id, unreturned_charges
@@ -1386,10 +1387,20 @@ ASSIGNMENT_GENERATION_RESPONSE_SCHEMA = {
 }
 
 
+class _ProviderClient(OpenAI):
+    """The SDK tries a failed request again by itself. Not once the task was
+    cancelled: no new call starts then (owner, 2026-12-13)."""
+
+    def _sleep_for_retry(self, **kwargs):
+        stop_if_cancelled()
+        super()._sleep_for_retry(**kwargs)
+        stop_if_cancelled()
+
+
 class AIProcessor:
     def __init__(self):
 
-        self.client = OpenAI(
+        self.client = _ProviderClient(
             base_url="https://openrouter.ai/api/v1",
             api_key=OPENROUTER_API_KEY,
             # H-256: 10 s to connect, AI_PROVIDER_TIMEOUT_SECONDS for each
@@ -6083,12 +6094,13 @@ Now, respond to the following teacher's instruction using the rules above
                 task_type=task_type,
                 course=resolved_course,
                 school=getattr(target_teacher, "school", None),
-                before_charge=lambda: ensure_task_not_cancelled(processing_task_id),
             )
             return response
 
+        # Charged also when the task was cancelled during the call (owner,
+        # 2026-12-13; billing.cancel_charge): the next check, or the save,
+        # stops the run.
         with transaction.atomic():
-            ensure_task_not_cancelled(processing_task_id)
             wallet.consume_credits(
                 amount=actual_cost,
                 feature=feature,
@@ -6357,7 +6369,9 @@ Now, respond to the following teacher's instruction using the rules above
             raise AssistantNoAnswerError(message) from last_error
         raise Exception(message)
 
-    def generate_student_summary(self, teacher, student, course):
+    def generate_student_summary(
+        self, teacher, student, course, processing_task_id=None
+    ):
         """
         Generates a short, personalised AI narrative summarising a student's
         performance across all assignments in a given course.
@@ -6460,6 +6474,7 @@ Based on the data above, write a short personalised summary for the teacher."""
             messages=messages,
             respond_format=False,
             course=course,
+            processing_task_id=processing_task_id,
         )
 
         content = response.choices[0].message.content

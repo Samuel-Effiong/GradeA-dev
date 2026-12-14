@@ -42,7 +42,7 @@ from dashboard.serializers import (
 from dashboard.throttling import CustomAIPromptThrottle
 from users.models import UserTypes
 
-from . import conversion_numbers
+from . import cancel_charge, conversion_numbers
 from . import intent_signals as signal_rules
 from . import lead_filters
 from .credit_units import AVERAGE_PLACES, display_credits
@@ -625,7 +625,9 @@ class CreditUsageLogViewSet(viewsets.ReadOnlyModelViewSet):
         # page walked the relation once per row: a 20-row page measured 24
         # queries, and this is the endpoint that grows without bound as a
         # teacher consumes credits.
-        queryset = super().get_queryset().select_related("bucket")
+        queryset = cancel_charge.with_usage_note(
+            super().get_queryset().select_related("bucket")
+        )
         if not (
             self.request.user.is_superuser
             and self.request.user.user_type == UserTypes.SUPER_ADMIN

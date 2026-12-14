@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager
 
+from celery import current_task
 from celery.result import AsyncResult
 from django.db import transaction
 from django.db.models import Q
@@ -25,6 +26,7 @@ from AutoGrader.reason_codes import (
     reason_of,
 )
 from AutoGrader.safe_logging import describe_error_for_log
+from billing import cancel_charge
 from billing.errors import InsufficientCreditsError
 from billing.refusals import is_permanent_refusal, log_refusal
 
@@ -191,6 +193,15 @@ def update_processing_task(
         if not task:
             return None
 
+        if (
+            task.status == BackgroundTaskStatus.CANCELLED
+            and status in TERMINAL_TASK_STATUSES
+        ):
+            # The worker is done with it: what the cancel cost is known.
+            ended = cancel_charge.at_worker_end(task)
+            if ended is not None:
+                meta = merge_task_meta(meta, {cancel_charge.META_KEY: ended})
+
         if task.status in TERMINAL_TASK_STATUSES and status not in {
             None,
             task.status,
@@ -280,6 +291,8 @@ def claim_processing_task_start(processing_task_id, *, stale_after, meta=None):
             task = BackgroundProcessingTask.objects.get(id=processing_task_id)
             task.meta = merge_task_meta(task.meta, meta)
             task.save(update_fields=["meta", "updated_at"])
+    if won:
+        _note_begun_here(processing_task_id)
     return bool(won)
 
 
@@ -313,12 +326,54 @@ def metered_task_id(processing_task_id):
 
 
 def mark_processing_task_started(processing_task_id, meta=None):
-    return update_processing_task(
+    task = update_processing_task(
         processing_task_id,
         status=BackgroundTaskStatus.STARTED,
         meta=meta,
         started=True,
     )
+    if task is not None and task.status == BackgroundTaskStatus.STARTED:
+        _note_begun_here(processing_task_id)
+    return task
+
+
+def wait_processing_task(processing_task_id):
+    """Back to PENDING: the worker did nothing yet and will ask again later,
+    so a cancel meanwhile is one before the start. A row cancelled just now is
+    left as it is; the next delivery finds it."""
+    if processing_task_id:
+        BackgroundProcessingTask.objects.filter(
+            pk=processing_task_id, status=BackgroundTaskStatus.STARTED
+        ).update(
+            status=BackgroundTaskStatus.PENDING,
+            started_at=None,
+            updated_at=timezone.now(),
+        )
+
+
+#: Our own attribute on Celery's request, which lives as long as a delivery.
+_BEGUN = "begun_processing_task"
+
+
+def _note_begun_here(processing_task_id):
+    """Remember, for this delivery of the message only, that it is the one
+    that works on the task."""
+    if current_task:
+        setattr(current_task.request, _BEGUN, str(processing_task_id))
+
+
+def _another_worker_may_have_it(processing_task_id):
+    """Whether this is a second delivery of a cancelled task whose first
+    worker may still be at its AI call. That worker settles the hold and says
+    what the cancel cost. A try Celery planned itself (retries > 0) follows
+    one that ended."""
+    if not current_task or current_task.request.retries:
+        return False
+    begun = getattr(current_task.request, _BEGUN, None)
+    if begun == str(processing_task_id):
+        return False
+    task = get_processing_task_by_id(processing_task_id)
+    return task is not None and cancel_charge.of(task)[0]
 
 
 def _discard_kept_file(processing_task):
@@ -507,6 +562,8 @@ def record_parked_item(
 
 
 def mark_processing_task_cancelled(processing_task_id, meta=None):
+    if _another_worker_may_have_it(processing_task_id):
+        return get_processing_task_by_id(processing_task_id)
     processing_task = update_processing_task(
         processing_task_id,
         status=BackgroundTaskStatus.CANCELLED,
@@ -552,6 +609,48 @@ def lock_processing_task_for_final_save(processing_task_id, *, message=None):
         raise TaskCancelledError(message or "Task cancelled by user.")
 
     return task
+
+
+class TaskAlreadyFinishedError(Exception):
+    """Another delivery of the same task saved its work first."""
+
+
+def finish_saved_task(processing_task_id, meta):
+    """End a task as SUCCESS in the transaction that saves its work: call it
+    last there (owner, 2026-12-13). A cancel before it stops the save, and one
+    after it finds a finished task. Raises TaskCancelledError, or
+    TaskAlreadyFinishedError for a second delivery; both undo the save.
+
+    A row marked failed while this worker was still running (a status check
+    can do that) ends as finished too: the work is there."""
+    from billing.holds import note_saved_after_failure
+
+    task = lock_processing_task_for_final_save(processing_task_id)
+    if task and task.status == BackgroundTaskStatus.SUCCESS:
+        raise TaskAlreadyFinishedError()
+    if task and reopen_failed_task(task):
+        note_saved_after_failure()
+    update_processing_task(
+        processing_task_id,
+        status=BackgroundTaskStatus.SUCCESS,
+        meta=meta,
+        finished=True,
+        error="",
+    )
+
+
+def log_error_after_save(processing_task_id, saved, error):
+    """Whether `error` came once the task's work was saved and the task had
+    finished: it is logged, by its type, for us to look at. It is neither a
+    failed task nor a reason to run, and charge, it again."""
+    if not saved or (processing_task_id and not already_succeeded(processing_task_id)):
+        return False
+    logger.error(
+        "Background task %s: an error after its work was saved: %s",
+        processing_task_id,
+        describe_error_for_log(error),
+    )
+    return True
 
 
 @contextmanager
@@ -657,7 +756,12 @@ def cancel_processing_task(processing_task):
     if not cancelled:
         return processing_task
 
-    if processing_task.celery_task_id:
+    if processing_task.celery_task_id and not cancel_charge.was_started(
+        processing_task
+    ):
+        # It only drops a message no worker has taken yet. A started task is
+        # never stopped in the middle: its running AI call is paid for and its
+        # cost is known only from the reply (owner, 2026-12-13).
         # The revoke is an accelerator, not the cancellation itself: the
         # CANCELLED row above is already committed, and every task observes
         # it cooperatively through ensure_task_not_cancelled /
@@ -666,11 +770,7 @@ def cancel_processing_task(processing_task):
         try:
             # One broadcast. AsyncResult.revoke() is literally
             # app.control.revoke(id, ...) - this used to send both.
-            celery_app.control.revoke(
-                processing_task.celery_task_id,
-                terminate=True,
-                signal="SIGTERM",
-            )
+            celery_app.control.revoke(processing_task.celery_task_id)
         except BROKER_UNAVAILABLE_ERRORS as exc:
             logger.error(
                 "Could not revoke celery task %s for cancelled processing task %s "
@@ -703,7 +803,11 @@ def _cancel_locked(task_id, job_id):
             return processing_task, False
 
         now = timezone.now()
-        update_fields = ["status", "cancel_requested_at", "updated_at"]
+        update_fields = ["status", "cancel_requested_at", "meta", "updated_at"]
+        processing_task.meta = merge_task_meta(
+            processing_task.meta,
+            {cancel_charge.META_KEY: cancel_charge.at_cancel(processing_task)},
+        )
         processing_task.status = BackgroundTaskStatus.CANCELLED
         processing_task.cancel_requested_at = now
 
@@ -714,7 +818,9 @@ def _cancel_locked(task_id, job_id):
         processing_task.save(update_fields=update_fields)
         _drop_pending_assignment(processing_task)
         cleanup_cancelled_task_artifacts(processing_task)
-        _release_unused_hold(processing_task)
+        if not cancel_charge.was_started(processing_task):
+            # A started one's worker pays from it, or gives it back.
+            _release_unused_hold(processing_task)
         _close_cancelled_queue(processing_task)
     return processing_task, True
 

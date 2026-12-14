@@ -369,6 +369,49 @@ def _claim_submission_for_grading(
     return bool(claimed)
 
 
+#: How often a grading that waits for a cancelled run asks again, and at most
+#: how many times: by then that run's claim is stale, so anyone may take it.
+GRADING_WAIT_SECONDS = 15
+GRADING_WAIT_TRIES = (
+    int(GRADING_CLAIM_STALE_AFTER.total_seconds()) // GRADING_WAIT_SECONDS + 1
+)
+
+
+def last_claimed_by_a_cancelled_run(submission_id):
+    """Whether the paper's newest grading claim is one of a run the user
+    cancelled. That run keeps it until its AI call ends and saves no grade, so
+    a new run waits for it; any other run holding it will grade the paper.
+
+    The claim names no run, but its time does: made while the cancelled task
+    existed, soon after it started and before its cancel. A task cancelled
+    before a worker took it, or while it waited itself, has no started_at and
+    claimed nothing. "Soon" leaves out a dead task cancelled late, whose stale
+    claim a live run took over. Left out too: a task delivered again long after
+    its first worker died, then cancelled. A new run skips then: no grade, but
+    never a second charge."""
+    claimed_at = (
+        StudentSubmission.objects.filter(pk=submission_id)
+        .values_list("grading_started_at", flat=True)
+        .first()
+    )
+    return (
+        claimed_at is not None
+        and BackgroundProcessingTask.objects.filter(
+            submission_id=submission_id,
+            task_type__in=(
+                BackgroundTaskType.SUBMISSION_GRADING,
+                BackgroundTaskType.BATCH_SUBMISSION_GRADING,
+            ),
+            status=BackgroundTaskStatus.CANCELLED,
+            # A NULL never matches. Half: a claim is seconds from the start, and
+            # a held paper's started_at is set again just after its claim.
+            started_at__gt=claimed_at - GRADING_CLAIM_STALE_AFTER / 2,
+            created_at__lte=claimed_at,
+            cancel_requested_at__gte=claimed_at,
+        ).exists()
+    )
+
+
 def _mark_grading_claim_failed(submission_id):
     """Release a held claim after a failed run so the submission is
     immediately re-gradable (FAILED is a claimable state). Only a claim still
@@ -1803,7 +1846,7 @@ SUBMITTED_TEXT = "The submitted text"
 
 
 def update_submission_from_raw_text(
-    user, submission, raw_input, processing_task_id=None
+    user, submission, raw_input, processing_task_id=None, on_saved=None
 ):
     """
     Re-extract a submission's answers from edited raw (ProseMirror) text and
@@ -1817,6 +1860,9 @@ def update_submission_from_raw_text(
     extraction and the write share one refund scope, so a failure after the
     charge - a malformed result, a refusal under the lock, the save itself -
     reclaims the credit rather than charging for an edit that never landed.
+
+    `on_saved()` runs last in the transaction that saves them: if it raises,
+    nothing is saved.
     """
     assignment = submission.assignment
     if assignment.status != AssignmentStatus.PUBLISHED:
@@ -1890,6 +1936,8 @@ def update_submission_from_raw_text(
                         *READING_LABEL_FIELDS,
                     ]
                 )
+                if on_saved is not None:
+                    on_saved()
     return locked
 
 
