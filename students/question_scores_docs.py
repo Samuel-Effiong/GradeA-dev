@@ -500,6 +500,11 @@ when `feedback_out_of_date` is true. The scores do not change.
 - If the grade changes again while the AI is writing, the new feedback is not
   saved and `feedback_out_of_date` stays true. Ask again.
 - A submission with a re-grade waiting for your approval is refused (409).
+- Each `question_by_question_breakdown` entry holds that question's
+  `strengths`, `areas_for_improvement` and, when the grading has it,
+  `student_answer`. Lines about no single question are in `general_feedback`.
+  The top-level `strengths` and `areas_for_improvement` ("Question N: ...")
+  are still sent, built from the per-question lists.
 """
 
 
