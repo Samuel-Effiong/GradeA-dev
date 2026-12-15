@@ -122,11 +122,9 @@ def pin_client_timeout():
     300s is ~7x the slowest observed grading batch (~40s), so it cannot
     truncate a legitimately slow call; it only bounds a dead one.
     """
-    from openai import OpenAI
-
     from ai_processor import services as ai_services
 
-    ai_services.ai_processor.client = OpenAI(
+    ai_services.ai_processor.client = ai_services._ProviderClient(
         base_url="https://openrouter.ai/api/v1",
         api_key=os.environ["OPENROUTER_API_KEY"],
         timeout=300.0,
