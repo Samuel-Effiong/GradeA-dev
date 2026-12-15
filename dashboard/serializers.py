@@ -483,7 +483,10 @@ class TeacherStudentAnalyticsSerializer(serializers.Serializer):
         help_text="True when one of the student's grades in this course changed "
         "after `ai_student_summary` was written (an AI grading or a teacher's own "
         "change). False when there is no summary. To write it again: GET "
-        "courses/{id}/student-summary with `refresh=true`.",
+        "courses/{id}/student-summary with `refresh=true`. Once a day, a summary "
+        "that is out of date and was written 24 hours ago or more is written "
+        "again by itself, charged to the course's teacher; skipped while the "
+        "teacher can't use AI.",
     )
     at_risk = serializers.BooleanField(read_only=True)
 

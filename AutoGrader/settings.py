@@ -1255,6 +1255,13 @@ CELERY_BEAT_SCHEDULE = {
         "task": "audit.tasks.sweep_audit_pii_short_retention",
         "schedule": crontab(minute=30, hour=6),
     },
+    # Owner 2026-12-15: AI student summaries that are out of date and were
+    # written 24 hours ago or more are written again, paid by the course's
+    # teacher (classrooms/summary_refresh.py). 07:00 UTC is night in the US.
+    "refresh-out-of-date-student-summaries-daily": {
+        "task": "classrooms.tasks.refresh_out_of_date_summaries",
+        "schedule": crontab(minute=0, hour=7),
+    },
 }
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 
@@ -1291,6 +1298,10 @@ BEAT_HEALTH_EXPECTATIONS = {
     # watchdog, and a watchdog nobody watches is one that can stop
     # reporting without anyone noticing it went quiet.
     "reconcile-stripe-prices-nightly": (timedelta(days=1), timedelta(days=2)),
+    "refresh-out-of-date-student-summaries-daily": (
+        timedelta(days=1),
+        timedelta(days=2),
+    ),
     "cleanup-expired-credit-buckets": (timedelta(days=1), timedelta(days=2)),
     "nightly-stripe-live-qa": (timedelta(days=1), timedelta(days=2)),
     "nightly-grading-benchmark-replay": (timedelta(days=1), timedelta(days=2)),
