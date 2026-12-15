@@ -4,7 +4,9 @@ users/mailerlite_service.py
 Syncs activated users to MailerLite, segmented into one group per
 user_type (Teacher / Student / School Admin), populating the
 subscription_type, subscription_tier, and subscription_active custom
-fields (the only ones this integration writes).
+fields. A teacher's first activation with a free trial also writes
+trial_activated_at and meta_client_user_agent, once, which marketing
+forwards to Meta (see trial_activation_fields).
 
 Never raises - a MailerLite outage or missing API key must not break
 signup/activation. Callers should invoke this via the
@@ -13,9 +15,11 @@ inline, so the HTTP call never blocks the request/response cycle.
 """
 
 import logging
+from datetime import timezone as dt_timezone
 
 import requests
 from django.conf import settings
+from django.utils import timezone
 
 from AutoGrader.dispatch import safe_delay
 from users.models import UserTypes
@@ -24,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 MAILERLITE_API_URL = "https://connect.mailerlite.com/api/subscribers"
 REQUEST_TIMEOUT_SECONDS = 10
+MAX_USER_AGENT_LENGTH = 512
 
 GROUP_ID_BY_USER_TYPE = {
     UserTypes.TEACHER: "MAILERLITE_GROUP_ID_TEACHER",
@@ -41,7 +46,7 @@ class MailerLiteService:
         return getattr(settings, setting_name, "") or None
 
     @staticmethod
-    def _build_payload(user):
+    def _build_payload(user, trial_activated_at=None, meta_client_user_agent=None):
         subscription = user.get_active_subscription()
         plan_tier = getattr(getattr(subscription, "plan", None), "tier", None)
 
@@ -54,6 +59,12 @@ class MailerLiteService:
                 "true" if getattr(subscription, "is_active", False) else "false"
             ),
         }
+        # MailerLite keeps a field that is left out, so every other sync
+        # leaves these two as they are.
+        if trial_activated_at:
+            fields["trial_activated_at"] = trial_activated_at
+        if meta_client_user_agent:
+            fields["meta_client_user_agent"] = meta_client_user_agent
 
         payload = {"email": user.email, "fields": fields}
 
@@ -84,7 +95,7 @@ class MailerLiteService:
         return None
 
     @staticmethod
-    def sync_user(user):
+    def sync_user(user, trial_activated_at=None, meta_client_user_agent=None):
         """
         Upserts `user` as a MailerLite subscriber, tagged with a group
         matching their user_type.
@@ -107,7 +118,9 @@ class MailerLiteService:
             )
             return None
 
-        payload = MailerLiteService._build_payload(user)
+        payload = MailerLiteService._build_payload(
+            user, trial_activated_at, meta_client_user_agent
+        )
 
         try:
             response = requests.post(
@@ -125,6 +138,43 @@ class MailerLiteService:
         except requests.RequestException:
             logger.error("MailerLite sync failed for user %s", user.id, exc_info=True)
             return False
+
+
+def _has_active_trial(user):
+    # A license comes first in get_active_subscription, and has no is_trial.
+    subscription = user.get_active_subscription()
+    return bool(
+        getattr(subscription, "is_trial", False)
+        and subscription.trial_end
+        and subscription.trial_end > timezone.now()
+    )
+
+
+def trial_activation_fields(user, request):
+    """
+    The extra arguments for the sync queued by `user`'s first activation:
+    when it happened, and the browser it came from. Empty unless they are a
+    teacher with an active free trial. Never raises: marketing data must not
+    block an activation.
+    """
+    try:
+        if user.user_type != UserTypes.TEACHER or not _has_active_trial(user):
+            return {}
+        activated_at = user.email_verified_at.astimezone(dt_timezone.utc)
+        fields = {"trial_activated_at": activated_at.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        # The header is whatever the client sent: printable text only, capped.
+        agent = request.META.get("HTTP_USER_AGENT", "")
+        agent = "".join(char for char in agent if char.isprintable()).strip()
+        if agent:
+            fields["meta_client_user_agent"] = agent[:MAX_USER_AGENT_LENGTH]
+        return fields
+    except Exception:  # noqa: BLE001
+        logger.error(
+            "Could not build the MailerLite trial fields for user %s",
+            user.id,
+            exc_info=True,
+        )
+        return {}
 
 
 def queue_sync(user):
