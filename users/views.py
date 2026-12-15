@@ -87,6 +87,7 @@ from students.task_tracking import (
     normalize_processing_task_status,
 )
 from users.filters import UserEnrollmentFilter
+from users.mailerlite_service import trial_activation_fields
 from users.mixins import UserCacheMixin
 from users.models import (
     BetaWhitelist,
@@ -854,6 +855,7 @@ returns a JWT pair, so the user is signed in straight away.
         if user.activation_expires and timezone.now() > user.activation_expires:
             refuse("Activation link has expired.")
 
+        first_activation = user.email_verified_at is None
         user.email_verified_at = timezone.now()
         user.activation_token = None
         user.activation_expires = None
@@ -861,7 +863,10 @@ returns a JWT pair, so the user is signed in straight away.
         user.save()
         clear_verify_failures(email)
 
-        safe_delay(sync_user_to_mailerlite, str(user.id))
+        trial_fields = (
+            trial_activation_fields(user, request) if first_activation else {}
+        )
+        safe_delay(sync_user_to_mailerlite, str(user.id), **trial_fields)
 
         user_data = CustomUserSerializer(user).data
 
@@ -1864,6 +1869,7 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
             if not id_info.get("email_verified"):
                 raise ParseError("Google has not verified your email")
 
+            activated = first_activation = False
             with transaction.atomic():
                 # Lowercased to match how every other path stores and looks up
                 # emails (CustomUserSerializer.validate_email). Without it, a
@@ -1916,8 +1922,7 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
                         user.is_active = True
                         user.set_unusable_password()
                         user.save(update_fields=["password", "is_active"])
-
-                        safe_delay(sync_user_to_mailerlite, str(user.id))
+                        activated = first_activation = True
                     else:
                         # A Google account on a business domain lands here:
                         # signing in with Google creates an individual TEACHER
@@ -1961,6 +1966,7 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
 
                     resurrected_fields = []
                     if user.email_verified_at is None:
+                        first_activation = True
                         user.email_verified_at = timezone.now()
                         resurrected_fields.append("email_verified_at")
                     if not user.is_active:
@@ -1984,7 +1990,7 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
                         # Only now does this account become a real, usable
                         # one, so this is the first point it should reach
                         # the mailing list (queue_sync no-ops on inactive).
-                        safe_delay(sync_user_to_mailerlite, str(user.id))
+                        activated = True
 
                         # Finishing registration is what promotes a
                         # teacher's invitation from PENDING to ENROLLED,
@@ -2030,6 +2036,13 @@ Need help? Contact us at {settings.SUPPORT_EMAIL}
                         **({"refresh_token": refresh_token} if refresh_token else {}),
                     },
                 )
+
+            # After the commit, or a fast worker would not find the user.
+            if activated:
+                trial_fields = (
+                    trial_activation_fields(user, request) if first_activation else {}
+                )
+                safe_delay(sync_user_to_mailerlite, str(user.id), **trial_fields)
 
             # A Google sign-in is a sign-in too (has_signed_in), and it mints
             # tokens here rather than through the login serializer.
