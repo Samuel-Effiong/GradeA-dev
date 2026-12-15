@@ -169,6 +169,12 @@ RAW_FEEDBACK_READERS = {
         "needs_queue",
     ): "internal: reads the hand-edit marker to decide the review queue; "
     "returns true or false, and flagged_for_review uses it for teachers only",
+    (
+        "students/score_mismatch.py",
+        "numbers",
+    ): "internal: the total and the question scores' sum, which update-grade "
+    "compares before and after its save to tell whether a score changed; "
+    "sent to no one",
 }
 
 #: Rule 2. (file, class) -> who it serves.

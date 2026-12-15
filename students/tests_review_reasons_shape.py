@@ -365,9 +365,9 @@ class ThroughTheRoutesTest(ShapeTestCase, Base):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         return plain(response.data)
 
-    def override(self, submission):
+    def override(self, submission, score=7):
         return self.call(
-            "patch", "student-submission-update-grade", submission, {"score": 7}
+            "patch", "student-submission-update-grade", submission, {"score": score}
         )
 
     def confirm(self, submission):
@@ -417,6 +417,21 @@ class ThroughTheRoutesTest(ShapeTestCase, Base):
     def test_update_grade(self):
         for kind, submission in self.papers():
             self.read(submission)  # cached before the change
+            if kind == "score_mismatch":
+                # A total that still differs stays in the queue (owner,
+                # 2026-12-15): made the questions' sum (4 + 2), nothing is
+                # left to send, and the record is kept.
+                reply = self.override(submission, 6)
+                for route, sent in {"reply": reply, **self.read(submission)}.items():
+                    with self.subTest(kind, route=route):
+                        self.assertIs(sent["needs_review"], False)
+                        self.assertIsNone(sent["review_reasons"])
+                submission.refresh_from_db()
+                self.assertEqual(
+                    [r.get("type") or r["resolved"] for r in submission.review_reasons],
+                    [kind, "overridden"],
+                )
+                continue
             reply = self.override(submission)
             self.assert_resolved(kind, submission, reply, ["overridden"])
 

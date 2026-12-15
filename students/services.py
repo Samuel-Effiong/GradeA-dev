@@ -1038,8 +1038,9 @@ def _populate_and_save_grade(
     # Source 6 (owner, 2026-12-13): the total doesn't match the sum of the
     # question scores. The pipeline adds them up itself, so this is never
     # expected here.
-    if score_mismatch.needs_queue(submission):
-        reasons.append(score_mismatch.reason_for(submission))
+    mismatch = score_mismatch.reason_for(submission)
+    if mismatch is not None:
+        reasons.append(mismatch)
 
     if reasons:
         submission.needs_review = True

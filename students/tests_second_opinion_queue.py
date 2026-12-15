@@ -292,11 +292,13 @@ class SecondOpinionQueueTest(APITestCase):
         self._flag_missing_answer()
         self.client.force_authenticate(user=self.teacher)
 
+        # The one question's score (15): a total that doesn't match it stays
+        # in the queue (owner, 2026-12-15).
         response = self.client.patch(
             reverse(
                 "student-submission-update-grade", kwargs={"pk": self.submission.pk}
             ),
-            data={"score": 10},
+            data={"score": 15},
             format="json",
         )
 
@@ -309,7 +311,7 @@ class SecondOpinionQueueTest(APITestCase):
                 for entry in self.submission.review_reasons
             )
         )
-        self.assertEqual(float(self.submission.score), 10.0)
+        self.assertEqual(float(self.submission.score), 15.0)
 
     # ── Severity (triage) ─────────────────────────────────────────────
 

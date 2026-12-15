@@ -230,6 +230,34 @@ def review_reasons_for_teacher(row):
     return teacher_review_reasons(reasons if found is None else [*reasons, found])
 
 
+def open_reasons(reasons):
+    """The stored reasons after a teacher's last resolution: the ones no
+    teacher has dealt with yet."""
+    if not isinstance(reasons, list):
+        return []
+    last = max(
+        (
+            index
+            for index, reason in enumerate(reasons)
+            if isinstance(reason, dict) and "resolved" in reason
+        ),
+        default=-1,
+    )
+    return reasons[last + 1 :]
+
+
+def queued_only_for_score_mismatch(reasons):
+    """True when the only reason open is a score_mismatch (owner,
+    2026-12-15): the paper is back in the queue for its numbers alone, which
+    a student is never told about."""
+    kinds = {
+        reason.get("type")
+        for reason in open_reasons(reasons)
+        if isinstance(reason, dict) and reason.get("type")
+    }
+    return kinds == {SCORE_MISMATCH}
+
+
 def answers_unreadable(reasons):
     """Some or all of the stored answers could not be read (H-165): a
     question-level problem, or the whole paper's, and either one puts the

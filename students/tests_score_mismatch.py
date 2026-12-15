@@ -2,9 +2,10 @@
 A paper whose total score doesn't match the sum of its question scores is
 flagged to its teacher (owner, 2026-12-13).
 
-- The teacher changed the total themselves: the flag is shown, the paper is
-  not put in "Needs review".
-- Any other mismatch: the flag is shown and the paper is in "Needs review".
+- Any mismatch: the flag is shown and the paper is in "Needs review", the
+  teacher's own total edit included (owner, 2026-12-15; see
+  students/tests_score_mismatch_teacher_flag.py). Until then a teacher's
+  edit was flagged and kept out of the queue: migration 0051's rule.
 - The flag goes away once the numbers match. A student is sent none of it.
 
 Run with:
@@ -281,14 +282,15 @@ class MismatchBase(Base):
 class OnThePagesTest(MismatchBase):
     tag = "sm-p"
 
-    def test_a_total_only_edit_is_flagged_and_not_queued(self):
+    def test_a_total_only_edit_is_flagged_and_queued(self):
+        """Owner, 2026-12-15: was kept out of the queue."""
         submission = self.paper(score=15)
         self.assert_not_flagged(submission)
         reply = self.edit(submission, score=18)
         self.assertIsNotNone(self.flag(reply))
-        self.assertIs(reply["needs_review"], False)
-        self.assertIsNone(submission.review_reasons)
-        self.assert_flagged(submission, queued=False)
+        self.assertIs(reply["needs_review"], True)
+        self.assertEqual([r["type"] for r in submission.review_reasons], [KIND])
+        self.assert_flagged(submission, queued=True)
         self.assert_student_told_nothing(submission)
 
     def test_it_goes_when_the_questions_are_made_to_match(self):
@@ -305,7 +307,7 @@ class OnThePagesTest(MismatchBase):
         self.assertIsNone(self.flag(self.edit(submission, score=15)))
         self.assert_not_flagged(submission)
 
-    def test_an_old_total_edit_is_flagged_and_not_queued(self):
+    def test_an_old_total_edit_is_flagged_and_queued_only_by_0052(self):
         submission = self.paper(ai_score=15, was_regraded=True)
         self.assert_flagged(submission, queued=False)
 
