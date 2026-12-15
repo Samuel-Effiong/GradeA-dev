@@ -1800,7 +1800,11 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
         with the finished task's result. It is true when one of this student's grades
         in this course changed after the summary was written: the AI graded or
         re-graded a submission, or a teacher changed a grade by hand. A teacher's own
-        grade change does not regenerate the summary; send `?refresh=true` to do so.
+        grade change does not regenerate the summary at once; send `?refresh=true` to
+        do so. Once a day, a summary that is out of date and was written 24 hours ago
+        or more is written again by itself, charged to the course's teacher as a
+        refresh is; it is skipped while the teacher can't use AI. A first summary is
+        never written by itself.
         """,
         parameters=[
             OpenApiParameter(

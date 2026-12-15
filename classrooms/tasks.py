@@ -152,6 +152,31 @@ def student_summary_async(
         raise
 
 
+@shared_task(bind=True, max_retries=0)
+@single_instance(max_hold=beat_locks.DAILY)
+def refresh_out_of_date_summaries(self):
+    """Daily (owner, 2026-12-15): queue a refresh of each AI student summary
+    that is out of date and was written 24 hours ago or more, paid by the
+    course's teacher (classrooms/summary_refresh.py). Counts only."""
+    from classrooms import summary_refresh
+
+    counts = summary_refresh.run()
+    return (
+        f"summary refresh: due {counts['due']}, queued {counts['queued']}, "
+        f"teacher can't use AI {counts['teacher_cannot_use_ai']}, "
+        f"left for tomorrow {counts['left_for_tomorrow']}"
+    )
+
+
+@shared_task(max_retries=0)
+def refresh_out_of_date_summary(enrollment_id):
+    """One summary of the daily refresh. Not retried: tomorrow's run asks
+    again."""
+    from classrooms import summary_refresh
+
+    return summary_refresh.refresh_one(enrollment_id)
+
+
 @shared_task
 def recalculate_missing_work(assignment_id):
     """Epic E2 (SM ruling 2026-11-18): the assignment's due date has passed,

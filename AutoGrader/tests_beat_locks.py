@@ -441,7 +441,8 @@ class RealTaskSkipTests(TestCase):
         # upload quote purge and the stuck-measure sweep (upload quote).
         # 26: the overage price detector (D10, owner 2026-11-30).
         # 27: the sweep of typed creates that stopped (owner 2026-12-13).
-        self.assertEqual(len(beta_guarded), 27)
+        # 28: the daily refresh of out-of-date summaries (owner 2026-12-15).
+        self.assertEqual(len(beta_guarded), 28)
         for task, lock in guarded:
             with self.subTest(task):
                 assert lock is not None
