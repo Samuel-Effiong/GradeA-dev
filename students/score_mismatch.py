@@ -5,11 +5,14 @@ A paper whose total score doesn't match the sum of its question scores
 Always worked out from the row's own numbers, so it can't go stale: a stored
 entry only puts the paper in the teacher's review queue, and is never sent.
 
-- The teacher changed the total themselves: their page shows the flag; the
-  paper is not put in the queue.
-- Anything else: the flag, and the queue.
+Owner, 2026-12-15: the flag and the queue, whoever made the numbers differ,
+the teacher's own total-only edit included. Numbers that match clear it, and
+so does "Mark reviewed", until a save changes a score again and the numbers
+still differ. A student is told nothing. (Until then a teacher's own edit was
+flagged and kept out of the queue: `needs_queue`, which 0051 still uses.)
 
-No model imports: the migration that flags older papers (0051) imports this.
+No model imports: the migrations that flag older papers (0051, 0052) import
+this.
 `row` is a submission, or anything with its score, ai_score, feedback,
 was_regraded and graded_at.
 """
@@ -77,6 +80,12 @@ def _number(value):
     return int(value) if value == value.to_integral_value() else float(value)
 
 
+def numbers(row):
+    """(the total, the questions' sum) as they are, each None when it is not
+    a number: what a save compares to tell whether it changed a score."""
+    return _decimal(row.score), _questions_total(row.feedback)
+
+
 def reason_for(row):
     """The review reason of a row whose numbers don't match, else None."""
     found = _mismatch(row)
@@ -91,7 +100,8 @@ def reason_for(row):
 
 
 def needs_queue(row):
-    """True when the numbers don't match and no teacher made them differ."""
+    """The rule of 2026-12-13, kept for migration 0051 only: True when the
+    numbers don't match and no teacher made them differ."""
     found = _mismatch(row)
     if found is None:
         return False

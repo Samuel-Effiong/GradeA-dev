@@ -93,6 +93,7 @@ from users.mixins import UserCacheMixin
 from users.models import CustomUser, UserTypes
 from users.permissions import HasCreditBalance
 
+from . import score_mismatch
 from .exceptions import (
     STUDENT_UPLOAD_NOT_PROCESSED,
     SubmissionAlreadyGradedError,
@@ -125,6 +126,7 @@ from .question_scores_docs import (
     refresh_feedback_responses,
     update_grade_responses,
 )
+from .review_state import open_reasons, review_state
 from .serializers import (
     StudentSubmissionDetailSerializer,
     StudentSubmissionDetailStudentVersionSerializer,
@@ -1295,6 +1297,9 @@ class StudentSubmissionViewSet(
                     )
                 )
 
+            # Whether this save changes a score (owner, 2026-12-15): only
+            # then does a mismatch a teacher marked reviewed come back.
+            numbers_before = score_mismatch.numbers(submission)
             now = timezone.now()
             if has_question_scores:
                 # Per-question scores (owner, 2026-12-02): checked as a whole
@@ -1367,6 +1372,15 @@ class StudentSubmissionViewSet(
             # A manual override IS the teacher's resolution of any pending
             # review — clear the queue flag and record
             # how it was resolved (labeled data for the eval loop).
+            # Owner, 2026-12-15: except a total that still doesn't match its
+            # questions, which stays in the queue, on its own, until the
+            # numbers match or the teacher marks it reviewed. Saving the
+            # same numbers again doesn't bring back one already reviewed.
+            mismatch = score_mismatch.reason_for(submission)
+            stays = mismatch is not None and (
+                submission.needs_review
+                or score_mismatch.numbers(submission) != numbers_before
+            )
             if submission.needs_review:
                 submission.review_reasons = (submission.review_reasons or []) + [
                     {
@@ -1375,7 +1389,15 @@ class StudentSubmissionViewSet(
                         "at": timezone.now().isoformat(),
                     }
                 ]
-            submission.needs_review = False
+            if stays:
+                submission.review_reasons = [
+                    *(submission.review_reasons or []),
+                    mismatch,
+                ]
+                submission.review_severity, submission.review_tier = review_state(
+                    open_reasons(submission.review_reasons)
+                )
+            submission.needs_review = stays
 
             # The stored answer document prints the score in its header, and a
             # released student reads the stored document: rebuild it from the
@@ -1426,6 +1448,8 @@ class StudentSubmissionViewSet(
                 "regraded_at",
                 "needs_review",
                 "review_reasons",
+                "review_severity",
+                "review_tier",
                 "raw_input",
                 "formatted_grade",
             ]

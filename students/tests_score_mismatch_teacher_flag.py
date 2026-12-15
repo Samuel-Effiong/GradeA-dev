@@ -11,6 +11,7 @@ Run with:
 
 import copy
 import importlib
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,11 +19,12 @@ from unittest.mock import patch
 from django.apps import apps as django_apps
 from django.core import mail
 from django.db import connection
+from django.utils import timezone
 
 from ai_processor.extraction_flags import OFF_TOPIC
 from audit.models import AuditEvent
 from students.models import StudentSubmission
-from students.review_state import review_state
+from students.review_state import open_reasons, review_state
 from students.tests_h242_submission_flags import CLEAN, answer
 from students.tests_post_grading_submission_lock import VALID_GRADE
 from students.tests_review_flags import QUESTION_KIND_REPLIES
@@ -34,6 +36,7 @@ OTHER = {"type": "ai_reply_corrected"}
 FLAGGED_REPLY = dict(
     CLEAN, answers=[answer(1, html="4"), QUESTION_KIND_REPLIES[OFF_TOPIC]]
 )
+LATER = (timezone.now() + timedelta(days=1)).isoformat()
 COLUMNS = ("needs_review", "review_reasons", "review_severity", "review_tier")
 
 
@@ -81,8 +84,58 @@ class TheTeachersEditTest(Base):
         self.edit(submission, score=18)
         reply = self.edit(submission, score=19)
         self.assertIs(reply["needs_review"], True)
-        self.assertEqual(len(entries(submission.review_reasons)), 1)
+        open_ones = open_reasons(submission.review_reasons)
+        self.assertEqual([r.get("type") for r in open_ones], [KIND])
+        self.assertEqual(submission.review_tier, "moderate")
         self.assert_flagged(submission, queued=True, total=19)
+
+    def test_an_edit_leaves_other_reasons_resolved_and_keeps_the_mismatch(self):
+        submission = self.paper(
+            score=15,
+            needs_review=True,
+            review_reasons=[{"type": "answers_unreadable", "left_out": "all"}],
+            review_severity=1.0,
+            review_tier="critical",
+        )
+        self.edit(submission, score=18)
+        self.assertTrue(submission.needs_review)
+        self.assertEqual(
+            [r.get("resolved") or r.get("type") for r in submission.review_reasons],
+            ["answers_unreadable", "overridden", KIND],
+        )
+        self.assertEqual(submission.review_tier, "moderate")
+        self.assert_flagged(submission, queued=True)
+
+    def test_mark_reviewed_clears_it_until_a_score_changes(self):
+        submission = self.paper(score=15)
+        self.edit(submission, score=18)
+        reply = self.confirm(submission)
+        self.assertIs(reply["needs_review"], False)
+        self.assertIs(reply["flagged_for_review"], False)
+        self.assertEqual(submission.review_reasons[-1]["resolved"], "confirmed")
+        # The message is still there for the teacher to read.
+        self.assert_flagged(submission, queued=False)
+
+        # The same numbers saved again, or only read: still cleared.
+        self.edit(submission, score=18)
+        self.assertFalse(submission.needs_review)
+        self.assert_flagged(submission, queued=False)
+
+        # A changed total that still differs: back in the queue.
+        reply = self.edit(submission, score=19)
+        self.assertIs(reply["needs_review"], True)
+        self.assert_flagged(submission, queued=True, total=19)
+        self.assert_student_told_nothing(submission)
+
+    def test_a_regrade_that_does_not_add_up_flags_it_again(self):
+        submission = self.paper(score=15)
+        self.edit(submission, score=18)
+        self.confirm(submission)
+        StudentSubmission.objects.filter(pk=submission.pk).update(is_published=False)
+        submission.refresh_from_db()
+        submission = self.grade(submission, breakdown_grade(4, 3))
+        self.assertTrue(submission.needs_review)
+        self.assert_flagged(submission, queued=True, total=8, questions=7)
 
     def test_matching_numbers_clear_it_either_way(self):
         for name, fix in (
@@ -186,6 +239,8 @@ class MigrationTest(Base):
             ),  # already has the entry (0051's)
             self.paper(graded_at=None),
             self.paper(feedback="odd"),
+            # Marked reviewed after its last score change.
+            self.paper(review_reasons=[OTHER, {**CONFIRMED, "at": LATER}]),
             self.paper(review_reasons="odd"),
             self.paper(review_reasons={"odd": 1}),
         ]

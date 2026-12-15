@@ -42,8 +42,9 @@ REVIEW_REASONS_HELP = (
     "to show the teacher, and a `level`: `assignment` for the whole paper, "
     "`question` for one or more of its answers. The other keys depend on the "
     "type. A score_mismatch (the total is not the sum of the question scores) "
-    "has `total_score` and `questions_total`, and is sent with `needs_review` "
-    "false when the teacher changed the total. Always null for a student."
+    "has `total_score` and `questions_total`, and keeps `needs_review` true "
+    "whoever changed the numbers, until they match again. Always null for a "
+    "student."
 )
 
 
