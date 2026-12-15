@@ -57,7 +57,7 @@ STUDENT_EVALUATION_FIELDS = (
 )
 
 #: --- The formatted grade (the formatter's output; see
-#: ai_processor/GRADE_FORMATTER_2.txt for its sections) ---
+#: ai_processor/GRADE_FORMATTER_3.txt for its sections) ---
 #: The fields of its overall summary that a student is shown.
 STUDENT_FORMATTED_SUMMARY_FIELDS = (
     "score_statement",
@@ -76,7 +76,15 @@ STUDENT_FORMATTED_QUESTION_FIELDS = (
     "feedback_for_student",
     "strengths",
     "weaknesses",
+    # Its own areas for improvement (owner, 2026-12-15, 2A) and the
+    # student's answer, copied from the grading (point 5): the student is
+    # shown both in question_evaluations already.
+    "areas_for_improvement",
+    "student_answer",
 )
+#: The general block: the lines about no single question (owner,
+#: 2026-12-15, 3A). Two lists of sentences to the student.
+STUDENT_FORMATTED_GENERAL = "general_feedback"
 #: Of final_recommendations a student is shown this and nothing else. The
 #: prompt also asks for `for_teacher` (and tells the formatter to surface
 #: every review flag there) and `follow_up_actions`.
@@ -329,6 +337,12 @@ def student_safe_formatted_grade(stored):
             for item in breakdown
             if isinstance(item, dict)
         ]
+
+    general = formatted.get(STUDENT_FORMATTED_GENERAL)
+    if isinstance(general, dict):
+        safe[STUDENT_FORMATTED_GENERAL] = _copy_plain(
+            general, STUDENT_FORMATTED_LIST_SECTIONS
+        )
 
     recommendations = formatted.get("final_recommendations")
     if isinstance(recommendations, dict):

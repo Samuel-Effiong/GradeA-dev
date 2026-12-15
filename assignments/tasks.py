@@ -71,6 +71,7 @@ from students.models import (
     BatchUploadType,
     StudentSubmission,
 )
+from students.question_feedback import with_question_feedback
 from students.services import (
     GRADING_TASK_TIME_LIMIT_SECONDS,
     GRADING_WAIT_SECONDS,
@@ -1062,7 +1063,8 @@ def _reconcile_formatted_grade_numbers(formatted, submission):
     and this text is shown directly to students with no other cross-check.
     The overall score sentence is rebuilt deterministically from the stored
     columns, and each per-question max_score is overwritten from the stored
-    feedback JSON. Purely corrective: unexpected shapes are left untouched.
+    feedback JSON, and each question's student_answer copied from it.
+    Purely corrective: unexpected shapes are left untouched.
     """
     if not isinstance(formatted, dict):
         return formatted
@@ -1099,6 +1101,14 @@ def _reconcile_formatted_grade_numbers(formatted, submission):
             ev = authoritative.get(
                 ai_processor._question_number_key(item.get("question_number"))
             )
+            # The student's own answer beside the question's feedback, from
+            # the stored grading by question number, never from the AI's
+            # restatement (owner, 2026-12-15, point 5). No matching
+            # evaluation: no key, nothing guessed.
+            if ev and "student_answer" in ev:
+                item["student_answer"] = ev["student_answer"]
+            else:
+                item.pop("student_answer", None)
             if not ev:
                 continue
             if "max_points" in ev:
@@ -1131,11 +1141,15 @@ def format_grade(self, submission_id, prompt, processing_task_id=None):
             processing_task_id=metered_task_id(processing_task_id),
             reason="formatted feedback failed",
         ):
-            formatted_grade = ai_processor.formatted_grade(
-                submission.student,
-                prompt,
-                assignment_model=submission.assignment,
-                processing_task_id=processing_task_id,
+            # Each question's own strengths and areas for improvement, and
+            # the old top-level lists rebuilt from them (owner, 2026-12-15).
+            formatted_grade = with_question_feedback(
+                ai_processor.formatted_grade(
+                    submission.student,
+                    prompt,
+                    assignment_model=submission.assignment,
+                    processing_task_id=processing_task_id,
+                )
             )
 
             self.update_state(state="PROGRESS", meta={"step": "Saving formatted grade"})
@@ -1461,11 +1475,15 @@ def formatted_grade_async(
             processing_task_id=metered_task_id(processing_task_id),
             reason="formatted feedback failed",
         ):
-            formatted_grade = ai_processor.formatted_grade(
-                submission.student,
-                user_prompt,
-                assignment_model=submission.assignment,
-                processing_task_id=processing_task_id,
+            # Each question's own strengths and areas for improvement, and
+            # the old top-level lists rebuilt from them (owner, 2026-12-15).
+            formatted_grade = with_question_feedback(
+                ai_processor.formatted_grade(
+                    submission.student,
+                    user_prompt,
+                    assignment_model=submission.assignment,
+                    processing_task_id=processing_task_id,
+                )
             )
             with cancellable_final_save(processing_task_id):
                 # The prompt was built from the grading result as it was when

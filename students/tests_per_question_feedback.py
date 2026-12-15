@@ -201,9 +201,12 @@ class TheTaskSavesTheNewShapeTest(ManualGradeBase):
     def run_task(self, reply, stamp=None):
         from assignments.tasks import format_grade, formatted_grade_async
 
-        with patch(FORMATTER, return_value=reply):
+        with (
+            patch(FORMATTER, return_value=reply),
+            patch.object(format_grade, "update_state"),
+        ):
             if stamp == "format_grade":
-                return format_grade.run(str(self.submission.pk), "a prompt")
+                return format_grade(str(self.submission.pk), "a prompt")
             return formatted_grade_async(
                 str(self.submission.pk), "a prompt", result_stamp=stamp
             )
