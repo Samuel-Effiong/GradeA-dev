@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 from celery.exceptions import Retry
+from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.test import override_settings
@@ -34,13 +35,21 @@ BROWSER = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
-KEYS = {"trial_activated_at", "meta_client_user_agent"}
+#: The address Railway's edge saw, and one the caller put in front of it.
+EDGE_SEEN = "81.2.69.160"
+FORGED = "1.2.3.4"
+#: X-Forwarded-For as it arrives: the caller's own part, the address the
+#: edge observed, then the proxy behind it (NUM_PROXIES = 2 counts from the
+#: right, as the throttles do).
+CHAIN = f"{FORGED}, {EDGE_SEEN}, 10.0.0.7"
+KEYS = {"trial_activated_at", "meta_client_user_agent", "meta_client_ip"}
 EMAIL = "trial.teacher@gmail.com"
 
 
 @override_settings(
     CACHES=LOCMEM,
     USE_BETA_PLAN_ON_SIGNUP=False,
+    REST_FRAMEWORK={**settings.REST_FRAMEWORK, "NUM_PROXIES": 2},
     MAILERLITE_API_KEY="test-key",  # pragma: allowlist secret
 )
 class Base(APITransactionTestCase):
@@ -91,6 +100,7 @@ class Base(APITransactionTestCase):
         )
 
     def verify(self, email=EMAIL, **headers):
+        headers.setdefault("HTTP_X_FORWARDED_FOR", CHAIN)
         return APIClient().post(
             reverse("auth-verify"),
             {"email": email, "token": "123456"},
@@ -99,6 +109,7 @@ class Base(APITransactionTestCase):
         )
 
     def google(self, email=EMAIL, **headers):
+        headers.setdefault("HTTP_X_FORWARDED_FOR", CHAIN)
         with (
             patch("requests.post") as post,
             patch("users.views.id_token.verify_oauth2_token") as check,
@@ -132,7 +143,7 @@ class Base(APITransactionTestCase):
         self.assertEqual(self.committed, [True], "queued before the commit")
         return args, kwargs
 
-    def check_both_fields(self, agent=BROWSER):
+    def check_both_fields(self, agent=BROWSER, ip=EDGE_SEEN):
         user = CustomUser.objects.get(email=EMAIL)
         assert user.email_verified_at is not None
         at = user.email_verified_at.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -140,7 +151,11 @@ class Base(APITransactionTestCase):
             self.one_sync(),
             (
                 (str(user.id),),
-                {"trial_activated_at": at, "meta_client_user_agent": agent},
+                {
+                    "trial_activated_at": at,
+                    "meta_client_user_agent": agent,
+                    "meta_client_ip": ip,
+                },
             ),
         )
 
@@ -168,7 +183,9 @@ class AFirstActivation(Base):
                 CustomUser.objects.filter(email=EMAIL).delete()
                 self.pending()
                 self.ok(self.verify(**headers))
-                self.assertEqual(set(self.one_sync()[1]), {"trial_activated_at"})
+                self.assertEqual(
+                    set(self.one_sync()[1]), {"trial_activated_at", "meta_client_ip"}
+                )
 
     def test_the_user_agent_is_cleaned_and_capped(self):
         self.pending()
@@ -176,6 +193,58 @@ class AFirstActivation(Base):
         sent = self.one_sync()[1]["meta_client_user_agent"]
         self.assertTrue(sent.startswith("Mozilla xxx"), sent[:20])
         self.assertEqual(len(sent), 512)
+
+    def test_the_address_is_the_one_the_edge_saw(self):
+        """The caller's own part of X-Forwarded-For is never sent."""
+        for route in (self.verify, self.google):
+            with self.subTest(route.__name__):
+                self.queued.clear()
+                self.committed.clear()
+                CustomUser.objects.filter(email=EMAIL).delete()
+                if route == self.verify:
+                    self.pending()
+                self.ok(route(HTTP_USER_AGENT=BROWSER))
+                sent = self.one_sync()[1]
+                self.assertEqual(sent["meta_client_ip"], EDGE_SEEN)
+                self.assertNotIn(FORGED, str(sent))
+
+    def test_an_ipv6_address_is_sent_as_it_is(self):
+        self.pending()
+        ipv6 = "2a00:1450:4009:81f::200e"
+        self.ok(
+            self.verify(
+                HTTP_USER_AGENT=BROWSER,
+                HTTP_X_FORWARDED_FOR=f"{FORGED}, {ipv6}, 10.0.0.7",
+            )
+        )
+        self.assertEqual(self.one_sync()[1]["meta_client_ip"], ipv6)
+
+    def test_no_usable_address_leaves_that_key_out(self):
+        for name, chain in (
+            ("not an address", f"{FORGED}, not-an-ip, 10.0.0.7"),
+            ("empty", f"{FORGED}, , 10.0.0.7"),
+            ("a private one", f"{FORGED}, 192.168.1.20, 10.0.0.7"),
+            ("loopback, no header at all", None),
+        ):
+            with self.subTest(name):
+                self.queued.clear()
+                self.committed.clear()
+                CustomUser.objects.filter(email=EMAIL).delete()
+                self.pending()
+                headers = {"HTTP_USER_AGENT": BROWSER}
+                if chain is None:
+                    self.ok(self._verify_without_forwarding(**headers))
+                else:
+                    self.ok(self.verify(HTTP_X_FORWARDED_FOR=chain, **headers))
+                self.assertNotIn("meta_client_ip", self.one_sync()[1])
+
+    def _verify_without_forwarding(self, **headers):
+        return APIClient().post(
+            reverse("auth-verify"),
+            {"email": EMAIL, "token": "123456"},
+            format="json",
+            **headers,
+        )
 
     def test_a_fault_in_the_lookup_never_blocks_the_activation(self):
         self.pending()
@@ -189,6 +258,20 @@ class AFirstActivation(Base):
             self.ok(self.verify(HTTP_USER_AGENT=BROWSER))
         self.assertEqual(self.one_sync()[1], {})
         self.assertNotIn(BROWSER, "".join(logs.output))
+        self.assertNotIn(EDGE_SEEN, "".join(logs.output))
+
+    def test_a_fault_reading_the_address_never_blocks_the_activation(self):
+        self.pending()
+        with (
+            patch(
+                "users.mailerlite_service._client_ip",
+                side_effect=RuntimeError("boom"),
+            ),
+            self.assertLogs("users.mailerlite_service", "ERROR") as logs,
+        ):
+            self.ok(self.verify(HTTP_USER_AGENT=BROWSER))
+        self.assertEqual(self.one_sync()[1], {})
+        self.assertNotIn(EDGE_SEEN, "".join(logs.output))
 
 
 class WhoNeverGetsThem(Base):
@@ -263,6 +346,7 @@ class TheTask(Base):
     FIELDS = {
         "trial_activated_at": "2026-12-14T15:30:00Z",
         "meta_client_user_agent": BROWSER,
+        "meta_client_ip": EDGE_SEEN,
     }
 
     def setUp(self):

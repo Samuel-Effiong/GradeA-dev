@@ -5,8 +5,8 @@ Syncs activated users to MailerLite, segmented into one group per
 user_type (Teacher / Student / School Admin), populating the
 subscription_type, subscription_tier, and subscription_active custom
 fields. A teacher's first activation with a free trial also writes
-trial_activated_at and meta_client_user_agent, once, which marketing
-forwards to Meta (see trial_activation_fields).
+trial_activated_at, meta_client_user_agent and meta_client_ip, once, which
+marketing forwards to Meta (see trial_activation_fields).
 
 Never raises - a MailerLite outage or missing API key must not break
 signup/activation. Callers should invoke this via the
@@ -14,12 +14,14 @@ signup/activation. Callers should invoke this via the
 inline, so the HTTP call never blocks the request/response cycle.
 """
 
+import ipaddress
 import logging
 from datetime import timezone as dt_timezone
 
 import requests
 from django.conf import settings
 from django.utils import timezone
+from rest_framework.throttling import BaseThrottle
 
 from AutoGrader.dispatch import safe_delay
 from users.models import UserTypes
@@ -46,7 +48,12 @@ class MailerLiteService:
         return getattr(settings, setting_name, "") or None
 
     @staticmethod
-    def _build_payload(user, trial_activated_at=None, meta_client_user_agent=None):
+    def _build_payload(
+        user,
+        trial_activated_at=None,
+        meta_client_user_agent=None,
+        meta_client_ip=None,
+    ):
         subscription = user.get_active_subscription()
         plan_tier = getattr(getattr(subscription, "plan", None), "tier", None)
 
@@ -65,6 +72,8 @@ class MailerLiteService:
             fields["trial_activated_at"] = trial_activated_at
         if meta_client_user_agent:
             fields["meta_client_user_agent"] = meta_client_user_agent
+        if meta_client_ip:
+            fields["meta_client_ip"] = meta_client_ip
 
         payload = {"email": user.email, "fields": fields}
 
@@ -95,7 +104,12 @@ class MailerLiteService:
         return None
 
     @staticmethod
-    def sync_user(user, trial_activated_at=None, meta_client_user_agent=None):
+    def sync_user(
+        user,
+        trial_activated_at=None,
+        meta_client_user_agent=None,
+        meta_client_ip=None,
+    ):
         """
         Upserts `user` as a MailerLite subscriber, tagged with a group
         matching their user_type.
@@ -119,7 +133,7 @@ class MailerLiteService:
             return None
 
         payload = MailerLiteService._build_payload(
-            user, trial_activated_at, meta_client_user_agent
+            user, trial_activated_at, meta_client_user_agent, meta_client_ip
         )
 
         try:
@@ -150,10 +164,25 @@ def _has_active_trial(user):
     )
 
 
+def _client_ip(request):
+    """The address Railway's edge observed, as the throttles read it
+    (BaseThrottle.get_ident with NUM_PROXIES, counting from the right of
+    X-Forwarded-For, which the caller cannot forge), or None when it is not
+    a public IPv4 or IPv6 address: an internal or loopback one is not the
+    teacher's."""
+    found = BaseThrottle().get_ident(request)
+    try:
+        address = ipaddress.ip_address((found or "").strip())
+    except ValueError:
+        return None
+    return str(address) if address.is_global else None
+
+
 def trial_activation_fields(user, request):
     """
     The extra arguments for the sync queued by `user`'s first activation:
-    when it happened, and the browser it came from. Empty unless they are a
+    when it happened, and the browser and address it came from. Empty unless
+    they are a
     teacher with an active free trial. Never raises: marketing data must not
     block an activation.
     """
@@ -167,6 +196,9 @@ def trial_activation_fields(user, request):
         agent = "".join(char for char in agent if char.isprintable()).strip()
         if agent:
             fields["meta_client_user_agent"] = agent[:MAX_USER_AGENT_LENGTH]
+        ip = _client_ip(request)
+        if ip:
+            fields["meta_client_ip"] = ip
         return fields
     except Exception:  # noqa: BLE001
         logger.error(
