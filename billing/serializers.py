@@ -12,7 +12,7 @@ from rest_framework import serializers
 from AutoGrader.error_messages import describe_user_error
 from users.models import CustomUser, UserTypes
 
-from . import cancel_charge
+from . import cancel_charge, feature_adoption
 from .credit_units import display_credits
 from .license_service import LicenseRequestError, LicenseSubscriptionService
 from .models import (
@@ -1855,6 +1855,146 @@ class BetaFeatureMixSerializer(serializers.Serializer):
     total_analytics_views = serializers.IntegerField()
     views_per_user = serializers.FloatField()
     primary_driver = serializers.CharField()
+
+
+# --- Feature adoption (owner GO 2026-12-16; billing/feature_adoption.py) ---
+
+
+class FeatureAdoptionQuerySerializer(serializers.Serializer):
+    """The query of GET beta-chart/feature-adoption/. All optional."""
+
+    start_date = serializers.DateField(
+        required=False,
+        help_text="First UTC day of the window (YYYY-MM-DD). Default: 59 days "
+        "before end_date.",
+    )
+    end_date = serializers.DateField(
+        required=False,
+        help_text="Last UTC day of the window (YYYY-MM-DD), not after today. "
+        "Default: today, or 59 days after start_date if only that is given "
+        "(not past today).",
+    )
+    plan = serializers.ChoiceField(
+        choices=feature_adoption.PLAN_VALUES,
+        required=False,
+        help_text="Only teachers whose CURRENT plan is this: trial, standard, "
+        "pro, power, custom or license.",
+    )
+
+    def validate(self, attrs):
+        now_day = feature_adoption.today()
+        end = attrs.get("end_date")
+        if end is not None and end > now_day:
+            raise serializers.ValidationError(
+                {"end_date": "end_date can't be after today (UTC)."}
+            )
+        window = feature_adoption.window_for(attrs.get("start_date"), end, now_day)
+        if window.start > window.end:
+            raise serializers.ValidationError(
+                {"start_date": "start_date must be on or before end_date."}
+            )
+        attrs["window"] = window
+        return attrs
+
+
+class AdoptionWindowSerializer(serializers.Serializer):
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    days = serializers.IntegerField()
+
+
+class AdoptionFiltersSerializer(serializers.Serializer):
+    plan = serializers.CharField(allow_null=True)
+
+
+class AdoptionBasisSerializer(serializers.Serializer):
+    active = serializers.ChoiceField(
+        choices=[feature_adoption.ACTIVE_EXACT, feature_adoption.ACTIVE_ACCESS_ONLY],
+        help_text="How 'active' was measured: sign_in_or_activity (a sign-in "
+        "or any use of the app in the window), or access_only (the window "
+        "starts before the first activity record; every teacher with access "
+        "counts).",
+    )
+    plan = serializers.ChoiceField(
+        choices=[
+            feature_adoption.PLAN_CURRENT,
+            feature_adoption.PLAN_REBUILT,
+            feature_adoption.PLAN_BEFORE_HISTORY,
+        ],
+        help_text="How the plan at the end of the window was found: current "
+        "(the window ends today), rebuilt (individual plans and trials from "
+        "their history, school licenses from the current allocation) or "
+        "rebuilt_before_history (as rebuilt, from before subscription history "
+        "was exact).",
+    )
+    activity_from = serializers.DateField(allow_null=True)
+    sign_in_days_from = serializers.DateField(allow_null=True)
+
+
+class AdoptionRateSerializer(serializers.Serializer):
+    percent = serializers.FloatField(allow_null=True)
+    teachers_using_ai = serializers.IntegerField()
+    active_teachers = serializers.IntegerField()
+
+
+class AdoptionActionsSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+
+
+class AdoptionFeatureNameSerializer(serializers.Serializer):
+    feature = serializers.CharField()
+    label = serializers.CharField()
+
+
+class AdoptionTopFeatureSerializer(serializers.Serializer):
+    feature = serializers.CharField(allow_null=True)
+    label = serializers.CharField(allow_null=True)
+    teachers = serializers.IntegerField()
+    tied_with = AdoptionFeatureNameSerializer(many=True)
+
+
+class AdoptionAverageSerializer(serializers.Serializer):
+    average = serializers.FloatField(allow_null=True)
+    teachers_using_ai = serializers.IntegerField()
+
+
+class AdoptionCardsSerializer(serializers.Serializer):
+    ai_usage_rate = AdoptionRateSerializer()
+    ai_actions = AdoptionActionsSerializer()
+    top_feature = AdoptionTopFeatureSerializer()
+    avg_features_per_teacher = AdoptionAverageSerializer()
+
+
+class AdoptionFeatureMixSerializer(serializers.Serializer):
+    grading_percent = serializers.FloatField()
+    creation_percent = serializers.FloatField()
+    feedback_percent = serializers.FloatField()
+    other_percent = serializers.FloatField()
+    avg_credits_grading = serializers.FloatField()
+    avg_credits_creation = serializers.FloatField()
+    avg_credits_feedback = serializers.FloatField()
+    avg_credits_other = serializers.FloatField()
+    primary_driver = serializers.CharField()
+
+
+class AdoptionBarSerializer(serializers.Serializer):
+    feature = serializers.CharField()
+    label = serializers.CharField()
+    plan_gated = serializers.BooleanField()
+    teachers_used = serializers.IntegerField()
+    eligible_teachers = serializers.IntegerField()
+    percent = serializers.FloatField(allow_null=True)
+    actions = serializers.IntegerField()
+
+
+class FeatureAdoptionResponseSerializer(serializers.Serializer):
+    window = AdoptionWindowSerializer()
+    filters = AdoptionFiltersSerializer()
+    basis = AdoptionBasisSerializer()
+    active_teachers = serializers.IntegerField()
+    cards = AdoptionCardsSerializer()
+    feature_mix = AdoptionFeatureMixSerializer()
+    feature_adoption = AdoptionBarSerializer(many=True)
 
 
 class PeakUsageHourSerializer(serializers.Serializer):

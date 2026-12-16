@@ -12,6 +12,7 @@ import ast
 import importlib
 import pathlib
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from django.apps import apps
@@ -26,6 +27,7 @@ from billing.models import (
     CreditBucket,
     CreditBucketType,
     CreditUsageLog,
+    CreditWallet,
     LicenseBillingMethod,
     LicenseSubscription,
     PlanCategory,
@@ -135,9 +137,9 @@ class Base(Plans, AdminFixture):
         return user
 
     def teacher(self, tag=None):
-        user = super().teacher(tag)
-        from billing.models import CreditWallet
+        return self.with_wallet(super().teacher(tag))
 
+    def with_wallet(self, user):
         wallet, _ = CreditWallet.objects.get_or_create(user=user)
         bucket = CreditBucket.objects.create(
             wallet=wallet,
@@ -158,9 +160,31 @@ class Base(Plans, AdminFixture):
             timestamp=when
         )
 
-    def use(self, user, feature=GRADING, when=None, amount=2_000, **fields):
-        log = self.charge(user, amount, feature, **fields)
-        CreditUsageLog.objects.filter(pk=log.pk).update(created_at=when or days_ago(2))
+    def use(
+        self,
+        user,
+        feature=GRADING,
+        when=None,
+        amount=2_000,
+        refunded=False,
+        task_id="new",
+        no_user_id=False,
+    ):
+        """A usage row written at `when` (the log is append-only: its time
+        is set by writing it then)."""
+        with freeze_time(when or days_ago(2)):
+            log = CreditUsageLog.build(
+                wallet=user.r2_wallet,
+                bucket=user.r2_bucket,
+                amount=amount,
+                feature=feature,
+                task_id=str(uuid.uuid4()) if task_id == "new" else task_id,
+            )
+            if no_user_id:  # as rows written before the column existed
+                log.user_id, log.user_email = None, None
+            log.save()
+        if refunded:
+            CreditUsageLog.objects.filter(pk=log.pk).update(is_refunded=True)
         return log
 
     def gate(self, feature_key, *plans):
@@ -223,7 +247,7 @@ class TheWindowTest(Base):
             self.assertIn(field, self.refused(**params), params)
 
     def test_there_is_no_cap_on_the_length(self):
-        body = self.fetch(start_date="2020-01-01")
+        body = self.fetch(start_date="2020-01-01", end_date="2026-12-16")
         self.assertEqual(body["window"]["days"], 2542)
 
     def test_it_is_for_the_super_admin_only(self):
@@ -264,13 +288,9 @@ class TheCardsTest(Base):
         self.assertEqual(self.fetch()["cards"]["ai_actions"], {"total": 4})
 
     def test_card_2_counts_a_charge_over_two_buckets_once(self):
-        first = self.use(self.a, FEEDBACK, task_id="split-task")
-        second = self.use(self.a, FEEDBACK, task_id="split-task")
-        CreditUsageLog.objects.filter(pk=second.pk).update(
-            created_at=CreditUsageLog.objects.get(pk=first.pk).created_at
-        )
-        self.use(self.a, FEEDBACK, task_id="no-task")
-        CreditUsageLog.objects.filter(task_id="no-task").update(task_id=None)
+        self.use(self.a, FEEDBACK, task_id="split-task")  # two buckets,
+        self.use(self.a, FEEDBACK, task_id="split-task")  # one moment
+        self.use(self.a, FEEDBACK, task_id=None)
         self.use(self.a, FEEDBACK, task_id=None)
         self.assertEqual(self.fetch()["cards"]["ai_actions"]["total"], 4 + 3)
 
@@ -301,11 +321,10 @@ class TheCardsTest(Base):
         )
 
     def test_nothing_used_gives_nulls(self):
-        CreditUsageLog.objects.all().delete()
-        cards = self.fetch()["cards"]
+        cards = self.fetch(plan="power")["cards"]  # no Power teacher used AI
         self.assertIsNone(cards["top_feature"]["feature"])
         self.assertIsNone(cards["avg_features_per_teacher"]["average"])
-        self.assertEqual(cards["ai_usage_rate"]["percent"], 0.0)
+        self.assertIsNone(cards["ai_usage_rate"]["percent"])  # none active
 
     def test_what_is_not_counted(self):
         admin = CustomUser.objects.create_user(
@@ -314,19 +333,15 @@ class TheCardsTest(Base):
             user_type=UserTypes.SCHOOL_ADMIN,
             is_active=True,
         )
-        admin_wallet = self.teacher()  # a wallet, re-pointed at the admin
-        admin_wallet.r2_wallet.user = admin
-        admin_wallet.r2_wallet.save()
-        CustomUser.objects.filter(pk=admin_wallet.pk).delete()
+        self.use(self.with_wallet(admin))
         self.use(self.a, refunded=True)
         self.use(self.a, "manual_drain")
         self.use(self.a, when=days_ago(61))
-        self.use(self.a, when=NOW + timedelta(hours=1))  # not before today's end
+        self.use(self.a, when=NOW + timedelta(hours=1))  # later today: counted
         self.assertEqual(self.fetch()["cards"]["ai_actions"]["total"], 4 + 1)
 
     def test_a_row_with_no_user_id_counts_through_its_wallet(self):
-        log = self.use(self.c)
-        CreditUsageLog.objects.filter(pk=log.pk).update(user_id=None)
+        self.use(self.c, no_user_id=True)
         self.assertEqual(self.fetch()["cards"]["ai_usage_rate"]["teachers_using_ai"], 3)
 
     def test_the_donut_follows_the_window(self):
@@ -390,6 +405,7 @@ class TheCardsTest(Base):
                 self.fetch()
             return len(queries)
 
+        self.fetch()  # the activity heartbeat writes on the first request only
         before = count()
         for _ in range(5):
             user = self.paid()

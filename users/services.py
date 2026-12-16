@@ -2,6 +2,7 @@ import hashlib
 import logging
 import string
 from datetime import timedelta
+from datetime import timezone as dt_timezone
 from urllib.parse import quote
 
 from django.conf import settings
@@ -58,6 +59,24 @@ def stamp_last_login(user):
     now = timezone.now()
     type(user).objects.filter(pk=user.pk).update(last_login=now)
     user.last_login = now
+    record_sign_in_day(user, now)
+
+
+def record_sign_in_day(user, now=None):
+    """A teacher's sign-in day, once per UTC day (feature adoption, owner
+    2026-12-16). Bookkeeping: a failure is logged and never fails the
+    sign-in, and a second sign-in the same day writes nothing."""
+    from users.models import SignInDay, UserTypes
+
+    if getattr(user, "user_type", None) != UserTypes.TEACHER:
+        return
+    day = (now or timezone.now()).astimezone(dt_timezone.utc).date()
+    try:
+        SignInDay.objects.bulk_create(
+            [SignInDay(user_id=user.pk, day=day)], ignore_conflicts=True
+        )
+    except Exception:  # noqa: BLE001 - never block a sign-in
+        logger.warning("Could not record the sign-in day", exc_info=True)
 
 
 def send_user_activation_email(user):

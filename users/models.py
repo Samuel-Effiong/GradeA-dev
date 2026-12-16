@@ -541,6 +541,28 @@ class UserActivity(models.Model):
         return f"{self.user.email} active at {self.timestamp}"
 
 
+class SignInDay(models.Model):
+    """A teacher signed in on this UTC day (feature adoption, owner
+    2026-12-16, 2C/3B). One row per teacher per day, written by
+    users.services.record_sign_in_day from stamp_last_login, so every
+    sign-in road records it. Teachers only. Kept 13 months (7A,
+    users.tasks.delete_old_sign_in_days)."""
+
+    user = models.ForeignKey(
+        CustomUser, on_delete=models.CASCADE, related_name="sign_in_days"
+    )
+    day = models.DateField(db_index=True)
+
+    class Meta:
+        constraints = [
+            UniqueConstraint(fields=["user", "day"], name="users_signinday_once")
+        ]
+        ordering = ["-day"]
+
+    def __str__(self):
+        return f"{self.user_id} signed in on {self.day}"
+
+
 class PasswordResetOTP(models.Model):
     # How many wrong codes may be submitted before this OTP stops being
     # usable at all, and how long that freeze lasts. Without these, the

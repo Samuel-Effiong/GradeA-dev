@@ -45,3 +45,25 @@ def sync_user_to_mailerlite(
     if synced is False:
         # Without `exc`, the error after the last retry prints the arguments.
         raise self.retry(exc=RuntimeError("MailerLite sync failed"))
+
+
+#: Sign-in days are kept 13 months (owner, 2026-12-16, 7A).
+SIGN_IN_DAY_MONTHS = 13
+
+
+@shared_task
+def delete_old_sign_in_days():
+    """Delete sign-in days more than 13 months before today (UTC). Monthly
+    (CELERY_BEAT_SCHEDULE "delete-old-sign-in-days")."""
+    from datetime import timezone as dt_timezone
+
+    from dateutil.relativedelta import relativedelta
+    from django.utils import timezone
+
+    from users.models import SignInDay
+
+    today = timezone.now().astimezone(dt_timezone.utc).date()
+    cutoff = today - relativedelta(months=SIGN_IN_DAY_MONTHS)
+    deleted, _ = SignInDay.objects.filter(day__lt=cutoff).delete()
+    logger.info("Deleted %s sign-in day(s) before %s", deleted, cutoff)
+    return deleted
