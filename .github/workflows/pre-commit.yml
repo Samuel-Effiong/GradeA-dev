@@ -6,11 +6,12 @@ name: Pre-commit checks
 # locally or bypassed the hook with --no-verify. Without this, pre-commit
 # only protects a machine it was set up on - a skipped setup or a
 # force-push straight to main goes unchecked.
+# beta removed (owner 2026-12-16): checks run locally before every beta push
 on:
   push:
-    branches: [main, beta, dev]
+    branches: [main, dev]
   pull_request:
-    branches: [main, beta, dev]
+    branches: [main, dev]
 
 concurrency:
   group: pre-commit-${{ github.ref }}

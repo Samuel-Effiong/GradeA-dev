@@ -4,11 +4,12 @@ name: Tests
 # long-lived branches. Before this existed, the project's ~1,500 tests only
 # ran when a developer remembered to type the command, and the pre-commit
 # test hook was commented out - so nothing anywhere enforced a green suite.
+# beta removed (owner 2026-12-16): checks run locally before every beta push
 on:
   push:
-    branches: [main, beta, dev]
+    branches: [main, dev]
   pull_request:
-    branches: [main, beta, dev]
+    branches: [main, dev]
 
 concurrency:
   # A newer push to the same branch makes an in-flight run irrelevant.

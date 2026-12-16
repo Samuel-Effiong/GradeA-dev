@@ -9,11 +9,12 @@ name: Dependency audit
 # passed.
 #
 # The weekly run audits the default branch (GitHub runs schedules there).
+# beta removed (owner 2026-12-16): checks run locally before every beta push
 on:
   push:
-    branches: [main, beta, dev]
+    branches: [main, dev]
   pull_request:
-    branches: [main, beta, dev]
+    branches: [main, dev]
   schedule:
     # Mondays 06:17 UTC.
     - cron: "17 6 * * 1"
