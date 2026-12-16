@@ -1195,6 +1195,11 @@ CELERY_BEAT_SCHEDULE = {
             day_of_week=env.str("GRADING_BENCHMARK_DAY_OF_WEEK", default="0"),
         ),
     },
+    # Feature adoption (owner 2026-12-16, 7A): sign-in days kept 13 months.
+    "delete-old-sign-in-days": {
+        "task": "users.tasks.delete_old_sign_in_days",
+        "schedule": crontab(minute=40, hour=3, day_of_month=1),
+    },
     "expire-active-trials": {
         "task": "billing.tasks.expire_active_trials",
         "schedule": crontab(minute=0, hour="*/6"),

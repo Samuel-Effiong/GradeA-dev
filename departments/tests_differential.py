@@ -119,6 +119,7 @@ PINNED_READ_ROUTES = (
             "beta-chart-daily-credit-consumption",
             "beta-chart-daily-credit-consumption-grouping",
             "beta-chart-detail",
+            "beta-chart-feature-adoption",
             "beta-chart-feature-mix-across-groups",
             "beta-chart-feature-usage-mix",
             "beta-chart-intent-signal-distribution",

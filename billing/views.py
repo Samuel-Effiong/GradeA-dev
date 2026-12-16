@@ -43,6 +43,7 @@ from dashboard.throttling import CustomAIPromptThrottle
 from users.models import UserTypes
 
 from . import cancel_charge, conversion_numbers
+from . import feature_adoption as adoption_numbers
 from . import intent_signals as signal_rules
 from . import lead_filters
 from .credit_units import AVERAGE_PLACES, display_credits
@@ -81,6 +82,8 @@ from .serializers import (
     CreditUsageLogSerializer,
     CreditWalletSerializer,
     DailyTimeSeriesSerializer,
+    FeatureAdoptionQuerySerializer,
+    FeatureAdoptionResponseSerializer,
     FeatureConsumptionTimeSeriesSerializer,
     IntentSignalResponseSerializer,
     MyLicenseAdminSubscriptionSerializer,
@@ -1762,6 +1765,89 @@ class SubscriptionManagementViewSet(viewsets.GenericViewSet):
         return Response(serializer.data)
 
 
+FEATURE_ADOPTION_DESCRIPTION = """\
+Feature adoption over a window of UTC days, for ALL teachers on the platform
+(school admins, super admins and students are left out). Default window: the
+60 days ending today. `plan` narrows every number to teachers whose CURRENT
+plan is that one. Only AI features count: one bar per AI feature, every time.
+
+- **Active teacher**: had access at the end of the window (a paid plan, a
+  running trial or a school license; a BETA plan is not access) AND, in the
+  window, signed in or used the app. `basis.active` says how this was
+  measured; a window that starts before the first activity record
+  (`basis.activity_from`) counts every teacher with access.
+- **Plan at the end of the window**: the current plan when the window ends
+  today. For a past end date, individual plans and trials are rebuilt from
+  their history and school licenses use the current allocation
+  (`basis.plan`).
+- `cards.ai_usage_rate`: of the active teachers, the share who used at least
+  one AI feature.
+- `cards.ai_actions`: every AI action (charge) in the window, refunds left
+  out, automatic ones (weekly course summaries, summary refreshes) included.
+  A charge split over two credit buckets is one action.
+- `cards.top_feature`: the feature used by the most active teachers; ties are
+  listed in `tied_with`.
+- `cards.avg_features_per_teacher`: distinct AI features per active teacher
+  who used at least one.
+- `feature_mix`: credit shares and average AI credits per action by group,
+  every teacher's actions in the window.
+- `feature_adoption`: per AI feature, active teachers eligible for it (a
+  plan-gated feature needs a plan that includes it) and how many of them used
+  it. `percent` is null when no teacher is eligible.
+
+`feature-usage-mix` is unchanged (lifetime, beta-program teachers).
+"""
+
+FEATURE_ADOPTION_EXAMPLE = {
+    "window": {"start_date": "2026-10-18", "end_date": "2026-12-16", "days": 60},
+    "filters": {"plan": None},
+    "basis": {
+        "active": "sign_in_or_activity",
+        "plan": "current",
+        "activity_from": "2026-02-17",
+        "sign_in_days_from": "2026-12-17",
+    },
+    "active_teachers": 10,
+    "cards": {
+        "ai_usage_rate": {
+            "percent": 70.0,
+            "teachers_using_ai": 7,
+            "active_teachers": 10,
+        },
+        "ai_actions": {"total": 1425},
+        "top_feature": {
+            "feature": "Grading Assignment",
+            "label": "Grading",
+            "teachers": 7,
+            "tied_with": [],
+        },
+        "avg_features_per_teacher": {"average": 4.29, "teachers_using_ai": 7},
+    },
+    "feature_mix": {
+        "grading_percent": 61.2,
+        "creation_percent": 9.1,
+        "feedback_percent": 6.4,
+        "other_percent": 23.3,
+        "avg_credits_grading": 2.5,
+        "avg_credits_creation": 3.1,
+        "avg_credits_feedback": 0.4,
+        "avg_credits_other": 1.2,
+        "primary_driver": "GRADING",
+    },
+    "feature_adoption": [
+        {
+            "feature": "Grading Assignment",
+            "label": "Grading",
+            "plan_gated": False,
+            "teachers_used": 7,
+            "eligible_teachers": 10,
+            "percent": 70.0,
+            "actions": 398,
+        }
+    ],
+}
+
+
 class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsSuperAdmin]
 
@@ -2183,6 +2269,9 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
     @extend_schema(
         tags=["Beta Analytics Charts"],
         summary="Feature Usage Mixture",
+        description="Lifetime figures for the beta-program teachers, unchanged. "
+        "For a date window over all teachers, with adoption per feature, use "
+        "beta-chart/feature-adoption/.",
         responses={200: BetaFeatureMixSerializer},
     )
     @action(detail=False, methods=["GET"], url_path="feature-usage-mix")
@@ -2262,6 +2351,56 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
 
         serializer = BetaFeatureMixSerializer(data)
         return Response(serializer.data)
+
+    @extend_schema(
+        tags=["Beta Analytics Charts"],
+        summary="Feature adoption",
+        description=FEATURE_ADOPTION_DESCRIPTION,
+        parameters=[FeatureAdoptionQuerySerializer],
+        responses={
+            200: OpenApiResponse(
+                response=FeatureAdoptionResponseSerializer,
+                examples=[
+                    OpenApiExample(
+                        "Last 60 days",
+                        value=FEATURE_ADOPTION_EXAMPLE,
+                        response_only=True,
+                    )
+                ],
+            ),
+            400: OpenApiResponse(
+                description="A bad query value: one field error per parameter.",
+                examples=[
+                    OpenApiExample(
+                        "End date in the future",
+                        value={
+                            "success": False,
+                            "message": "end_date can't be after today (UTC).",
+                            "error": {
+                                "field_errors": {
+                                    "end_date": ["end_date can't be after today (UTC)."]
+                                }
+                            },
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+        },
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="feature-adoption",
+        url_name="feature-adoption",
+    )
+    def feature_adoption(self, request, *args, **kwargs):
+        query = FeatureAdoptionQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        body = adoption_numbers.adoption(
+            query.validated_data["window"], query.validated_data.get("plan")
+        )
+        return Response(FeatureAdoptionResponseSerializer(body).data)
 
 
 class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):

@@ -133,6 +133,7 @@ STUDENT_DATA_MAP = {
     ("users.PasswordResetOTP", "user"): _security("Password-reset code"),
     ("users.PasswordChangeOTP", "user"): _security("Password-change code"),
     ("users.RevokedSession", "user"): _security("Signed-out sessions"),
+    ("users.SignInDay", "user"): _security("Teacher sign-in days"),
     ("users.UserGoogleCredentials", "user"): _security("Google sign-in link"),
     # SM R7: kept by email address, not by user id; matched ignoring case.
     ("users.BetaWhitelist", "email"): Entry(
