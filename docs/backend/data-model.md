@@ -64,7 +64,6 @@ erDiagram
 | `School` | UUID | unique name; `is_active` soft-delete | [classrooms.md](classrooms.md#school-classroomsmodelspy11-21) |
 | `Session` | UUID | `owner_type` splits INDIVIDUAL vs SCHOOL; two **partial** unique constraints; `save()` calls `full_clean()` | [classrooms.md](classrooms.md#session-classroomsmodelspy29-114) |
 | `Course` | UUID | teacher and session both **nullable** — `__str__` raises when session is NULL | [classrooms.md](classrooms.md#course-classroomsmodelspy117-151) |
-| `Topic` | UUID | unique per course | [classrooms.md](classrooms.md#topic-classroomsmodelspy154-176) |
 | `CourseCategory` | UUID | **orphan** — no FK, no route, unreferenced | [classrooms.md](classrooms.md#coursecategory-classroomsmodelspy179-184) |
 | `StudentCourse` | UUID | the enrolment; `final_grade` is **derived by signal**; `save()` calls `full_clean()` | [classrooms.md](classrooms.md#studentcourse--the-enrolment-classroomsmodelspy199-333) |
 | `Assignment` | UUID | 30 fields; `questions` is free-form JSON; three derived `rigor_*` columns | [assignments.md](assignments.md#assignment-assignmentsmodelspy25-193) |
@@ -81,11 +80,9 @@ erDiagram
     CustomUser ||--o{ Session : "INDIVIDUAL-owned"
     Session ||--o{ Course : "contains"
     CustomUser ||--o{ Course : "teaches"
-    Course ||--o{ Topic : "has"
     Course ||--o{ StudentCourse : "enrols"
     CustomUser ||--o{ StudentCourse : "enrolled via"
     Course ||--o{ Assignment : "has"
-    Topic |o--o{ Assignment : "categorises"
     Assignment ||--o{ StudentSubmission : "receives"
     CustomUser ||--o{ StudentSubmission : "submits"
 ```

@@ -762,8 +762,8 @@ class KeptUpload(models.Model):
     content_type = models.CharField(max_length=255, blank=True, default="")
     size_bytes = models.PositiveBigIntegerField()
     sha256 = models.CharField(max_length=64)
-    #: The ids a retry relaunches with (SM Q2): `{"topic_id": ...}` for an
-    #: assignment upload. Ids only, never names or bytes.
+    #: The ids a retry relaunches with (SM Q2): `{"category_id": ...}` for an
+    #: assignment upload with a category. Ids only, never names or bytes.
     relaunch = models.JSONField(default=dict, blank=True)
     #: created_at + QUEUE_LIFETIME_DAYS (08b §2.1); moved to now when the
     #: item succeeds or is cancelled.
@@ -843,8 +843,8 @@ class UploadQuote(models.Model):
         blank=True,
         related_name="upload_quotes",
     )
-    #: The ids a confirm relaunches with, as KeptUpload.relaunch does:
-    #: `{"topic_id": ...}` for assignment files. Ids only.
+    #: The ids a confirm relaunches with, as KeptUpload.relaunch does. Ids
+    #: only.
     relaunch = models.JSONField(default=dict, blank=True)
     state = models.CharField(max_length=12, choices=State.choices, default=State.OPEN)
     #: The client's `Idempotency-Key` for the create; unique per teacher.

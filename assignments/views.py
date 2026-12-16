@@ -80,13 +80,11 @@ from billing.refunds import unreturned_charges
 from billing.refusals import log_refusal, refusal_response
 from classrooms.models import (
     COURSE_ACCESS_ENROLLMENT_STATUSES,
-    Topic,
     reachable_courses,
     teacher_can_reach_course,
     teacher_course_access_q,
 )
 from classrooms.permissions import IsTeacher, IsTeacherOrReadOnly
-from classrooms.serializers import TopicSerializer
 from lessons import access as lesson_access
 from lessons import retrieval as lesson_retrieval
 from students.grading_gates import ensure_gradable
@@ -281,7 +279,6 @@ def typed_extraction_content(raw_input):
                     {
                         "id": f"{uuid.uuid4()}",
                         "course": "Dummy Course",
-                        "topic": "Dummy Topic",
                         "title": "Dummy Assignment",
                         "instructions": "Dummy Instructions",
                         "total_points": 100,
@@ -309,7 +306,6 @@ def typed_extraction_content(raw_input):
                         "title": "Dummy Assignment",
                         "course": None,
                         "course_title": "Dummy Assignment Title",
-                        "topic": None,
                         "status": "PENDING",
                         "due_date": timezone.now(),
                         "score": 95,
@@ -370,7 +366,6 @@ def typed_extraction_content(raw_input):
                     "id": f"{uuid.uuid4()}",
                     "title": "Dummy Assignment",
                     "course": None,
-                    "topic": None,
                     "status": "PENDING",
                     "raw_input": "Dummy Content",
                     "created_at": timezone.now(),
@@ -395,7 +390,6 @@ def typed_extraction_content(raw_input):
                     "title": "Dummy Assignment",
                     "course": None,
                     "course_title": "Dummy Assignment Title",
-                    "topic": None,
                     "status": "PENDING",
                     "due_date": timezone.now(),
                     "score": 95,
@@ -591,7 +585,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
         raw_input = serializer.validated_data.get("raw_input")
         course = serializer.validated_data.get("course")
-        topic = serializer.validated_data.get("topic")
         title = serializer.validated_data.get("title")
         due_date = serializer.validated_data.get("due_date")
         auto_grade_on_due_date = serializer.validated_data.get("auto_grade_on_due_date")
@@ -600,7 +593,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         raw_input_hash = hashlib.sha256(raw_input.encode("utf-8")).hexdigest()
 
         assignment = Assignment(
-            topic=topic,
             course=course,
             raw_input=raw_input,
             title=title,
@@ -685,7 +677,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
         raw_input = serializer.validated_data.get("raw_input")
         course = serializer.validated_data.get("course")
-        topic = serializer.validated_data.get("topic")
         title = serializer.validated_data.get("title")
         due_date = serializer.validated_data.get("due_date")
         auto_grade_on_due_date = serializer.validated_data.get("auto_grade_on_due_date")
@@ -694,7 +685,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         raw_input_hash = hashlib.sha256(raw_input.encode("utf-8")).hexdigest()
 
         assignment = Assignment(
-            topic=topic,
             course=course,
             raw_input=raw_input,
             title=title,
@@ -795,7 +785,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             # Checked together above; the extraction's save below stores them
             # with the new questions, so a failed one changes nothing.
             instance.course = serializer.validated_data.get("course", instance.course)
-            instance.topic = serializer.validated_data.get("topic", instance.topic)
             instance.due_date = serializer.validated_data.get(
                 "due_date", instance.due_date
             )
@@ -812,7 +801,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 request.user,
                 instance,
                 content,
-                topic=instance.topic,
                 raw_input=raw_input,
                 keep_existing_title=True,
                 generate_raw_input=True,
@@ -826,7 +814,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             )
             instance.title = serializer.validated_data.get("title", instance.title)
             instance.course = serializer.validated_data.get("course", instance.course)
-            instance.topic = serializer.validated_data.get("topic", instance.topic)
             instance.due_date = serializer.validated_data.get(
                 "due_date", instance.due_date
             )
@@ -858,7 +845,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         summary="Update an assignment asynchronously",
         description="""Update an existing assignment asynchronously.
 
-        If `raw_input` is provided, non-AI fields (title, status, topic, due_date, etc.)
+        If `raw_input` is provided, non-AI fields (title, status, due_date, etc.)
         are saved immediately and a background task is dispatched to re-extract and
         re-structure the assignment using AI. The response returns a `task_id` that
         can be polled for completion.\n\n
@@ -895,7 +882,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         serializer.is_valid(raise_exception=True)
 
         raw_input = serializer.validated_data.get("raw_input")
-        topic = serializer.validated_data.get("topic", instance.topic)
 
         # Q3 = A2: PUBLISHED waits for the processing queued below, or is
         # refused when there is none - before anything is saved.
@@ -908,7 +894,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         # sees their metadata changes immediately regardless of AI status.
         instance.title = serializer.validated_data.get("title", instance.title)
         instance.course = serializer.validated_data.get("course", instance.course)
-        instance.topic = topic
         instance.due_date = serializer.validated_data.get("due_date", instance.due_date)
         instance.auto_grade_on_due_date = serializer.validated_data.get(
             "auto_grade_on_due_date", instance.auto_grade_on_due_date
@@ -947,7 +932,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 str(instance.id),
                 content,
                 raw_input=raw_input,
-                topic_id=str(topic.id) if topic else None,
             )
 
             data = {
@@ -969,50 +953,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
     @extend_schema(
         tags=["Assignments"],
-        summary="Associate an assignment with a topic",
-        description="Associate an existing assignment with a specific topic.",
-        request=None,
-        parameters=[
-            OpenApiParameter(
-                name="topic_id",
-                type=OpenApiTypes.UUID,
-                location=OpenApiParameter.QUERY,
-                description="The UUID of the topic to associate with the assignment",
-                required=True,
-            ),
-        ],
-        responses={
-            200: TopicSerializer,
-            400: OpenApiResponse(description="Invalid input"),
-            404: OpenApiResponse(description="Assignment or Topic not found"),
-        },
-    )
-    @action(
-        detail=True,
-        methods=["PATCH"],
-        url_path="associate-topic",
-        url_name="associate-topic",
-    )
-    def associate_topic(self, request, pk=None):
-        assignment = self.get_object()
-        topic_id = request.query_params.get("topic_id")
-
-        if not topic_id:
-            raise ParseError("Choose a topic first.")
-
-        topic = get_object_or_404(Topic, id=topic_id)
-
-        if topic.course != assignment.course:
-            raise ParseError("Topic must belong to the same course as the assignment.")
-
-        assignment.topic = topic
-        assignment.save()
-
-        serializer = TopicSerializer(topic)
-        return Response(serializer.data, status=status.HTTP_200_OK)
-
-    @extend_schema(
-        tags=["Assignments"],
         exclude=True,
         summary="Upload assignment files (images or PDFs)",
         description="This endpoint allows users to upload one or more files. "
@@ -1026,12 +966,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                         "type": "string",
                         "format": "uuid",
                         "description": "The UUID of the course this assignment belongs",
-                    },
-                    "topic": {
-                        "type": "string",
-                        "format": "uuid",
-                        "nullable": True,
-                        "description": "(Optional) The UUID of the topic this assignment belongs",
                     },
                     "assignments": {
                         "type": "array",
@@ -1079,23 +1013,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             raise NotFound(
                 "Course not found or you don't have access to it."
             ) from Http404
-
-        topic_value = request.data.get("topic", "")
-        topic_id = topic_value.strip() if isinstance(topic_value, str) else None
-
-        if topic_id:
-            # Scoped to the course that was just confirmed to belong to
-            # this teacher. An unscoped Topic lookup here accepted ANY
-            # topic id: the assignment was created in the caller's own
-            # course but carrying another teacher's - potentially another
-            # school's - topic, whose name is then handed back through the
-            # serializers' `topic_name` field. The DRF write paths
-            # (AssignmentSerializer.validate) and associate_topic already
-            # enforce exactly this rule; these upload actions bypass the
-            # serializer, so they have to enforce it themselves.
-            topic = get_object_or_404(Topic, id=topic_id, course=course)
-        else:
-            topic = None
 
         # Epic E2 (Q3): the category, checked before any file is charged.
         category = category_fields.resolve_upload_category(
@@ -1154,7 +1071,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                         uploaded_file,
                         prompt_text,
                         course=course,
-                        topic=topic,
                         **({"category": category} if category else {}),
                         sha256=sha256_of_uploaded_file(uploaded_file),
                     )
@@ -1221,12 +1137,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                         "format": "uuid",
                         "description": "The UUID of the course this assignment belongs",
                     },
-                    "topic": {
-                        "type": "string",
-                        "format": "uuid",
-                        "nullable": True,
-                        "description": "(Optional) The UUID of the topic this assignment belongs",
-                    },
                     "assignments": {
                         "type": "array",
                         "items": {"type": "string", "format": "binary"},
@@ -1264,23 +1174,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
         # Validate course exists and user has access to it
         course = get_object_or_404(reachable_courses(request.user), id=course_id)
-
-        topic_value = request.data.get("topic", "")
-        topic_id = topic_value.strip() if isinstance(topic_value, str) else None
-
-        if topic_id:
-            # Scoped to the course that was just confirmed to belong to
-            # this teacher. An unscoped Topic lookup here accepted ANY
-            # topic id: the assignment was created in the caller's own
-            # course but carrying another teacher's - potentially another
-            # school's - topic, whose name is then handed back through the
-            # serializers' `topic_name` field. The DRF write paths
-            # (AssignmentSerializer.validate) and associate_topic already
-            # enforce exactly this rule; these upload actions bypass the
-            # serializer, so they have to enforce it themselves.
-            topic = get_object_or_404(Topic, id=topic_id, course=course)
-        else:
-            topic = None
 
         # Epic E2 (Q3): the category, checked before any file is charged.
         category = category_fields.resolve_upload_category(
@@ -1321,16 +1214,15 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         # launch_processing_task dispatches at once, so a park recorded after
         # an earlier file's item STARTED would be read as a mid-batch stop
         # (batch_credit_refusal: the session stamped, the rest stopped).
-        # Owner 2026-11-18: each parked file is kept with the topic a retry
-        # needs, as an accepted one is, so it is retried by hand after a
-        # top-up with no re-upload.
+        # Owner 2026-11-18: each parked file is kept, as an accepted one is,
+        # so it is retried by hand after a top-up with no re-upload.
         parked_items = {
             index: record_parked_item(
                 requested_by=request.user,
                 task_type=BackgroundTaskType.BATCH_ASSIGNMENT_UPLOAD,
                 error=error,
                 uploaded_file=files[index],
-                relaunch={"topic_id": str(topic.id) if topic else None},
+                relaunch={},
                 batch_session=session,
                 item_index=index + 1,
             )
@@ -1376,7 +1268,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 continue
 
             # Epic B1b-5 (08b §3.2): the file is kept first; its row (with
-            # the topic a retry needs, SM Q2) is written with the item.
+            # what a retry needs, SM Q2) is written with the item.
             door_file = DoorFile(uploaded_file)
 
             with transaction.atomic():
@@ -1390,10 +1282,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 )
                 door_file.attach(
                     processing_task,
-                    relaunch={
-                        "topic_id": str(topic.id) if topic else None,
-                        **({"category_id": str(category.id)} if category else {}),
-                    },
+                    relaunch=({"category_id": str(category.id)} if category else {}),
                 )
             file_payload = door_file.payload()
             if not door.hold(processing_task, estimates.get(item_index - 1)):
@@ -1417,7 +1306,6 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
                 processing_task,
                 user_id=str(request.user.id),
                 course_id=str(course.id),
-                topic_id=str(topic.id) if topic else None,
                 session_id=str(session.id),
                 file_payload=file_payload,
                 prompt_text=prompt_text,
@@ -1536,23 +1424,13 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
     def _build_course_context(self, course):
         """
         Compact plain-text course summary for the AI's system prompt, used
-        to ground clarifying questions and topic suggestions. Topic list
-        capped to avoid unbounded prompt growth for courses with hundreds
-        of topics.
+        to ground clarifying questions and topic suggestions: the course's
+        name and description.
         """
         lines = [f"Course name: {course.name}"]
 
         if course.description:
             lines.append(f"Course description: {course.description}")
-
-        topic_names = list(
-            course.topics.order_by("name").values_list("name", flat=True)[:15]
-        )
-        if topic_names:
-            lines.append(
-                "Existing topics already created in this course: "
-                + ", ".join(topic_names)
-            )
 
         return "\n".join(lines)
 
@@ -2008,9 +1886,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             picked = category_fields.pop(save_serializer.validated_data)
 
             for field, value in save_serializer.validated_data.items():
-                if field == "topic":
-                    assignment_data[field] = str(value.id) if value else None
-                elif field == "due_date":
+                if field == "due_date":
                     assignment_data[field] = value.isoformat() if value else None
                 else:
                     assignment_data[field] = value

@@ -140,7 +140,7 @@ Three things a newcomer trips over:
 |---|---|
 | [project-config.md](project-config.md) | settings layering, middleware, response envelope, correlation ids, health checks, error handling |
 | [users-and-auth.md](users-and-auth.md) | accounts, JWT, Google OAuth, OTPs, **the personal-vs-business email fork and its five enforcement points**, MailerLite, task-status API |
-| [classrooms.md](classrooms.md) | schools, sessions, courses, topics, three enrolment paths, the name-uniqueness rule, **final-grade recalculation** |
+| [classrooms.md](classrooms.md) | schools, sessions, courses, three enrolment paths, the name-uniqueness rule, **final-grade recalculation** |
 | [assignments.md](assignments.md) | creation paths, AI extraction, sanitisation, **rigor scoring**, status lifecycle, scheduled grading, notifications |
 | [pdf-pipeline.md](pdf-pipeline.md) | Chromium renderer, warm-browser recycling, **single-flight**, **load shedding**, the PDF cache |
 | [students-and-submissions.md](students-and-submissions.md) | upload paths, **the grading claim**, the refund scope, **the review queue**, task tracking and cancellation |

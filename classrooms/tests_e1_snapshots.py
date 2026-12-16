@@ -43,9 +43,10 @@ from classrooms.models import (
     Session,
     SessionOwnerType,
     StudentCourse,
-    Topic,
 )
 from students.models import StudentSubmission
+from tags.models import AssignmentTag, TagType
+from tags.services import get_or_create_tag
 from users.models import CustomUser, UserTypes
 
 LOCMEM = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
@@ -118,27 +119,25 @@ class Fixture:
         self.c1 = self.course(self.t1, "Algebra", self.term)
         self.c2 = self.course(self.t1, "Biology", self.term)
         self.c3 = self.course(self.t2, "Chemistry", self.term2)
-        self.topic_a = self.topic(self.c1, "Equations")
-        self.topic_b = self.topic(self.c1, "Graphs")
-        self.topic_c = self.topic(self.c2, "Cells")
+        self.unit_a = self.unit(self.c1, "Equations")
+        self.unit_b = self.unit(self.c1, "Graphs")
+        self.unit_c = self.unit(self.c2, "Cells")
 
         # Assignments: points 100, 5 (the quiz the plain mean over-weights),
         # NULL (falls back to max_points or nothing), 0, 20, 8.
         a = self.assignment
         # A0 was graded 90 days ago: inside the weekly course summary's
         # "previous" window (60-120 days back), so its previous average has data.
-        self.a0 = a(self.c1, "A0 Old", 10, AssignmentTypes.OBJECTIVE, self.topic_a, 100)
-        self.a1 = a(self.c1, "A1 Exam", 100, AssignmentTypes.ESSAY, self.topic_a, 30)
-        self.a2 = a(self.c1, "A2 Quiz", 5, AssignmentTypes.OBJECTIVE, self.topic_a, 20)
+        self.a0 = a(self.c1, "A0 Old", 10, AssignmentTypes.OBJECTIVE, self.unit_a, 100)
+        self.a1 = a(self.c1, "A1 Exam", 100, AssignmentTypes.ESSAY, self.unit_a, 30)
+        self.a2 = a(self.c1, "A2 Quiz", 5, AssignmentTypes.OBJECTIVE, self.unit_a, 20)
         self.a3 = a(
-            self.c1, "A3 NoPts", None, AssignmentTypes.OBJECTIVE, self.topic_b, 10
+            self.c1, "A3 NoPts", None, AssignmentTypes.OBJECTIVE, self.unit_b, 10
         )
-        self.a4 = a(
-            self.c1, "A4 Zero", 0, AssignmentTypes.SHORT_ANSWER, self.topic_b, 5
-        )
+        self.a4 = a(self.c1, "A4 Zero", 0, AssignmentTypes.SHORT_ANSWER, self.unit_b, 5)
         self.a5 = a(self.c1, "A5 Future", 20, AssignmentTypes.ESSAY, None, -5)
-        self.b1 = a(self.c2, "B1 Lab", 20, AssignmentTypes.ESSAY, self.topic_c, 25)
-        self.b2 = a(self.c2, "B2 Quiz", 8, AssignmentTypes.OBJECTIVE, self.topic_c, 12)
+        self.b1 = a(self.c2, "B1 Lab", 20, AssignmentTypes.ESSAY, self.unit_c, 25)
+        self.b2 = a(self.c2, "B2 Quiz", 8, AssignmentTypes.OBJECTIVE, self.unit_c, 12)
         self.b3 = a(self.c2, "B3 Undated", 10, AssignmentTypes.OBJECTIVE, None, None)
         self.k1 = a(self.c3, "K1 Test", 50, AssignmentTypes.OBJECTIVE, None, 15)
         self.k2 = a(
@@ -218,10 +217,12 @@ class Fixture:
         )
         return self.label(course, f"course:{name}")
 
-    def topic(self, course, name):
-        return self.label(
-            Topic.objects.create(name=name, course=course), f"topic:{name}"
-        )
+    def unit(self, course, name):
+        """A Unit tag of the course's teacher. Course topics were removed
+        (owner 2026-12-16): the snapshots' by-topic figures are by Unit tag
+        now, over the same assignments under the same names."""
+        tag, _ = get_or_create_tag(course.teacher, TagType.UNIT, name)
+        return self.label(tag, f"tag:{name}")
 
     def assignment(
         self,
@@ -229,7 +230,7 @@ class Fixture:
         title,
         points,
         kind,
-        topic,
+        unit,
         due_days_ago,
         status=AssignmentStatus.PUBLISHED,
     ):
@@ -238,11 +239,12 @@ class Fixture:
             title=title,
             total_points=points,
             assignment_type=kind,
-            topic=topic,
             status=status,
             due_date=None if due_days_ago is None else _days_ago(due_days_ago),
             extraction_confidence=80,
         )
+        if unit is not None:
+            AssignmentTag.objects.create(assignment=assignment, tag=unit)
         return self.label(assignment, f"assignment:{title}")
 
     def enrol(self, student, course, status_=EnrollmentStatusType.ENROLLED):
@@ -419,6 +421,7 @@ class GradeFigureSnapshotTest(TestCase):
             "teacher_overview",
         )
 
+    @override_settings(TAGS_ENABLED=True)
     def test_teacher_course_analytics(self):
         for course in (self.fx.c1, self.fx.c2):
             self.get(
@@ -427,6 +430,7 @@ class GradeFigureSnapshotTest(TestCase):
                 f"teacher_courses_{course.name.lower()}",
             )
 
+    @override_settings(TAGS_ENABLED=True)
     def test_teacher_assignment_analytics(self):
         for assignment in (
             self.fx.a1,
@@ -504,6 +508,7 @@ class GradeFigureSnapshotTest(TestCase):
                 ),
             )
 
+    @override_settings(TAGS_ENABLED=True)
     def test_weekly_course_summary_service(self):
         from dashboard.services import WeeklyCourseSummaryService
 

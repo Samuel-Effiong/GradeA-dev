@@ -6,7 +6,6 @@ from classrooms.views import (  # ClassroomSettingsViewSet,; ClassroomViewSet,
     SchoolViewSet,
     SessionViewSet,
     StudentCourseViewSet,
-    TopicViewSet,
 )
 from classrooms.views_grade_categories import (
     CategoryPreviewView,
@@ -25,7 +24,6 @@ router.register(r"sessions", SessionViewSet, basename="session")
 
 router.register(r"course", CourseViewSet, basename="course")
 router.register(r"student-course", StudentCourseViewSet, basename="student-course")
-router.register(r"topics", TopicViewSet, basename="topic")
 
 
 # Epic E2: dark until GRADE_CATEGORIES_ENABLED (classrooms/views_grade_categories.py).

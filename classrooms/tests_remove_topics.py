@@ -43,14 +43,15 @@ class TopicRoutesAreGoneTest(CourseOwnershipFixture):
     def test_every_topic_route_is_the_house_404(self):
         assignment = self.assignment_b
         routes = (
-            ("get", f"{API}topics/"),
-            ("post", f"{API}topics/"),
-            ("get", f"{API}topics/{STALE}/"),
-            ("patch", f"{API}topics/{STALE}/"),
-            ("delete", f"{API}topics/{STALE}/"),
+            # The routers here take no trailing slash.
+            ("get", f"{API}topics"),
+            ("post", f"{API}topics"),
+            ("get", f"{API}topics/{STALE}"),
+            ("patch", f"{API}topics/{STALE}"),
+            ("delete", f"{API}topics/{STALE}"),
             ("post", f"{API}course/{self.course_b.id}/topics"),
             (
-                "post",
+                "patch",
                 f"{API}assignments/{assignment.id}/associate-topic?topic_id={STALE}",
             ),
         )
@@ -73,7 +74,7 @@ class NoTopicInAnswersTest(CourseOwnershipFixture):
 
     def test_course_answers_carry_no_topics(self):
         self.as_user(self.teacher_b)
-        for path in (f"{API}course/", f"{API}course/{self.course_b.id}"):
+        for path in (f"{API}course", f"{API}course/{self.course_b.id}"):
             with self.subTest(path=path):
                 self.assertNotIn('"topics"', self.keys(self.client.get(path)))
         student = make_student("topics-reader@example.com", self.school_b)
@@ -164,6 +165,15 @@ class StaleTopicFieldIsIgnoredTest(CourseOwnershipFixture):
 
     def test_upload_async_queues_no_topic(self, _extract):
         from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from billing.models import CreditBucket, CreditBucketType
+
+        CreditBucket.objects.create(
+            wallet=self.teacher_b.credit_wallet,
+            bucket_type=CreditBucketType.MONTHLY,
+            total_credits=10_000_000,
+            used_credits=0,
+        )
 
         png = (
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -260,15 +270,33 @@ class PushOneKeepsTheDatabaseTest(TestCase):
                 with self.subTest(table=table):
                     self.assertIn("topic_id", columns)
 
-    def test_the_model_state_has_no_topic(self):
-        from django.apps import apps
-
-        self.assertFalse(
-            any(
-                m.__name__ == "Topic"
-                for m in apps.get_app_config("classrooms").get_models()
-            )
-        )
+    def test_no_model_points_at_a_topic(self):
+        """Only the dormant Topic model itself is left, so a course delete
+        still removes its old topic rows; push 2 deletes it."""
         for model in (Assignment, PendingAssignment):
             with self.subTest(model=model.__name__):
                 self.assertNotIn("topic", [f.name for f in model._meta.get_fields()])
+        from classrooms.models import Topic
+
+        self.assertEqual(
+            [f.name for f in Topic._meta.get_fields() if f.is_relation],
+            ["course"],
+        )
+
+    def test_deleting_a_course_with_old_topics_still_works(self):
+        from classrooms.models import Session, Topic
+        from users.models import CustomUser, UserTypes
+
+        teacher = CustomUser.objects.create_user(
+            email="dormant-topic@example.com",
+            password="dormant-pass-123",  # pragma: allowlist secret
+            user_type=UserTypes.TEACHER,
+        )
+        course = Course.objects.create(
+            name="Old",
+            teacher=teacher,
+            session=Session.objects.create(name="T", teacher=teacher),
+        )
+        Topic.objects.create(name="Old topic", course=course)
+        course.delete()
+        self.assertFalse(Topic.objects.exists())

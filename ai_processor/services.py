@@ -5620,10 +5620,8 @@ Do not include any explanatory text before or after the JSON
                         "The following is context about the course this "
                         "assignment is being created for. Use it to ground "
                         "any clarifying questions or topic suggestions you "
-                        "make (e.g. don't suggest a topic that duplicates "
-                        "an existing one below), but do not assume the "
-                        "teacher's prompt must relate to it unless it "
-                        "plausibly does.\n\n"
+                        "make, but do not assume the teacher's prompt must "
+                        "relate to it unless it plausibly does.\n\n"
                         f"{course_context}"
                     ),
                 }

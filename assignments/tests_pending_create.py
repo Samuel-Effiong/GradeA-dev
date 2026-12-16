@@ -40,7 +40,7 @@ from assignments.tests_typed_assignment_format import (
 )
 from audit.enums import AuditAction, AuditOutcome
 from audit.models import AuditEvent
-from classrooms.models import Course, CourseCategory, Topic
+from classrooms.models import Course, CourseCategory
 from students.models import BackgroundProcessingTask, BackgroundTaskType
 from students.task_tracking import (
     attach_celery_task,
@@ -200,18 +200,15 @@ class WhileProcessing(PendingBase):
 
 class OnSuccess(PendingBase):
     def test_it_appears_once_ready_under_the_promised_id(self):
-        topic = Topic.objects.create(name="Plants", course=self.course)
         due = timezone.now() + timedelta(days=9)
-        body, row = self.create(
-            status="PUBLISHED", topic=str(topic.id), due_date=due.isoformat()
-        )
+        body, row = self.create(status="PUBLISHED", due_date=due.isoformat())
         self.run_task()
         assignment = Assignment.objects.get()
         self.assertEqual(str(assignment.id), str(body["assignment_id"]))
         self.assertTrue(assignment.questions)
         self.assertEqual(assignment.status, AssignmentStatus.PUBLISHED)
         self.assertIsNone(assignment.requested_status)
-        self.assertEqual((assignment.title, assignment.topic), ("Mine", topic))
+        self.assertEqual(assignment.title, "Mine")
         self.assertEqual(assignment.due_date, due)
         self.assertIsNotNone(assignment.raw_input_hash)
         self.assertFalse(PendingAssignment.objects.exists())
@@ -229,19 +226,12 @@ class OnSuccess(PendingBase):
         self.assertEqual(event.metadata["course_id"], str(self.course.id))
         self.assertFalse(self.events(AuditOutcome.FAILURE).exists())
 
-    def test_a_topic_or_category_deleted_meanwhile_leaves_it_unfiled(self):
-        topic = Topic.objects.create(name="Plants", course=self.course)
+    def test_a_category_deleted_meanwhile_leaves_it_unfiled(self):
         category = CourseCategory.objects.create(name="Essays", course=self.course)
-        self.create(topic=str(topic.id))
+        self.create()
         PendingAssignment.objects.update(category=category)
-
-        def delete_both():
-            topic.delete()
-            category.delete()
-
-        self.run_task(delete_both)
-        assignment = Assignment.objects.get()
-        self.assertEqual((assignment.topic, assignment.category), (None, None))
+        self.run_task(category.delete)
+        self.assertIsNone(Assignment.objects.get().category)
 
     def test_the_save_and_the_success_mark_are_one_transaction(self):
         _, row = self.create()

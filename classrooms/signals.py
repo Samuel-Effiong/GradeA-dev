@@ -15,7 +15,7 @@ from AutoGrader.cache_generation import (
     related_or_none,
 )
 from classrooms import grade_service
-from classrooms.models import Course, School, Session, StudentCourse, Topic
+from classrooms.models import Course, School, Session, StudentCourse
 from students.models import StudentSubmission
 
 logger = logging.getLogger(__name__)
@@ -53,12 +53,12 @@ def _course_owner_scopes(course):
 def _course_scopes(course):
     """Entities whose cached responses a course-shaped change can affect.
 
-    H-1 Stage 3 (gap G5): a course or topic change is also visible to every
-    enrolled student - the course name and topics appear in their own
+    H-1 Stage 3 (gap G5): a course change is also visible to every
+    enrolled student - the course name appears in their own
     user-keyed caches (course list, dashboards, submissions) - not only to
     the teacher who owns it. One query for the enrolled student ids, folded
     into the caller's own pipelined `bump_many`. That is O(class size) per
-    call, which is fine for a rename or a topic edit, a single write.
+    call, which is fine for a rename, a single write.
 
     An ENROLMENT does not use this: see `clear_student_course_cache`.
     """
@@ -165,13 +165,6 @@ def clear_student_course_cache(sender, instance, **kwargs):
     bump_many(
         [(SCOPE_USER, instance.student_id), (SCOPE_GLOBAL, None)]
         + _course_owner_scopes(getattr(instance, "course", None))
-    )
-
-
-@receiver([post_save, post_delete], sender=Topic)
-def clear_topic_cache(sender, instance, **kwargs):
-    bump_many(
-        _course_scopes(getattr(instance, "course", None)) + [(SCOPE_GLOBAL, None)]
     )
 
 

@@ -64,6 +64,8 @@ _TARGET_LABEL = {
     "BetaAnaylicChartViewSet": "Beta analytics chart",
     "SuperAdminDashboardView": "Dashboard",
     "SessionViewSet": "Session",
+    # Course Topics were removed (2026-12-16); kept so audit rows written
+    # before then still name their resource.
     "TopicViewSet": "Topic",
     "StudentCourseViewSet": "Student enrollment",
     "StudentSubmissionViewSet": "Student submission",

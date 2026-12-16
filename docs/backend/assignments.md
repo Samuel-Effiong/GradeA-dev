@@ -23,7 +23,6 @@ All paths relative to `/api/v1/`. `SimpleRouter(trailing_slash=False)` ([assignm
 | PATCH | `assignments/<pk>` | as above (+ credit check if `raw_input`) | **sync if `raw_input`** | [assignments/views.py:490](../../assignments/views.py#L490) |
 | PATCH | `assignments/<pk>/update-async` | `IsTeacher, HasCreditBalance` | async | [assignments/views.py:574](../../assignments/views.py#L574) |
 | DELETE | `assignments/<pk>` | as above | sync | — |
-| POST | `assignments/<pk>/associate-topic` | — | sync | [assignments/views.py:669](../../assignments/views.py#L669) |
 | POST | `assignments/upload` | `IsTeacher` (**no credit check**) | **sync — blocking AI call per file** | [assignments/views.py:739](../../assignments/views.py#L739) |
 | POST | `assignments/upload-async` | `IsTeacher, HasCreditBalance` | async, per-file fan-out | [assignments/views.py:929](../../assignments/views.py#L929) |
 | POST | `assignments/generate/<course_id>` | — | sync | [assignments/views.py:1197](../../assignments/views.py#L1197) |
@@ -92,7 +91,6 @@ All four are `--dry-run`-first, idempotent, and use `bulk_update` deliberately s
 |---|---|---|---|---|---|
 | `id` | UUID | no | `uuid4` | — | PK |
 | `course` | FK → Course | **no** | — | client | CASCADE, `related_name="assignments"` |
-| `topic` | FK → Topic | yes | — | client | CASCADE |
 | `title` | CharField(255) | yes | — | client or AI | db_index. **HTML-stripped on every save** |
 | `raw_input` | TextField | yes | — | client or AI | the ProseMirror JSON document the teacher edits. Serialised JSON *text*, not a JSONField |
 | `raw_input_hash` | CharField(64) | yes | — | **view** | `editable=False`. SHA-256 of `raw_input`, part of the uniqueness constraint |
@@ -154,7 +152,6 @@ All four are `--dry-run`-first, idempotent, and use `bulk_update` deliberately s
 ```mermaid
 erDiagram
     Course ||--o{ Assignment : "has"
-    Topic ||--o{ Assignment : "categorises"
     Assignment ||--o{ StudentSubmission : "receives"
     CustomUser ||--o{ AssignmentGenerationSession : "owns"
     Course ||--o{ AssignmentGenerationSession : "scoped to"

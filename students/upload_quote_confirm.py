@@ -242,7 +242,6 @@ def _run(quote, rows, user, request):
                 upload_assignment_async,
                 user_id=str(user.id),
                 course_id=str(quote.course_id),
-                topic_id=(quote.relaunch or {}).get("topic_id"),
                 session_id=str(session.id),
                 file_payload=payload,
                 prompt_text=BATCH_UPLOAD_PROMPT,

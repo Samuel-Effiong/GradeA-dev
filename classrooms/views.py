@@ -23,7 +23,6 @@ from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
-    OpenApiExample,
     OpenApiParameter,
     OpenApiResponse,
     extend_schema,
@@ -83,7 +82,6 @@ from .models import (  # , Classroom, ClassroomSettings
     Session,
     SessionOwnerType,
     StudentCourse,
-    Topic,
     teacher_can_reach_course,
     teacher_course_access_q,
     teacher_sessions,
@@ -106,7 +104,6 @@ from .serializers import (  # ClassroomSerializer,; ClassroomSettingsSerializer,
     StudentCourseDetailSerializer,
     StudentCourseSerializer,
     TeacherSummarySerializer,
-    TopicSerializer,
 )
 from .summary_freshness import summary_out_of_date
 from .tasks import student_summary_async
@@ -1368,7 +1365,6 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
         course = (
             Course.objects.select_related("session", "teacher", "subject_tag")
             .prefetch_related(
-                "topics",
                 # CourseSerializer nests AssignmentListSerializer and counts
                 # assignments; without this each course re-queried them.
                 Prefetch("assignments", queryset=assignments),
@@ -1403,7 +1399,7 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
         if user.user_type == UserTypes.TEACHER:
             return course.filter(teacher_course_access_q(user))
         elif user.user_type == UserTypes.STUDENT:
-            # One rule, shared with assignments and topics - see
+            # One rule, shared with assignments and sessions - see
             # COURSE_ACCESS_ENROLLMENT_STATUSES in classrooms.models.
             return course.filter(
                 enrollments__student=user,
@@ -1739,12 +1735,12 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
             raise ParseError("Only students can access their enrolled courses.")
 
         # `usr` AND `global`. The student's own enrollments bump `usr`, but
-        # this payload also serializes course names, topics and assignments
+        # this payload also serializes course names and assignments
         # owned by the TEACHER - and a teacher's course edit bumps their own
         # generation, not their students'. `global` closes that gap.
         #
         # The precise alternative was to bump every enrolled student on a
-        # course/topic/assignment change (~30 INCRs per edit, pipelined).
+        # course/assignment change (~30 INCRs per edit, pipelined).
         # Rejected on measurement: `global` moves ~6.5 times/day in
         # production while this key's 5-minute TTL expires 288 times/day, so
         # the extra invalidation is ~2% of misses - not worth a per-edit
@@ -1771,7 +1767,7 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
         # get_queryset() already scopes a student to their own non-withdrawn
         # enrollments, and carries the prefetches/annotations CourseSerializer
         # needs. Rebuilding the list by hand from bare Course rows meant
-        # student_count, topics, assignments and the roster were each fetched
+        # student_count, assignments and the roster were each fetched
         # per course.
         courses = self.get_queryset()
 
@@ -1906,60 +1902,6 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
 
         serializer = TaskInfoSerializer(data)
         return Response(serializer.data)
-
-    @extend_schema(
-        tags=["Course"],
-        summary="Create topics for a course",
-        description="Create multiple topics for a specific course. Accepts a list of topic names or topic objects.",
-        request=TopicSerializer(many=True),
-        examples=[
-            OpenApiExample(
-                "List of Objects",
-                summary="Create topics using objects",
-                description="Send a list of topic objects with the 'name' field.",
-                value={"name": "Introduction to Algebra"},
-                request_only=True,
-            ),
-            OpenApiExample(
-                "List of Strings",
-                summary="Create topics using strings",
-                description="Send a simple list of topic names as strings.",
-                value="Introduction to Algebra",
-                request_only=True,
-            ),
-        ],
-        responses={
-            201: TopicSerializer(many=True),
-            400: OpenApiResponse(description="Invalid input"),
-        },
-    )
-    @action(detail=True, methods=["post"], url_path="topics", url_name="create-topics")
-    def create_topics(self, request, pk=None):
-        """Create topics for a specific course."""
-        course = self.get_object()
-
-        # Check if request data is a list
-        if not isinstance(request.data, list):
-            return Response(
-                {"detail": "Expected a list of topics."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        topics_data = []
-        for item in request.data:
-            if isinstance(item, str):
-                topics_data.append({"name": item, "course": course.id})
-            elif isinstance(item, dict):
-                item["course"] = course.id
-                topics_data.append(item)
-
-        serializer = TopicSerializer(
-            data=topics_data, many=True, context=self.get_serializer_context()
-        )
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
 @extend_schema_view(
@@ -2610,102 +2552,3 @@ class StudentCourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
             return self.get_paginated_response(serializer.data)
         serializer = self.get_serializer(students, many=True)
         return Response(serializer.data)
-
-
-@extend_schema_view(
-    list=extend_schema(
-        tags=["Topic"],
-        summary="List all Topic",
-        parameters=[
-            OpenApiParameter(
-                name="page",
-                type=OpenApiTypes.INT,
-                location=OpenApiParameter.QUERY,
-                description="Page number for pagination",
-            ),
-            OpenApiParameter(
-                name="page_size",
-                type=OpenApiTypes.INT,
-                location=OpenApiParameter.QUERY,
-                description="Number of results per page",
-            ),
-        ],
-    ),
-    retrieve=extend_schema(
-        tags=["Topic"],
-        summary="Retrieve a Topic",
-        responses={
-            200: TopicSerializer,
-            404: OpenApiResponse(description="Topic not found"),
-            500: OpenApiResponse(description="Internal Server Error"),
-        },
-    ),
-    create=extend_schema(
-        tags=["Topic"],
-        summary="Create a new Topic",
-        description="Create a new Topic withe the required details",
-        request=TopicSerializer,
-        responses={
-            201: TopicSerializer,
-            400: OpenApiResponse(description="Invalid data provided"),
-            500: OpenApiResponse(description="Internal Server Error"),
-        },
-    ),
-    partial_update=extend_schema(
-        tags=["Topic"],
-        summary="Partially update a Topic",
-        request=TopicSerializer,
-        responses={
-            200: TopicSerializer,
-            400: OpenApiResponse(description="Invalid data provided"),
-            404: OpenApiResponse(description="Topic not found"),
-            500: OpenApiResponse(description="Internal Server Error"),
-        },
-    ),
-    destroy=extend_schema(
-        tags=["Topic"],
-        summary="Delete a Topic",
-        description="Delete a Topic by ID. This action cannot be undone.",
-        responses={
-            204: OpenApiResponse(description="Topic deleted successfully"),
-            404: OpenApiResponse(description="Topic not found"),
-            500: OpenApiResponse(description="Internal Server Error"),
-        },
-    ),
-)
-class TopicViewSet(UserCacheMixin, viewsets.ModelViewSet):
-    queryset = Topic.objects.all()
-    serializer_class = TopicSerializer
-    # `permission_classes`, not `permission_class`: the misspelling was
-    # silently ignored by DRF, which then fell back to the project-wide
-    # default of IsAuthenticated alone - so any authenticated user,
-    # students included, could create/edit/delete topics.
-    permission_classes = (IsAuthenticated, IsTeacherOrReadOnly)
-    pagination_class = StandardPageNumberPagination
-    # "options", not "option": the typo made DRF reject every OPTIONS
-    # request with 405, which breaks CORS preflight for this endpoint.
-    http_method_names = ["get", "head", "post", "delete", "patch", "options"]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
-    filterset_fields = ("name", "course__name")
-    search_fields = ("name", "course__name")
-    ordering_fields = ("name",)
-
-    def get_queryset(self):
-        user = self.request.user
-
-        if user.user_type == UserTypes.TEACHER:
-            return Topic.objects.filter(
-                teacher_course_access_q(user, prefix="course__")
-            )
-        elif user.user_type == UserTypes.STUDENT:
-            # Previously matched on "an enrollment row exists", with no
-            # status condition - so a WITHDRAWN student kept reading the
-            # topic list of a course they had been removed from.
-            return Topic.objects.filter(
-                course__enrollments__student=user,
-                course__enrollments__enrollment_status__in=(
-                    COURSE_ACCESS_ENROLLMENT_STATUSES
-                ),
-            ).distinct()
-        else:
-            return Topic.objects.none()

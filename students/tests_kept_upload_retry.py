@@ -20,7 +20,6 @@ from django.utils import timezone
 
 from audit.enums import AuditAction
 from audit.models import AuditEvent
-from classrooms.models import Topic
 from students.models import BackgroundTaskType
 from students.tests_item_retry import GRADE, UPLOAD, RetryFixture
 from students.tests_kept_uploads import BATCH_PROMPT_VERBATIM, keep
@@ -97,10 +96,11 @@ class KeptUploadRetryTests(RetryFixture, TestCase):
         self.assertEqual(envelope["params"]["resolution"], "replace_file")
         self.assertEqual(self.launched, [])
 
-    def test_a_kept_assignment_upload_is_relaunched_with_its_course_and_topic(self):
-        topic = Topic.objects.create(name="Algebra", course=self.assignment.course)
+    def test_a_kept_assignment_upload_is_relaunched_with_its_course(self):
+        """A row kept before course topics were removed (2026-12-16) still
+        holds a `topic_id`: it is not sent on."""
         item = self.item(task_type=ASSIGNMENT_UPLOAD, code="PROVIDER_FAILURE")
-        row = keep(item, relaunch={"topic_id": str(topic.id)})
+        row = keep(item, relaunch={"topic_id": "00000000-0000-0000-0000-00000000000a"})
 
         response = self.retry(item)
 
@@ -115,7 +115,6 @@ class KeptUploadRetryTests(RetryFixture, TestCase):
                     {
                         "user_id": str(self.teacher.id),
                         "course_id": str(self.assignment.course_id),
-                        "topic_id": str(topic.id),
                         "session_id": str(self.session.id),
                         "file_payload": {"kept_upload_id": str(row.id)},
                         "prompt_text": BATCH_PROMPT_VERBATIM,

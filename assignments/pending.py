@@ -61,11 +61,10 @@ SWEEP_BATCH = 200
 ENDED = Q(processing_task__status__in=TERMINAL_TASK_STATUSES)
 
 #: What the teacher chose, carried from the request to the Assignment.
-#: `topic` and `category` are read again at the save: either may be deleted
-#: while the AI works.
+#: `category` is read again at the save: it may be deleted while the AI
+#: works.
 CARRIED = (
     "course",
-    "topic",
     "category",
     "relative_weight",
     "title",
@@ -156,7 +155,7 @@ def readable(user, pk):
             teacher_course_access_q(user, prefix="course__"), pk=pk
         )
         .exclude(ENDED)
-        .select_related("course", "topic", "category")
+        .select_related("course", "category")
         .first()
     )
     return _as_assignment(row) if row is not None else None
@@ -180,7 +179,7 @@ def load(assignment_id, user, processing_task_id):
     row = (
         PendingAssignment.objects.filter(pk=assignment_id)
         .exclude(ENDED)
-        .select_related("course__session", "topic", "category")
+        .select_related("course__session", "category")
         .first()
     )
     if row is not None:
@@ -221,10 +220,7 @@ def lock_for_save(assignment, data, user, processing_task_id):
         raise CourseNotReachableError()
     if not teacher_can_reach_course(CustomUser.objects.get(pk=user.pk), row.course):
         raise CourseNotReachableError()
-    for field in ("topic_id", "category_id"):
-        setattr(assignment, field, getattr(row, field))
-    if row.topic_id is None:
-        data.pop("topic", None)
+    assignment.category_id = row.category_id
 
 
 def finish(assignment, user, processing_task_id):

@@ -48,7 +48,7 @@ from billing.testing.holds import (
     holds,
     real_billed_call,
 )
-from classrooms.models import Course, Session, Topic
+from classrooms.models import Course, Session
 from students import kept_files
 from students.item_retry import NOT_SAVED, deleted_after_days
 from students.kept_uploads import purge_due
@@ -120,7 +120,7 @@ class ParkedFixture(_Base):
             for n in range(count)
         ]
 
-    def upload(self, *estimates, route=ANSWERS, topic=None):
+    def upload(self, *estimates, route=ANSWERS):
         """POST a batch of len(estimates) files; the door's estimate for
         each file is the given value, in upload order."""
         if route == ANSWERS:
@@ -135,8 +135,6 @@ class ParkedFixture(_Base):
                 "course": str(self.course.id),
                 "assignments": self.files(len(estimates)),
             }
-            if topic is not None:
-                data["topic"] = str(topic.id)
         with patch.object(
             AIProcessor, "estimate_messages_cost", side_effect=list(estimates)
         ), self.captureOnCommitCallbacks(execute=True):
@@ -202,13 +200,12 @@ class _ParkedFilesAreKept(ParkedFixture):
         self.assertEqual(KeptUpload.objects.count(), 3)
         self.assertFalse(CreditUsageLog.objects.exists(), "nothing is charged")
 
-    def test_the_assignment_upload_keeps_its_parked_files_with_the_topic(self):
-        topic = Topic.objects.create(name="Fractions", course=self.course)
-        data = self.upload(1_000, 20_000, route=ASSIGNMENTS, topic=topic)
+    def test_the_assignment_upload_keeps_its_parked_files(self):
+        data = self.upload(1_000, 20_000, route=ASSIGNMENTS)
 
         _, parked = self.items(data)
         row = self.assertKeptParked(parked)
-        self.assertEqual(row.relaunch, {"topic_id": str(topic.id)})
+        self.assertEqual(row.relaunch, {})
 
 
 @override_settings(BILLING_HOLDS_ENABLED=True)

@@ -8,7 +8,6 @@ text = """
 # Create JSON structure
 data = {
     "course": "",
-    "topic": "",
     "raw_input": text,
 }
 

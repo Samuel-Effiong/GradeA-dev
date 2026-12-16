@@ -1,10 +1,12 @@
-# Classrooms — schools, sessions, courses, topics, enrolment
+# Classrooms — schools, sessions, courses, enrolment
+
+> Course topics were removed on 2026-12-16 (owner): units are Unit tags on assignments (`tags.TagType.UNIT`). See [docs/evidence/remove-topics/FRONTEND_NOTE.md](../evidence/remove-topics/FRONTEND_NOTE.md).
 
 > Part of the [backend reference](README.md). Related: [users-and-auth.md](users-and-auth.md), [assignments.md](assignments.md), [billing-licenses.md](billing-licenses.md), [security-and-tenancy.md](security-and-tenancy.md).
 
 ## In plain terms
 
-This app holds the structure a teacher's work sits inside: a **school** (only relevant on the licence track), an academic **session** like "Fall 2026", the **courses** taught in that session, optional **topics** inside a course, and the record of which **students are enrolled** in which course. It is also where students get added — three different ways, depending on whether they have an email address, whether they already have an account, and whether the teacher is adding one student or pasting a whole roster. One quietly important rule lives here: two students with exactly the same name cannot be in the same course, because the name is how a scanned paper gets matched back to a person.
+This app holds the structure a teacher's work sits inside: a **school** (only relevant on the licence track), an academic **session** like "Fall 2026", the **courses** taught in that session, and the record of which **students are enrolled** in which course. It is also where students get added — three different ways, depending on whether they have an email address, whether they already have an account, and whether the teacher is adding one student or pasting a whole roster. One quietly important rule lives here: two students with exactly the same name cannot be in the same course, because the name is how a scanned paper gets matched back to a person.
 
 ---
 
@@ -28,23 +30,17 @@ All paths relative to `/api/v1/`. Router is `SimpleRouter(trailing_slash=False)`
 | POST | `course/renew-student-token` | **AllowAny**, `register` throttle | [classrooms/views.py:2116](../../classrooms/views.py#L2116) |
 | GET | `course/my-courses` | IsAuthenticated (student) | [classrooms/views.py:2226](../../classrooms/views.py#L2226) |
 | GET | `course/<pk>/student-summary` | `IsTeacher` + `HasCreditBalance` | [classrooms/views.py:2319](../../classrooms/views.py#L2319) |
-| POST | `course/<pk>/topics` | teacher (scoped) | [classrooms/views.py:2394](../../classrooms/views.py#L2394) |
 | GET/PATCH/DELETE | `student-course` | IsAuthenticated + `IsTeacherOrReadOnly` | [classrooms/views.py:2679](../../classrooms/views.py#L2679) |
 | GET | `student-course/my-students` | `IsTeacher` | [classrooms/views.py:2793](../../classrooms/views.py#L2793) |
-| CRUD | `topics` | see note below | [classrooms/views.py:3028](../../classrooms/views.py#L3028) |
 
 **`CourseCategoryViewSet` is defined but not routed** ([classrooms/views.py:2890](../../classrooms/views.py#L2890)) — it is absent from `classrooms/urls.py`, so `CourseCategory` has no API surface at all.
-
-**`TopicViewSet` has two typos that disable protections** ([classrooms/views.py:3031-3033](../../classrooms/views.py#L3031-L3033)):
-- `permission_class` (singular) instead of `permission_classes` — DRF ignores the attribute entirely, so the viewset falls back to the project default `IsAuthenticated`. **`IsTeacherOrReadOnly` is not in effect**; any authenticated user can POST/PATCH/DELETE a topic subject only to the queryset scoping.
-- `"option"` instead of `"options"` in `http_method_names` — OPTIONS preflight is not allowed on this viewset.
 
 ### Celery tasks & signals
 
 | Kind | Name | Source |
 |---|---|---|
 | Celery task | `classrooms.tasks.student_summary_async` (`bind=True`, **no retries, no time limit**) | [classrooms/tasks.py:10](../../classrooms/tasks.py#L10) |
-| Signal | `post_save`/`post_delete` on `School`, `Session`, `Course`, `StudentCourse`, `Topic` → cache clear | [classrooms/signals.py:22-117](../../classrooms/signals.py#L22-L117) |
+| Signal | `post_save`/`post_delete` on `School`, `Session`, `Course`, `StudentCourse` → cache clear | [classrooms/signals.py:22-117](../../classrooms/signals.py#L22-L117) |
 | Signal | `post_save` on `Course` → first-course milestone alert | [classrooms/signals.py:64-86](../../classrooms/signals.py#L64-L86) |
 | Signal | `post_save`/`post_delete` on `students.StudentSubmission` → **recalculate `final_grade`** | [classrooms/signals.py:184-201](../../classrooms/signals.py#L184-L201) |
 
@@ -113,9 +109,9 @@ An academic period. This model carries the individual-vs-school ownership split.
 
 `is_active` has no API path that sets it to `False` and no queryset filters on it — it is currently inert.
 
-### `Topic` ([classrooms/models.py:154-176](../../classrooms/models.py#L154-L176))
+### `Topic` (removed)
 
-`id` UUID PK, `name` CharField(100) db_index, `course` FK nullable (CASCADE, `related_name="topics"`), `created_at`. Unique on `(name, course)`. Same `__str__` NULL hazard as `Course`.
+Dormant since 2026-12-16: no route, serializer or report reads or writes it. It stays in the model state for one release so a course delete still removes its old rows; the contract step drops the table.
 
 ### `CourseCategory` ([classrooms/models.py:179-184](../../classrooms/models.py#L179-L184))
 
@@ -183,7 +179,6 @@ erDiagram
     CustomUser ||--o{ Session : "owns (INDIVIDUAL type)"
     Session ||--o{ Course : "contains"
     CustomUser ||--o{ Course : "teaches"
-    Course ||--o{ Topic : "has"
     Course ||--o{ StudentCourse : "enrols"
     CustomUser ||--o{ StudentCourse : "is enrolled via"
     Course ||--o{ Assignment : "has"
@@ -233,7 +228,7 @@ Note `admin_schools.first()` for a school admin: a user administering more than 
 
 That is worth pausing on: a super admin cannot list courses through this endpoint. School-level course visibility is served by the dashboard endpoints instead ([dashboard.md](dashboard.md)).
 
-The queryset prefetches `topics` and non-withdrawn enrolments into `active_enrollments`, and annotates `student_count` as a distinct count excluding withdrawn.
+The queryset prefetches non-withdrawn enrolments into `active_enrollments`, and annotates `student_count` as a distinct count excluding withdrawn.
 
 `StudentCourseViewSet.get_queryset()` ([classrooms/views.py:2709-2742](../../classrooms/views.py#L2709-L2742)) scopes to `course__teacher=user` for teachers, `student=user` for students, `none()` otherwise. `http_method_names` excludes `post` — enrolments are created only through the course actions, never by a direct POST.
 
@@ -458,9 +453,8 @@ Five signal handlers clear wildcard patterns on every write ([classrooms/signals
 |---|---|
 | `School` | `*superadmin*`, `*schooladmin*`, `schools:*`, `courses:*`, `sessions:*` |
 | `Session` | `*superadmin*`, `*schooladmin*`, `*school*`, `sessions:*`, `courses:*`, `assignments:*`, `studentsubmissions:*` |
-| `Course` | the above plus `*teacheradmin*`, `*studentadmin*`, `*user*`, `studentcourses:*`, `topics:*` (12 patterns) |
+| `Course` | the above plus `*teacheradmin*`, `*studentadmin*`, `*user*`, `studentcourses:*` |
 | `StudentCourse` | 11 patterns |
-| `Topic` | 8 patterns |
 
 **This module defines its own `delete_cache_patterns`** ([classrooms/signals.py:14-19](../../classrooms/signals.py#L14-L19)) that shadows the batching helper in `AutoGrader.cache_utils`. It calls `cache.delete_pattern` immediately in a loop and does **not** deduplicate or participate in `batched_cache_invalidation`.
 

@@ -8,7 +8,9 @@ before any C1 change, with:
         assignments.tests_c1_dark_snapshot --settings=settings_worktree
 
 Only UUIDs are replaced (by stable labels, since ids are random); every
-other byte is the response's own: key order, spacing, values.
+other byte is the response's own: key order, spacing, values. Course topics
+were removed on 2026-12-16: the `topic` key was taken out of the recorded
+files, nothing else.
 """
 
 import os
@@ -24,13 +26,7 @@ from freezegun import freeze_time
 from rest_framework.test import APIClient
 
 from assignments.models import Assignment, AssignmentStatus
-from classrooms.models import (
-    Course,
-    EnrollmentStatusType,
-    Session,
-    StudentCourse,
-    Topic,
-)
+from classrooms.models import Course, EnrollmentStatusType, Session, StudentCourse
 from students.models import StudentSubmission
 from users.models import CustomUser, UserTypes
 
@@ -85,7 +81,6 @@ class AssignmentResponsesUnchangedWhileDark(TestCase):
                 ),
                 "course",
             )
-            topic = label(Topic.objects.create(name="Cells", course=course), "topic")
             StudentCourse.objects.create(
                 student=cls.student,
                 course=course,
@@ -95,7 +90,6 @@ class AssignmentResponsesUnchangedWhileDark(TestCase):
                 Assignment.objects.create(
                     title="Cell structure",
                     course=course,
-                    topic=topic,
                     total_points=10,
                     due_date=NOW - timedelta(days=1),
                     status=AssignmentStatus.PUBLISHED,

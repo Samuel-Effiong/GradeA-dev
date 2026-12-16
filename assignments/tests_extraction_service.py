@@ -18,7 +18,7 @@ What is pinned here, in order of how expensive the bug would be:
     take" is answerable from the row.
   * `ai_generated` is forced False and `ai_raw_payload` captures what the
     model actually returned - the audit trail for a disputed grade.
-  * Course/topic resolution falls back to the existing assignment's, so a
+  * Course resolution falls back to the existing assignment's, so a
     re-extraction cannot silently move an assignment to another course.
   * A cancelled task is refused BEFORE the billed call, not after.
 """
@@ -30,7 +30,7 @@ from django.test import TestCase
 
 from assignments.models import Assignment, AssignmentStatus
 from assignments.services import AssignmentProcessingService
-from classrooms.models import Course, Session, Topic
+from classrooms.models import Course, Session
 from students.exceptions import TaskCancelledError
 from users.models import CustomUser, UserTypes
 
@@ -79,7 +79,6 @@ class ExtractAssignmentDataTest(TestCase):
         self.course = Course.objects.create(
             name="Extract Course", teacher=self.teacher, session=self.session
         )
-        self.topic = Topic.objects.create(name="Extract Topic", course=self.course)
         self.content = [{"type": "text", "text": "extract this"}]
 
     def _extract(self, mock_ai, **kwargs):
@@ -191,23 +190,6 @@ class ExtractAssignmentDataTest(TestCase):
         data = self._extract(mock_ai, assignment=assignment, course=other)
 
         self.assertEqual(data["course"], other.id)
-
-    @patch("assignments.services.ai_processor.extract_assignment_with_retry")
-    def test_topic_is_carried_over_and_can_be_cleared_deliberately(self, mock_ai):
-        assignment = Assignment.objects.create(
-            title="Existing",
-            course=self.course,
-            topic=self.topic,
-            status=AssignmentStatus.DRAFT,
-        )
-
-        carried = self._extract(mock_ai, assignment=assignment)
-        self.assertEqual(carried["topic"], self.topic.id)
-
-        # topic=None means "no change requested", so the existing topic is
-        # still carried; only an explicit different topic replaces it.
-        again = self._extract(mock_ai, assignment=assignment, topic=None)
-        self.assertEqual(again["topic"], self.topic.id)
 
     @patch("assignments.services.ai_processor.extract_assignment_with_retry")
     def test_raw_input_is_attached_verbatim_when_supplied(self, mock_ai):

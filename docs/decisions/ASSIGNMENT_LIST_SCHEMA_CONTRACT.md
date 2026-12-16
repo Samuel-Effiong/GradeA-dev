@@ -16,8 +16,8 @@ review:
 
 | Caller | Serializer | Fields returned |
 |---|---|---|
-| Teacher | `AssignmentListSerializer` | 17: `id`, `course`, `topic`, `title`, `instructions`, `total_points`, `question_count`, `assignment_type`, `status`, `created_at`, `due_date`, `auto_grade_on_due_date`, `extraction_confidence`, `submission_count`, `scheduled_grading_at`, `grading_task_name`, `is_grading_scheduled` |
-| Student | `AssignmentListStudentSerializer` | 11: `id`, `title`, `course`, `course_title`, `topic`, `due_date`, `status`, `score`, `total_points`, `grade_letter`, `remaining_attempts` |
+| Teacher | `AssignmentListSerializer` | 17: `id`, `course`, `topic` (removed 2026-12-16), `title`, `instructions`, `total_points`, `question_count`, `assignment_type`, `status`, `created_at`, `due_date`, `auto_grade_on_due_date`, `extraction_confidence`, `submission_count`, `scheduled_grading_at`, `grading_task_name`, `is_grading_scheduled` |
+| Student | `AssignmentListStudentSerializer` | 11: `id`, `title`, `course`, `course_title`, `topic` (removed 2026-12-16), `due_date`, `status`, `score`, `total_points`, `grade_letter`, `remaining_attempts` |
 
 The two shapes overlap but neither contains the other. `score`,
 `grade_letter`, `remaining_attempts` and `course_title` are student-only;

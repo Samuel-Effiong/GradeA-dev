@@ -33,7 +33,6 @@ from classrooms.models import (
     School,
     Session,
     StudentCourse,
-    Topic,
 )
 from classrooms.services import NOT_A_STUDENT_MESSAGE
 from classrooms.tests_support_add_by_email import add_by_email
@@ -92,9 +91,6 @@ class AttackBase(APITestCase):
         self.course_b = Course.objects.create(
             name="Secret B", teacher=self.teacher_b, session=self.session_b
         )
-
-        self.topic_a = Topic.objects.create(name="Topic A", course=self.course_a)
-        self.topic_b = Topic.objects.create(name="Topic B", course=self.course_b)
 
         self.assignment_b = Assignment.objects.create(
             title="B homework",
@@ -158,13 +154,6 @@ class CrossTenantReadAttacks(AttackBase):
         )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_teacher_cannot_reach_another_teachers_topic(self):
-        self.as_(self.teacher_a)
-        response = self.client.get(
-            reverse("topic-detail", kwargs={"pk": self.topic_b.id})
-        )
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-
     def test_teacher_cannot_reach_another_teachers_enrollment(self):
         self.as_(self.teacher_a)
         response = self.client.get(
@@ -181,11 +170,6 @@ class CrossTenantReadAttacks(AttackBase):
         self.as_(self.student_a)
         found = self.ids(self.client.get(reverse("course-list")))
         self.assertNotIn(str(self.course_b.id), found)
-
-    def test_student_cannot_see_another_schools_topics(self):
-        self.as_(self.student_a)
-        found = self.ids(self.client.get(reverse("topic-list")))
-        self.assertNotIn(str(self.topic_b.id), found)
 
     def test_student_cannot_see_another_schools_session(self):
         self.as_(self.student_a)
@@ -245,18 +229,6 @@ class FilterParameterSmugglingAttacks(AttackBase):
         )
         self.assertEqual(self.ids(response), set())
 
-    def test_topic_course_name_filter_cannot_reach_another_teachers_topic(self):
-        self.as_(self.teacher_a)
-        response = self.client.get(
-            reverse("topic-list"), {"course__name": self.course_b.name}
-        )
-        self.assertEqual(self.ids(response), set())
-
-    def test_topic_search_cannot_reach_another_teachers_topic(self):
-        self.as_(self.teacher_a)
-        response = self.client.get(reverse("topic-list"), {"search": "Topic B"})
-        self.assertEqual(self.ids(response), set())
-
     def test_course_search_cannot_reach_another_teachers_course(self):
         self.as_(self.teacher_a)
         response = self.client.get(reverse("course-list"), {"search": "Secret B"})
@@ -277,7 +249,7 @@ class FilterParameterSmugglingAttacks(AttackBase):
 class EnrollmentStatusAttacks(AttackBase):
     """WITHDRAWN and PENDING students must lose course access everywhere.
 
-    Course, session, topic and assignment reads must agree - a student
+    Course, session and assignment reads must agree - a student
     locked out of one but not the others is still leaking.
     """
 
@@ -289,7 +261,6 @@ class EnrollmentStatusAttacks(AttackBase):
         self.as_(self.student_a)
         return {
             "courses": self.ids(self.client.get(reverse("course-list"))),
-            "topics": self.ids(self.client.get(reverse("topic-list"))),
             "sessions": self.ids(self.client.get(reverse("session-list"))),
             "assignments": self.ids(self.client.get(reverse("assignment-list"))),
         }
@@ -298,23 +269,17 @@ class EnrollmentStatusAttacks(AttackBase):
         self._set_status(EnrollmentStatusType.ENROLLED)
         visible = self._visible_to_student_a()
         self.assertIn(str(self.course_a.id), visible["courses"])
-        self.assertIn(str(self.topic_a.id), visible["topics"])
         self.assertIn(str(self.session_a.id), visible["sessions"])
 
     def test_completed_student_keeps_their_history_everywhere(self):
         self._set_status(EnrollmentStatusType.COMPLETED)
         visible = self._visible_to_student_a()
         self.assertIn(str(self.course_a.id), visible["courses"])
-        self.assertIn(str(self.topic_a.id), visible["topics"])
         self.assertIn(str(self.session_a.id), visible["sessions"])
 
     def test_withdrawn_student_loses_course_access(self):
         self._set_status(EnrollmentStatusType.WITHDRAWN)
         self.assertEqual(self._visible_to_student_a()["courses"], set())
-
-    def test_withdrawn_student_loses_topic_access(self):
-        self._set_status(EnrollmentStatusType.WITHDRAWN)
-        self.assertEqual(self._visible_to_student_a()["topics"], set())
 
     def test_withdrawn_student_loses_session_access(self):
         self._set_status(EnrollmentStatusType.WITHDRAWN)
@@ -327,10 +292,6 @@ class EnrollmentStatusAttacks(AttackBase):
     def test_pending_student_loses_course_access(self):
         self._set_status(EnrollmentStatusType.PENDING)
         self.assertEqual(self._visible_to_student_a()["courses"], set())
-
-    def test_pending_student_loses_topic_access(self):
-        self._set_status(EnrollmentStatusType.PENDING)
-        self.assertEqual(self._visible_to_student_a()["topics"], set())
 
     def test_pending_student_loses_session_access(self):
         self._set_status(EnrollmentStatusType.PENDING)
@@ -379,29 +340,6 @@ class WriteAndPrivilegeAttacks(AttackBase):
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_student_cannot_create_a_topic(self):
-        self.as_(self.student_a)
-        response = self.client.post(
-            reverse("topic-list"), {"name": "X", "course": str(self.course_a.id)}
-        )
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-
-    def test_student_cannot_delete_a_topic(self):
-        self.as_(self.student_a)
-        response = self.client.delete(
-            reverse("topic-detail", kwargs={"pk": self.topic_a.id})
-        )
-        self.assertIn(
-            response.status_code,
-            (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
-        )
-        self.assertTrue(Topic.objects.filter(pk=self.topic_a.id).exists())
-
-    def test_teacher_cannot_delete_another_teachers_topic(self):
-        self.as_(self.teacher_a)
-        self.client.delete(reverse("topic-detail", kwargs={"pk": self.topic_b.id}))
-        self.assertTrue(Topic.objects.filter(pk=self.topic_b.id).exists())
-
     def test_teacher_cannot_enroll_into_another_teachers_course(self):
         self.as_(self.teacher_a)
         response = self.client.post(
@@ -446,16 +384,6 @@ class WriteAndPrivilegeAttacks(AttackBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(Course.objects.filter(name="Trespass").exists())
 
-    def test_teacher_cannot_create_topics_on_another_teachers_course(self):
-        self.as_(self.teacher_a)
-        response = self.client.post(
-            reverse("course-create-topics", kwargs={"pk": self.course_b.id}),
-            ["Injected"],
-            format="json",
-        )
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertFalse(Topic.objects.filter(name="Injected").exists())
-
     def test_teacher_cannot_generate_a_summary_for_another_teachers_student(self):
         self.fund(self.teacher_a)
         self.as_(self.teacher_a)
@@ -480,7 +408,6 @@ class WriteAndPrivilegeAttacks(AttackBase):
         self.client.force_authenticate(None)
         for name in [
             "course-list",
-            "topic-list",
             "session-list",
             "student-course-list",
             "school-list",
@@ -495,7 +422,7 @@ class WriteAndPrivilegeAttacks(AttackBase):
     def test_a_random_uuid_is_a_404_not_a_500(self):
         self.as_(self.teacher_a)
         stranger = uuid.uuid4()
-        for name in ["course-detail", "topic-detail", "student-course-detail"]:
+        for name in ["course-detail", "student-course-detail"]:
             response = self.client.get(reverse(name, kwargs={"pk": stranger}))
             self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND, name)
 

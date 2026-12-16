@@ -194,6 +194,14 @@ class Course(models.Model):
 
 
 class Topic(models.Model):
+    """DORMANT (remove course Topics, owner 2026-12-16; plan
+    docs/evidence/remove-topics/PLAN.md §3). No route, serializer, task or
+    report reads or writes it now. It stays in the model state for one
+    release so that deleting a course still deletes its old topic rows (the
+    table's foreign key to the course would refuse the delete otherwise),
+    and the contract step (push 2) deletes the model and drops the table.
+    Do not use it."""
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100, db_index=True)
     course = models.ForeignKey(
@@ -335,7 +343,7 @@ class EnrollmentStatusType(models.TextChoices):
 
 
 #: The enrollment states that entitle a student to READ a course's content
-#: (its assignments, their PDFs, its topics).
+#: (its assignments and their PDFs).
 #:
 #: Derived from the rules the rest of the codebase already applies, not
 #: invented here:
@@ -357,7 +365,8 @@ class EnrollmentStatusType(models.TextChoices):
 #: read-authorization rule; that one is a reporting rule.
 #:
 #: THE SINGLE SOURCE OF TRUTH for what a student may read. Before this was
-#: unified, four endpoints disagreed about the same question:
+#: unified, four endpoints disagreed about the same question (the fourth,
+#: course topics, was removed on 2026-12-16):
 #:   * assignments   - ENROLLED + COMPLETED
 #:   * courses       - anything except WITHDRAWN (so PENDING too)
 #:   * sessions      - ENROLLED only (so a COMPLETED student could open an

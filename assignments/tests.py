@@ -18,13 +18,7 @@ from assignments.signals import assignment_due_reminder_task_name
 from assignments.tasks import send_assignment_due_reminder
 from billing.access_control import AIFeatureNotAvailableError
 from billing.errors import InsufficientCreditsError
-from classrooms.models import (
-    Course,
-    EnrollmentStatusType,
-    Session,
-    StudentCourse,
-    Topic,
-)
+from classrooms.models import Course, EnrollmentStatusType, Session, StudentCourse
 from students.models import StudentSubmission
 from users.models import CustomUser, UserTypes
 
@@ -279,8 +273,6 @@ class AssignmentGenerationDraftAPITest(APITestCase):
     ):
         self.course.description = "A course on the Old and New Testaments."
         self.course.save(update_fields=["description"])
-        Topic.objects.create(course=self.course, name="Genesis")
-        Topic.objects.create(course=self.course, name="Parables")
 
         mock_generate_assignment.return_value = generated_assignment_payload()
 
@@ -296,25 +288,8 @@ class AssignmentGenerationDraftAPITest(APITestCase):
             "Course description: A course on the Old and New Testaments.",
             course_context,
         )
-        self.assertIn("Genesis", course_context)
-        self.assertIn("Parables", course_context)
-
-    @patch("assignments.views.ai_processor.generate_assignment_from_prompt_with_retry")
-    def test_course_context_caps_topic_list_at_fifteen(self, mock_generate_assignment):
-        for i in range(20):
-            Topic.objects.create(course=self.course, name=f"Topic {i:02d}")
-
-        mock_generate_assignment.return_value = generated_assignment_payload()
-
-        self.client.post(
-            reverse("assignment-generate", kwargs={"course_id": self.course.id}),
-            {"prompt": "Create a one-question biology quiz."},
-            format="json",
-        )
-
-        course_context = mock_generate_assignment.call_args.kwargs["course_context"]
-        topic_count = course_context.count("Topic ")
-        self.assertEqual(topic_count, 15)
+        # Course Topics were removed (owner 2026-12-16): nothing else.
+        self.assertNotIn("topic", course_context.lower())
 
     @patch("assignments.views.ai_processor.generate_assignment_from_prompt_with_retry")
     def test_self_assessment_is_sanitized_in_clarification_response(

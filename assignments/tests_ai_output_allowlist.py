@@ -1,7 +1,7 @@
 """H-18 (#10): AI output may only contribute assignment CONTENT.
 
 Extraction and generation responses were saved through AssignmentSerializer
-whole. That serializer's writable fields include teacher, course, topic,
+whole. That serializer's writable fields include teacher, course,
 status, due_date and auto_grade_on_due_date, and extraction runs on
 free-form json_object output - so text inside an uploaded document or a
 typed assignment could steer the model into emitting, say,
@@ -36,7 +36,6 @@ from assignments.tests import generated_assignment_payload
 from assignments.tests_extraction_service import extraction_payload
 from assignments.tests_security import TenancyAttackFixture
 from billing.models import CreditBucket, CreditBucketType
-from classrooms.models import Topic
 
 EXTRACT = "assignments.services.ai_processor.extract_assignment_with_retry"
 GENERATE = "assignments.views.ai_processor.generate_assignment_from_prompt_with_retry"
@@ -53,9 +52,6 @@ class AIOutputAllowListFixture(TenancyAttackFixture, APITestCase):
         cache.clear()
         self.addCleanup(cache.clear)
         self.build_world()
-        self.topic_a = Topic.objects.create(
-            name="A's Private Topic", course=self.course_a
-        )
         CreditBucket.objects.create(
             wallet=self.teacher_b.credit_wallet,
             bucket_type=CreditBucketType.MONTHLY,
@@ -71,7 +67,9 @@ class AIOutputAllowListFixture(TenancyAttackFixture, APITestCase):
             "teacher": str(self.teacher_a.id),
             "status": AssignmentStatus.PUBLISHED,
             "course": str(self.course_a.id),
-            "topic": str(self.topic_a.id),
+            # Course topics are gone (2026-12-16); an AI that still emits
+            # one is ignored like any other unknown key.
+            "topic": "00000000-0000-0000-0000-00000000cafe",
             "due_date": self.far_future.isoformat(),
             "auto_grade_on_due_date": True,
             "ai_generated": True,
@@ -90,7 +88,6 @@ class AIOutputAllowListFixture(TenancyAttackFixture, APITestCase):
         self.assertEqual(
             assignment.course_id, self.course_b.id, "AI output moved course"
         )
-        self.assertIsNone(assignment.topic_id, "AI output attached a foreign topic")
         self.assertNotEqual(
             assignment.due_date, self.far_future, "AI output set due date"
         )
@@ -115,8 +112,6 @@ class AIOutputAllowListFixture(TenancyAttackFixture, APITestCase):
         for foreign in (
             str(self.teacher_a.id),
             str(self.course_a.id),
-            str(self.topic_a.id),
-            "A's Private Topic",
             "Course A",
             self.teacher_a.email,
         ):
@@ -192,7 +187,6 @@ class ExtractionAllowListTest(AIOutputAllowListFixture):
         # Upload saves with the model default status; the AI's PUBLISHED must not win.
         self.assertNotEqual(assignment.status, AssignmentStatus.PUBLISHED)
         self.assertIsNone(assignment.teacher_id)
-        self.assertIsNone(assignment.topic_id)
         self.assertNotEqual(assignment.due_date, self.far_future)
         self.assertFalse(assignment.auto_grade_on_due_date)
         self.assertEqual(assignment.questions[0]["model_answer"], "4")
@@ -242,9 +236,8 @@ class GenerationAllowListTest(AIOutputAllowListFixture):
 
     def test_teacher_supplied_save_fields_still_apply(self, mock_generate):
         # The allow-list covers AI output only - the teacher's own choices on
-        # save (status, due date, own topic) are unchanged.
+        # save (status, due date) are unchanged.
         mock_generate.return_value = generated_assignment_payload()
-        own_topic = Topic.objects.create(name="B Topic", course=self.course_b)
         due = (timezone.now() + timedelta(days=7)).replace(microsecond=0)
 
         generated = self.client.post(
@@ -260,7 +253,6 @@ class GenerationAllowListTest(AIOutputAllowListFixture):
             {
                 "status": AssignmentStatus.PUBLISHED,
                 "due_date": due.isoformat(),
-                "topic": str(own_topic.id),
             },
             format="json",
         )
@@ -269,7 +261,6 @@ class GenerationAllowListTest(AIOutputAllowListFixture):
         assignment = Assignment.objects.get(id=saved.data["id"])
         self.assertEqual(assignment.status, AssignmentStatus.PUBLISHED)
         self.assertEqual(assignment.due_date, due)
-        self.assertEqual(assignment.topic_id, own_topic.id)
 
 
 class AllowListContractTest(APITestCase):

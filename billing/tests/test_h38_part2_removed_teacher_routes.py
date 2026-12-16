@@ -57,7 +57,6 @@ from classrooms.models import (
     Session,
     SessionOwnerType,
     StudentCourse,
-    Topic,
 )
 from classrooms.tests_support_add_by_email import add_by_email
 from classrooms.views import StudentCourseViewSet
@@ -197,8 +196,8 @@ def fund_wallet(user):
 
 
 class RemovedTeacherRoutesBase(TeacherRemovalBase):
-    """The base scaffold, plus an assignment, a graded submission and a topic
-    inside School A's course, and then the teacher's removal."""
+    """The base scaffold, plus an assignment and a graded submission inside
+    School A's course, and then the teacher's removal."""
 
     def setUp(self):
         super().setUp()
@@ -224,7 +223,6 @@ class RemovedTeacherRoutesBase(TeacherRemovalBase):
                 "grading_confidence": 0.9,
             },
         )
-        self.topic = Topic.objects.create(name="Cells", course_id=self.course_id)
         self.remove_teacher()
         self.client_t = jwt_client(self.teacher.email)
 
@@ -341,16 +339,6 @@ class RemovedTeacherAssignmentRouteTests(RemovedTeacherRoutesBase):
         self.assertFalse(written)
         self.assertFalse(AssignmentGenerationMessage.objects.exists())
         self.assertFalse(model.called)
-
-    def test_associate_topic(self):
-        response = self.client_t.patch(
-            f"{API}/assignments/{self.assignment.id}/associate-topic"
-            f"?topic_id={self.topic.id}",
-            format="json",
-        )
-        changed = self.reload(self.assignment).topic_id is not None
-        note("assignments/views.py associate-topic", "WRITE", response, changed)
-        self.assertFalse(changed)
 
     def test_grade_all(self):
         # Funded past HasCreditBalance, so the refusal is the H-38 guard:
@@ -479,48 +467,6 @@ class RemovedTeacherSubmissionRouteTests(RemovedTeacherRoutesBase):
 
 
 class RemovedTeacherClassroomRouteTests(RemovedTeacherRoutesBase):
-    def test_list_topics(self):
-        response = self.client_t.get(f"{API}/topics", {"page_size": 100})
-        leaked = str(self.topic.id) in response.content.decode()
-        note("classrooms/views.py:2392 topics list", "READ", response, leaked)
-        self.assertFalse(leaked)
-
-    def test_create_topic_in_the_school_course(self):
-        before = Topic.objects.filter(course_id=self.course_id).count()
-        response = self.client_t.post(
-            f"{API}/topics",
-            {"name": "Injected", "course": self.course_id},
-            format="json",
-        )
-        changed = Topic.objects.filter(course_id=self.course_id).count() != before
-        note("classrooms/views.py topics create", "WRITE", response, changed)
-        self.assertFalse(changed)
-
-    def test_patch_topic(self):
-        response = self.client_t.patch(
-            f"{API}/topics/{self.topic.id}", {"name": "Hijacked"}, format="json"
-        )
-        changed = self.reload(self.topic).name != "Cells"
-        note("classrooms/views.py:2392 topic patch", "WRITE", response, changed)
-        self.assertFalse(changed)
-
-    def test_delete_topic(self):
-        response = self.client_t.delete(f"{API}/topics/{self.topic.id}")
-        gone = not Topic.objects.filter(pk=self.topic.pk).exists()
-        note("classrooms/views.py:2392 topic delete", "DELETE", response, gone)
-        self.assertFalse(gone)
-
-    def test_create_topic_through_the_course_action(self):
-        before = Topic.objects.filter(course_id=self.course_id).count()
-        response = self.client_t.post(
-            f"{API}/course/{self.course_id}/topics",
-            ["Injected via course"],
-            format="json",
-        )
-        changed = Topic.objects.filter(course_id=self.course_id).count() != before
-        note("classrooms/views.py:1723 course topics", "WRITE", response, changed)
-        self.assertFalse(changed)
-
     def test_student_course_list(self):
         response = self.client_t.get(f"{API}/student-course", {"page_size": 100})
         leaked = str(self.student.id) in response.content.decode()

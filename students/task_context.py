@@ -29,7 +29,7 @@ def get_task_context(processing_task: BackgroundProcessingTask) -> Dict[str, Any
 
     task_type = processing_task.task_type
     # A typed create's assignment exists only once it is ready: until then
-    # the pending one has the same id, course and topic.
+    # the pending one has the same id and course.
     assignment = processing_task.assignment or getattr(
         processing_task, "pending_assignment", None
     )
@@ -125,8 +125,6 @@ def get_task_context(processing_task: BackgroundProcessingTask) -> Dict[str, Any
         additional["assignment_id"] = str(assignment.id)
         if assignment.course_id:
             additional["course_id"] = str(assignment.course_id)
-        if assignment.topic_id:
-            additional["topic_id"] = str(assignment.topic_id)
 
     if submission:
         additional["submission_id"] = str(submission.id)

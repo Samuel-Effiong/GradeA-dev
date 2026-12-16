@@ -43,7 +43,6 @@ from classrooms.models import (
     School,
     Session,
     StudentCourse,
-    Topic,
 )
 from dashboard.services import (
     StudentWeeklySummaryService,
@@ -51,6 +50,8 @@ from dashboard.services import (
     WeeklyCourseSummaryService,
 )
 from students.models import StudentSubmission
+from tags.models import AssignmentTag, TagType
+from tags.services import get_or_create_tag
 from users.models import CustomUser, UserTypes
 
 API = "/api/v1/"
@@ -97,7 +98,7 @@ def rows(data):
     return data["results"] if isinstance(data, dict) and "results" in data else data
 
 
-@override_settings(GRADE_CATEGORIES_ENABLED=True)  # on in production
+@override_settings(GRADE_CATEGORIES_ENABLED=True, TAGS_ENABLED=True)  # on in production
 class RegradeAverageBase(TransactionTestCase):
     #: Ann's Quiz is the one re-graded; whether it was released first.
     ann_quiz_released = True
@@ -183,15 +184,18 @@ class RegradeAverageBase(TransactionTestCase):
         )
 
     def assignment(self, title, kind, each):
-        return Assignment.objects.create(
+        assignment = Assignment.objects.create(
             title=title,
             course=self.course,
-            topic=Topic.objects.create(name=f"{title} topic", course=self.course),
             assignment_type=kind,
             status=AssignmentStatus.PUBLISHED,
             total_points=each * 2,
             questions=[question(1, each), question(2, each)],
         )
+        # Its unit, read by the course page's by-unit average.
+        unit, _ = get_or_create_tag(self.teacher, TagType.UNIT, f"{title} unit")
+        AssignmentTag.objects.create(assignment=assignment, tag=unit)
+        return assignment
 
     # -- changing a grade, through the routes ------------------------------
 
@@ -291,7 +295,7 @@ class RegradeAverageBase(TransactionTestCase):
         )
         data = self.get(self.teacher, f"teacher-admin/dashboard/courses/{course}")
         performance = data["performance"]
-        for name, kind in (("type", "SHORT-ANSWER"), ("topic", "Quiz topic")):
+        for name, kind in (("type", "SHORT-ANSWER"), ("unit", "Quiz unit")):
             entry = next(
                 e
                 for e in performance[f"average_assignment_grade_by_{name}"]
@@ -395,7 +399,7 @@ class RegradeAverageBase(TransactionTestCase):
         "T my students": 46.67,
         "T overview: course average": 70.0,
         "T course page: by type": 60.0,
-        "T course page: by topic": 60.0,
+        "T course page: by unit": 60.0,
         "T course page: lowest assignment": ("Quiz", 60.0),
         "T assignment page: average": 60.0,
         "T assignment page: question 1": 60.0,
@@ -428,7 +432,7 @@ class RegradeAverageBase(TransactionTestCase):
         "T my students": 63.33,
         "T overview: course average": 78.33,
         "T course page: by type": 85.0,
-        "T course page: by topic": 85.0,
+        "T course page: by unit": 85.0,
         # Essay: (10 + 20) / 40, now the lower of the two.
         "T course page: lowest assignment": ("Essay", 75.0),
         "T assignment page: average": 85.0,

@@ -3,7 +3,7 @@ from django.test import TestCase
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from classrooms.models import Course, Session, Topic
+from classrooms.models import Course, Session
 from classrooms.serializers import CourseSerializer
 
 User = get_user_model()
@@ -26,15 +26,9 @@ class CourseSerializerTest(TestCase):
         request.user = self.user
         self.context = {"request": Request(request)}
 
-    def test_course_serializer_contains_topics(self):
-        """Verify that topics are correctly serialized within CourseSerializer."""
-        # Create topics for the course
-        Topic.objects.create(name="Algebra", course=self.course)
-        Topic.objects.create(name="Geometry", course=self.course)
-
+    def test_course_serializer_has_no_topics(self):
+        """Course topics were removed (owner 2026-12-16): units are Unit tags
+        on assignments."""
         serializer = CourseSerializer(instance=self.course, context=self.context)
-        self.assertIn("topics", serializer.data)
-        self.assertEqual(len(serializer.data["topics"]), 2)
-        topic_names = [t["name"] for t in serializer.data["topics"]]
-        self.assertIn("Algebra", topic_names)
-        self.assertIn("Geometry", topic_names)
+        self.assertNotIn("topics", serializer.data)
+        self.assertNotIn("topic_names", serializer.fields)

@@ -17,7 +17,7 @@ Five ways the differential could pass for the wrong reason, each closed:
    between snapshots, and each "after" is taken cold and warm; the two must
    agree.
 2. Only B's own ids: every route with a path parameter is called with the ids
-   of A's and T1's private objects (course, student, enrollment, topic,
+   of A's and T1's private objects (course, student, enrollment,
    assignment, submission, wallet, bucket, allocation, the teacher).
 3. A route that answers 404 to everyone: a positive control in the same run;
    A reads their own objects with 200 on the named routes, and a minimum
@@ -247,8 +247,6 @@ PINNED_READ_ROUTES = (
             "teacher-admin-custom-ai-prompt-history",
             "teacher-admin-overview",
             "teacher-admin-students",
-            "topic-detail",
-            "topic-list",
             # Upload quote (owner-only reads; a department changes nothing).
             "upload-quote-detail",
             "upload-quotes-collection",
@@ -422,7 +420,6 @@ class D0Differential(TestCase):
             ("course-detail", "course"),
             ("assignment-detail", "assignment"),
             ("student-submission-detail", "submission"),
-            ("topic-detail", "topic"),
             ("student-course-detail", "enrollment"),
             ("lesson-detail", "lesson"),
             ("lesson-detail", "department_lesson"),

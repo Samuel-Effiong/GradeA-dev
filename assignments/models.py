@@ -71,16 +71,6 @@ class Assignment(models.Model):
         "classrooms.Course", on_delete=models.CASCADE, related_name="assignments"
     )
 
-    # H-297: SET_NULL, not CASCADE. Removing a topic unfiles its
-    # assignments; it must never delete them (or their submissions).
-    topic = models.ForeignKey(
-        "classrooms.Topic",
-        on_delete=models.SET_NULL,
-        related_name="assignments",
-        null=True,
-        blank=True,
-    )
-
     # Epic E2 (FR-E-03/05): the course grade category this counts toward,
     # and how much it counts inside that category relative to the others
     # (a final with 2 counts twice a midterm with 1, points being equal).
@@ -271,13 +261,6 @@ class PendingAssignment(models.Model):
     )
     course = models.ForeignKey(
         "classrooms.Course", on_delete=models.CASCADE, related_name="+"
-    )
-    topic = models.ForeignKey(
-        "classrooms.Topic",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="+",
     )
     category = models.ForeignKey(
         "classrooms.CourseCategory",

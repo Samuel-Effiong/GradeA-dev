@@ -7,7 +7,12 @@
   "due_date": "2026-09-20T12:00:00Z",
   "assignment_type": "ESSAY",
   "total_submissions": 3,
-  "unit": "Biology - Cells",
+  "unit_tags": [
+   {
+    "id": "tag:Cells",
+    "name": "Cells"
+   }
+  ],
   "average_grade": 73.33,
   "question_extraction_confidence": 80,
   "ai_extraction_confidence": 83.0,

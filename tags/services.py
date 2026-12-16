@@ -138,8 +138,8 @@ def _has_source(model):
 
 def _move_links(old, kept):
     """Point every link of `old` at `kept`. An item carrying both keeps one
-    link; if either was USER it is USER, so `backfill_topic_tags --reverse`
-    never strips a tag the teacher chose."""
+    link; if either was USER it is USER, so a tag the teacher chose is
+    never marked as backfilled."""
     for kind in _link_kinds():
         model, item = kind.model, kind.item_field
         on_kept = model.objects.filter(tag_id=kept.pk).values(item)
@@ -597,9 +597,8 @@ def set_assignment_tags(assignment, tag_ids, *, teacher):
     Every id must be one of `teacher`'s own tags, or nothing changes and
     the answer is "not found" (an id from another teacher, or a department
     tag, is not revealed: department tags go on department content only).
-    A link that stays keeps its source, so a backfilled link the teacher
-    keeps is still removed by `backfill_topic_tags --reverse` (SM, C1 (ii));
-    a link added here is USER. The caller checks access to the assignment.
+    A link that stays keeps its source (SM, C1 (ii)); a link added here is
+    USER. The caller checks access to the assignment.
     """
     if len(tag_ids) > MAX_TAGS_PER_ASSIGNMENT:
         # Before parsing: a body of 10,000 ids is refused cheaply.

@@ -21,7 +21,7 @@ I1 individual teacher (no school), A0 school admin with no school, SU super
 admin, ST a student enrolled in T5's course.
 
 Every teacher on a license has a course in their school's session, an
-enrolled student, a topic, a published assignment, a graded submission and a
+enrolled student, a published assignment, a graded submission and a
 credit bucket. Each carries a CANARY: a sentinel in the course name, the
 student's name and the assignment title, and an implausible bucket total
 checked raw and with thousands separators (plan §5.3: "73190" alone can
@@ -46,7 +46,7 @@ from billing.models import (
     PlanType,
     SubscriptionPlan,
 )
-from classrooms.models import Course, School, StudentCourse, Topic
+from classrooms.models import Course, School, StudentCourse
 from classrooms.tests_support_add_by_email import add_by_email
 from students.models import StudentSubmission
 from users.models import CustomUser, UserTypes
@@ -163,7 +163,7 @@ def make_session(admin, name):
 
 
 def give_teacher_data(teacher, session_id, letter, index):
-    """The teacher's own course, student, topic, assignment, graded submission
+    """The teacher's own course, student, assignment, graded submission
     and credit bucket, each carrying the teacher's canary."""
     client = jwt_client(teacher)
     tag = f"{SENTINEL}{letter}"
@@ -183,7 +183,6 @@ def give_teacher_data(teacher, session_id, letter, index):
         )
     )
     student = CustomUser.objects.get(email=student_email)
-    topic = Topic.objects.create(name=f"Topic {tag}", course_id=course_id)
     assignment = Assignment.objects.create(
         title=f"Quiz {tag}",
         course_id=course_id,
@@ -216,7 +215,6 @@ def give_teacher_data(teacher, session_id, letter, index):
         course=Course.objects.get(pk=course_id),
         student=student,
         enrollment=enrollment,
-        topic=topic,
         assignment=assignment,
         submission=submission,
         wallet=wallet,
@@ -427,7 +425,6 @@ def object_ids(data, allocation_id=None):
         "student": data.student.id,
         "teacher": data.teacher.id,
         "enrollment": data.enrollment.id,
-        "topic": data.topic.id,
         "assignment": data.assignment.id,
         "submission": data.submission.id,
         "wallet": data.wallet.id,
