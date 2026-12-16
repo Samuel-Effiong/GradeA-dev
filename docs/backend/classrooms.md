@@ -111,7 +111,7 @@ An academic period. This model carries the individual-vs-school ownership split.
 
 ### `Topic` (removed)
 
-Dormant since 2026-12-16: no route, serializer or report reads or writes it. It stays in the model state for one release so a course delete still removes its old rows; the contract step drops the table.
+Removed on 2026-12-16 (owner). Push 1 took it out of the API; the contract step (classrooms 0022, after assignments 0048 dropped the two `topic_id` columns) deleted the model and dropped the table. Units are Unit tags on assignments.
 
 ### `CourseCategory` ([classrooms/models.py:179-184](../../classrooms/models.py#L179-L184))
 

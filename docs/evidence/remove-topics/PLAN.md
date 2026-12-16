@@ -94,12 +94,12 @@ gets these through the normal beta-to-main merge.
 - `ALTER TABLE assignments_assignment DROP COLUMN IF EXISTS topic_id`
 - the same for `assignments_pendingassignment`
 - The FK constraints and indexes go with the columns.
-- `reverse_sql` adds the columns back as nullable UUIDs with no FK, matching
-  the push-1 state.
+- `reverse_sql` adds the columns back empty, as nullable UUIDs with their FK
+  and index, matching the push-1 state.
 
-**`classrooms/0023_drop_topic_table`**: `RunSQL` `DROP TABLE IF EXISTS
-classrooms_topic`. It depends on assignments 0048.
-- `reverse_sql` recreates an empty table with its columns and the
+**`classrooms/0022_delete_topic`**: `DeleteModel` Topic, which drops
+`classrooms_topic`. It depends on assignments 0048.
+- The reverse recreates an empty table with its columns and the
   `unique_topic_name_per_course` constraint.
 - This is where ruling 1B takes effect: the 15 beta topics are gone.
 

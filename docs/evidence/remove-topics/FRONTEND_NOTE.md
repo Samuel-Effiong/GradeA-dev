@@ -48,7 +48,7 @@ effect.
 | `POST assignments/generated-drafts/{message_id}/save` | `topic` |
 | `POST submissions-credit-estimate` (multipart) | `topic_id` |
 
-Please stop sending them anyway; push 2 removes the last server-side traces.
+Please stop sending them anyway.
 
 ## 4. New fields
 

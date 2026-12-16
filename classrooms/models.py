@@ -193,39 +193,6 @@ class Course(models.Model):
         return f"{self.session.name} - {self.name}"
 
 
-class Topic(models.Model):
-    """DORMANT (remove course Topics, owner 2026-12-16; plan
-    docs/evidence/remove-topics/PLAN.md §3). No route, serializer, task or
-    report reads or writes it now. It stays in the model state for one
-    release so that deleting a course still deletes its old topic rows (the
-    table's foreign key to the course would refuse the delete otherwise),
-    and the contract step (push 2) deletes the model and drops the table.
-    Do not use it."""
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    name = models.CharField(max_length=100, db_index=True)
-    course = models.ForeignKey(
-        Course,
-        on_delete=models.CASCADE,
-        related_name="topics",
-        blank=True,
-        null=True,
-    )
-    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
-
-    class Meta:
-        ordering = ["name"]
-        constraints = [
-            UniqueConstraint(
-                fields=["name", "course"],
-                name="unique_topic_name_per_course",
-            ),
-        ]
-
-    def __str__(self):
-        return f"{self.course.name} - {self.name}"
-
-
 class CourseCategory(models.Model):
     """A named, weighted grade category of one course (Epic E2, FR-E-03;
     03a §2.8, the repair of H-6).

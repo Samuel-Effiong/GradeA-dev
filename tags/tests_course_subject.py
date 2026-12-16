@@ -87,7 +87,6 @@ class TypedAndUploadedTests(PendingBase):
                     kwargs={
                         "user_id": str(self.teacher.id),
                         "course_id": str(self.course.id),
-                        "topic_id": None,
                         "session_id": None,
                         "file_payload": {
                             "name": "q.png",

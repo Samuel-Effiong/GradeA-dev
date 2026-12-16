@@ -213,7 +213,6 @@ Beyond FK and unique indexes, ten are declared deliberately:
 |---|---|
 | `unique_session_name_per_teacher` / `_per_school` | **partial** — conditioned on `owner_type` |
 | `unique_section_name_per_session` on `(name, teacher, session)` | |
-| `unique_topic_name_per_course` | |
 | `unique_student_section_per_classroom` on `(student, course)` | one enrolment per pair |
 | `unique_assignment_per_course` on `(course, title, raw_input_hash)` | same text + title cannot be added twice |
 | `unique_student_submission_per_assignment` on `(student, assignment)` | **one submission row per pair** — resubmission overwrites |
