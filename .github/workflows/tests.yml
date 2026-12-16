@@ -4,10 +4,10 @@ name: Tests
 # long-lived branches. Before this existed, the project's ~1,500 tests only
 # ran when a developer remembered to type the command, and the pre-commit
 # test hook was commented out - so nothing anywhere enforced a green suite.
-# beta removed (owner 2026-12-16): checks run locally before every beta push
+# beta: copy repo only (owner 2026-12-16, Enhanced jobs can't start and block Railway)
 on:
   push:
-    branches: [main, dev]
+    branches: [main, beta, dev]
   pull_request:
     branches: [main, dev]
 
@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.ref_name != 'beta' || github.repository == 'Samuel-Effiong/GradeA-dev'
     # Two jobs side by side (owner 1B, 2026-12-03), each running the apps in
     # its label file under .github/test-parts/. Every app with tests is in
     # exactly one part; AutoGrader/tests_ci_test_parts.py fails if one is in
@@ -230,7 +231,7 @@ jobs:
     # percentage gate pressures people into writing assertion-free tests
     # that raise the number without catching anything.
     needs: test
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.ref_name != 'beta' || github.repository == 'Samuel-Effiong/GradeA-dev') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

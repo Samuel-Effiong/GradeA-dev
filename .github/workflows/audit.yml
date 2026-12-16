@@ -9,10 +9,10 @@ name: Dependency audit
 # passed.
 #
 # The weekly run audits the default branch (GitHub runs schedules there).
-# beta removed (owner 2026-12-16): checks run locally before every beta push
+# beta: copy repo only (owner 2026-12-16, Enhanced jobs can't start and block Railway)
 on:
   push:
-    branches: [main, dev]
+    branches: [main, beta, dev]
   pull_request:
     branches: [main, dev]
   schedule:
@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   pip-audit:
+    if: github.ref_name != 'beta' || github.repository == 'Samuel-Effiong/GradeA-dev'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
