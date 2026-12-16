@@ -252,9 +252,9 @@ class GenerationCourseContextTest(CourseOwnershipFixture):
 
 
 class PushOneKeepsTheDatabaseTest(TestCase):
-    """Push 1 is state only: the column and the table stay until push 2, so
-    a worker on the previous release keeps working through the deploy, and
-    rolling back loses nothing."""
+    """Push 1 keeps the schema: the columns (emptied) and the table stay
+    until push 2, so a worker on the previous release keeps working through
+    the deploy, and a rollback finds them."""
 
     def test_the_topic_column_and_table_are_still_in_the_database(self):
         with connection.cursor() as cursor:
@@ -299,4 +299,55 @@ class PushOneKeepsTheDatabaseTest(TestCase):
         )
         Topic.objects.create(name="Old topic", course=course)
         course.delete()
+        self.assertFalse(Topic.objects.exists())
+
+    def test_a_course_delete_frees_work_elsewhere_still_on_its_topics(self):
+        """SM review 2026-12-16: an assignment (or a pending one) moved to
+        course B still pointing at a topic of course A. With `topic` out of
+        the model state Django no longer nulls that pointer, so deleting
+        course A (its topics go with it) broke the foreign key at commit.
+        The pointer is cleared instead and the work in course B stays."""
+        from classrooms.models import Session, Topic
+        from users.models import CustomUser, UserTypes
+
+        teacher = CustomUser.objects.create_user(
+            email="moved-topic@example.com",
+            password="moved-pass-123",  # pragma: allowlist secret
+            user_type=UserTypes.TEACHER,
+        )
+        session = Session.objects.create(name="T", teacher=teacher)
+        course_a = Course.objects.create(name="A", teacher=teacher, session=session)
+        course_b = Course.objects.create(name="B", teacher=teacher, session=session)
+        topic = Topic.objects.create(name="Old topic", course=course_a)
+        moved = Assignment.objects.create(
+            course=course_b, title="Moved", raw_input="text"
+        )
+        pending = PendingAssignment.objects.create(
+            processing_task=BackgroundProcessingTask.objects.create(
+                requested_by=teacher,
+                task_type=BackgroundTaskType.ASSIGNMENT_EXTRACTION,
+            ),
+            course=course_b,
+            raw_input="text",
+            raw_input_hash="h",
+        )
+        tables = ("assignments_assignment", "assignments_pendingassignment")
+        with connection.cursor() as cursor:
+            for table, row in zip(tables, (moved, pending), strict=True):
+                cursor.execute(
+                    f"UPDATE {table} SET topic_id = %s WHERE id = %s",  # nosec B608
+                    [topic.pk, row.pk],
+                )
+
+        course_a.delete()
+        connection.check_constraints()  # the foreign keys, as at commit
+
+        with connection.cursor() as cursor:
+            for table, row in zip(tables, (moved, pending), strict=True):
+                with self.subTest(table=table):
+                    cursor.execute(
+                        f"SELECT topic_id FROM {table} WHERE id = %s",  # nosec B608
+                        [row.pk],
+                    )
+                    self.assertEqual(cursor.fetchall(), [(None,)])
         self.assertFalse(Topic.objects.exists())
