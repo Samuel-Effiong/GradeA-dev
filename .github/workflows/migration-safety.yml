@@ -7,9 +7,10 @@ name: Migration safety
 #
 # pull_request only - this needs a base ref to diff new migrations against,
 # and that's only meaningful in PR context.
+# beta removed (owner 2026-12-16): checks run locally before every beta push
 on:
   pull_request:
-    branches: [main, beta, dev]
+    branches: [main, dev]
 
 concurrency:
   group: migration-safety-${{ github.ref }}
