@@ -7,6 +7,9 @@ the owner signs off.
 - Base: origin/beta 37f22eda2. Branch: task/feature-adoption.
 - Owner rulings used here (2026-12-16): 1A, 2C, 3A, 4B, 5A and 6A, plus
   "Card 2 is simply the total number of AI actions in the window".
+- Owner answers to the plan's questions (2026-12-16) are in section 13 and
+  folded into the sections below. The owner has not yet signed off the
+  plan: nothing is built.
 - Beta numbers below come from a read-only count on the beta database on
   2026-12-16. Only numbers were printed.
 
@@ -65,7 +68,7 @@ the owner signs off.
   no activity at all.** Their charges are automatic: the weekly course
   summary (a Celery beat job, `dashboard.tasks.send_weekly_course_summaries`)
   and the daily student-summary refresh (`classrooms/summary_refresh.py`).
-  See question 2.
+  Owner ruling 2B (section 13).
 - One charge can write more than one usage row: a charge that drains two
   credit buckets writes one row per bucket (`CreditWallet.consume_credits`).
   In the last 60 days, the 1,430 rows are 1,425 charges. The plan counts
@@ -107,8 +110,9 @@ so no new BE-A-06 reason code is needed.
   - Refused (400):
     - a date that isn't a real date;
     - `start_date` after `end_date`;
-    - `end_date` after today;
-    - a window longer than 366 days (question 6).
+    - `end_date` after today.
+
+    There is no cap on the window's length (6B).
 - `plan`: the teacher's CURRENT plan (6A). One of:
   - `trial`: an active individual subscription that is a trial (`is_trial`,
     or plan tier TRIAL);
@@ -120,8 +124,8 @@ so no new BE-A-06 reason code is needed.
   (`users.user_list` `current_plan_id`, `plan_tier`, `plan_category`). Its
   precedence (license > individual) is billing's own
   (`access_control._resolve_access_context`), so this matches the user list
-  and its filters. Any other value is refused (400). A BETA-tier plan isn't
-  in this list (question 5).
+  and its filters. Any other value is refused (400). There is no `beta`
+  value: a BETA-tier plan is not access (5B).
 
 ## 5. Definitions (what each number counts)
 
@@ -147,24 +151,39 @@ so no new BE-A-06 reason code is needed.
   window: usage rows grouped by (wallet, feature, task_id, created_at to the
   second). Rows with no task_id count one each. On beta, this is 1,425
   instead of 1,430 rows over 60 days.
-- **Has access (2C).** At the end of the window, either:
-  - an active school-license teacher allocation; or
-  - an active individual subscription that is paid, or is a trial whose
-    `trial_end` is not before the end of the window.
+- **Has access and plan at the end of the window (2C, 4B, 5B).** A plan of
+  tier BETA is never access.
+  - Window ending today: the current state, which is exact. Either an active
+    school-license teacher allocation, or an active individual subscription
+    that is paid or is a trial whose `trial_end` is not before today.
+  - Window ending in the past: the plan is rebuilt at the end date.
+    - Individual paid plans: the subscription whose `paid_since` is on or
+      before the end date and whose `ended_at` is empty or after it.
+    - Trials: the trial subscription whose trial ran over the end date
+      (started on or before it; `trial_end` not before it).
+    - School licenses have no stored end time, so they fall back to the
+      current allocation (4B).
 
-  See question 4 for windows that end in the past.
-- **Active (2C).** Has access AND signed in during the window. How "signed
-  in" is known depends on the window:
-  1. Window ends today: `last_login >= start` is exact, because the last
-     sign-in is the latest one. The new sign-in days (section 8) also count.
-  2. The whole window is on or after the day sign-in days began: exact from
-     the sign-in-day table.
-  3. Otherwise (a past window from before records exist): "has access"
-     alone, as the owner ruled.
+    `paid_since` / `ended_at` are exact only from
+    `BillingSettings.subscription_history_from`. An end date before that is
+    rebuilt anyway and labeled as such (`basis.plan`, section 6).
+  - The plan filter still goes by the CURRENT plan (6A). Eligibility goes by
+    the plan at the end of the window (5A).
+- **Active (2C, 3B).** Has access AND, during the window, either signed in
+  or used the app.
+  - "Signed in": `last_login` in the window (exact when the window ends
+    today), or a sign-in day in the window (section 8).
+  - "Used the app": a UserActivity row in the window. The middleware writes
+    at most one row per user per 5 minutes on authenticated requests, so a
+    teacher who stays signed in by token refresh counts.
+  - Records: UserActivity goes back to its first row (2026-02-17 on beta)
+    and sign-in days start when 0044 runs. A window that starts before the
+    first UserActivity row falls back to "has access" alone, as the owner
+    ruled.
 
   The response names the basis used (`basis.active`, section 6).
 - **Eligible for a feature (5A).** Active, and the feature is open to the
-  teacher's plan.
+  teacher's plan at the end of the window.
   - Only `AI_FEATURE_GATING_MAP` features are plan-gated today: Assignment
     Generation and Weekly Course Summary. For those, the plan must include
     the gate, by `_plan_includes_gating_feature`'s rule, read in one query
@@ -179,8 +198,9 @@ so no new BE-A-06 reason code is needed.
   "window": {"start_date": "2026-10-18", "end_date": "2026-12-16", "days": 60},
   "filters": {"plan": null},
   "basis": {
-    "active": "last_login",
+    "active": "sign_in_or_activity",
     "plan": "current",
+    "activity_from": "2026-02-17",
     "sign_in_days_from": "2026-12-17"
   },
   "active_teachers": 10,
@@ -189,7 +209,7 @@ so no new BE-A-06 reason code is needed.
     "ai_actions": {"total": 1425},
     "top_feature": {
       "feature": "Grading Assignment",
-      "label": "Grading Assignment",
+      "label": "Grading",
       "teachers": 7,
       "tied_with": []
     },
@@ -209,7 +229,7 @@ so no new BE-A-06 reason code is needed.
   "feature_adoption": [
     {
       "feature": "Grading Assignment",
-      "label": "Grading Assignment",
+      "label": "Grading",
       "plan_gated": false,
       "teachers_used": 7,
       "eligible_teachers": 10,
@@ -223,11 +243,18 @@ so no new BE-A-06 reason code is needed.
 (The numbers are made up for the example.)
 
 - `basis.active`:
-  - `last_login`: the window ends today;
-  - `sign_in_days`: the window is after recording began;
-  - `access_only`: the fallback.
-- `basis.plan`: `current` (question 4). `sign_in_days_from` is the first
-  recorded day.
+  - `sign_in_or_activity`: the window starts on or after the first
+    UserActivity row (`activity_from`);
+  - `access_only`: the fallback for windows that start earlier.
+- `basis.plan`:
+  - `current`: the window ends today;
+  - `rebuilt`: a past end date. Individual plans and trials are rebuilt from
+    history; school licenses use the current allocation (4B);
+  - `rebuilt_before_history`: as `rebuilt`, but the end date is before
+    `subscription_history_from`, so `paid_since` / `ended_at` may not be
+    exact.
+- `activity_from` and `sign_in_days_from` are the first recorded days of
+  each record.
 - `percent` is null when its denominator is 0, never 0. It is rounded to 2
   places, the same rounding as the conversion page's `conversion_numbers.percent`.
   That helper returns 0.0 for a denominator of 0, so a small wrapper returns
@@ -244,47 +271,71 @@ so no new BE-A-06 reason code is needed.
   - The shares are of credits (the `amount` sum) in the window, not of
     lifetime counters. The averages are in AI credits (`display_credits`,
     as today), per AI action.
-  - Field names: `avg_credits_*`, not `avg_tokens_*` (question 8).
+  - Field names: `avg_credits_*`, not `avg_tokens_*` (Q8, SM decided A).
   - The analytics-view fields are not here: they are lifetime BetaProfile
     counters that can't follow a window. They stay on feature-usage-mix.
 - `feature_adoption`:
   - It has one entry per allowlisted feature, every time, even at 0, so the
     chart always shows the same bars.
   - Order: highest percent first, then name.
-  - `label` is the raw `feature` value until the owner approves display
-    names (question 1).
-- Card 1 is `teachers_using_ai / active_teachers`: of the active teachers,
-  those who used at least one AI feature. Card 4 is the average of distinct
-  AI features per teacher, over the teachers who used at least one (4B).
-  Which teachers Cards 3 and 4 count is question 2.
+  - `label` is the owner-approved display name (1A, verbatim):
+    - Grading Assignment = "Grading"
+    - Answer Extraction = "Reading student answers"
+    - Assignment Extraction = "Assignment upload"
+    - Assignment Generation = "AI assignment creation"
+    - Lesson Generation = "AI lesson creation"
+    - Formatted Grade = "Student feedback"
+    - Student Summary = "Student summaries"
+    - Teacher Custom AI Prompt = "Ask AI"
+    - Weekly Course Summary = "Weekly course summary"
+
+    `feature` stays the stable key. The labels are one constant next to the
+    allowlist, and Card 3 uses the same labels.
+- Which teachers each number counts (2B):
+  - Card 1 is `teachers_using_ai / active_teachers`: of the active teachers,
+    those who used at least one AI feature.
+  - Card 3 is over active teachers only.
+  - Card 4 is the average of distinct AI features per teacher, over the
+    ACTIVE teachers who used at least one (4B).
+  - The adoption bars are over active, eligible teachers.
+  - Card 2 and the donut count every teacher's AI actions, automatic charges
+    (weekly course summaries, summary refreshes) included.
 - The plan filter narrows every number, Card 2 included, to teachers whose
   current plan matches.
 
 ## 7. Query approach and cost
 
-There is no per-teacher Python loop and no N+1. Six queries a request, each
-one aggregate or one id list:
+There is no per-teacher Python loop and no N+1. Seven queries a
+request (eight for a past end date), each one aggregate or one id list:
 
-1. Teachers with access and their current plan id: `users.user_list.ensure(...,
-   "current_plan_id", "plan_tier", "plan_category")` on the teachers, with the
-   trial-end rule. Then the plan filter. One query. These ids are the teacher
-   set.
-2. Active: the teacher set narrowed by the basis in section 5. Either
-   `last_login >= start`, or `EXISTS` a sign-in day in the window, OR'd with
-   the sign-in day for the window ending today. One query.
-3. Usage in the window, grouped by feature:
+1. Teachers and their current plan id: `users.user_list.ensure(...,
+   "current_plan_id", "plan_tier", "plan_category")` on the teachers. Then
+   the plan filter. One query. These ids are the teacher set.
+2. Access and plan at the end of the window, for the teacher set:
+   - window ending today: the current plan from query 1, with the trial-end
+     rule and BETA left out;
+   - past end date: one more query over UserSubscription spans
+     (`paid_since` / `ended_at`, trial dates), with licenses from query 1.
+3. Active: the teacher set with access, narrowed by
+   `last_login` in the window OR `EXISTS` a sign-in day in the window OR
+   `EXISTS` a UserActivity row in the window. One query.
+   - UserActivity has an index on `timestamp`; the `EXISTS` is per user and
+     time range. There is no (`user`, `timestamp`) index: 177k rows on beta
+     is fine, and the trigger below covers it.
+   - The first UserActivity day comes from one indexed `Min` (one query).
+4. Usage in the window, grouped by feature:
    - Filters: `CreditUsageLog` with `is_refunded=False`, `created_at` in the
      window, `feature` in the allowlist, and the billed user (`Coalesce(user_id,
      wallet__user_id)`; 65 old rows have no user_id) in the teacher set.
    - Per feature: charges (`Count` distinct over the charge key), unique
      teachers (`Count(user, distinct=True)`) and credits (`Sum(amount)`).
    - One query. It feeds Card 2, Card 3, the donut and each bar's `actions`.
-4. Per-feature numerators for the bars: the same filter, restricted to the
+5. Per-feature numerators for the bars: the same filter, restricted to the
    active set. Per feature: `Count(user, distinct=True)`, split by eligible
    (plan-gated features need the plan to include the gate). One query.
-5. Card 4: per teacher, `Count(feature, distinct=True)`, then `Avg` over a
-   subquery. One query.
-6. Plans that include each gated feature: `PlanFeatureInclusion` with
+6. Card 4: per teacher, `Count(feature, distinct=True)`, then `Avg` over a
+   subquery, over active teachers. One query.
+7. Plans that include each gated feature: `PlanFeatureInclusion` with
    `included=True`, on a feature with `is_gating_feature=True`, for the two
    gated features. One query. It is the same rule as
    `_plan_includes_gating_feature`, read once for all teachers rather than
@@ -296,9 +347,13 @@ Cost on beta-size data:
 - The existing indexes are `feature` and (`user_id`, `-created_at`). There
   is no index on `created_at` alone. So a platform-wide window is a scan of
   the table's 7,765 rows today, which is fine.
-- I'm not adding an index now. Trigger to add (`created_at`, `feature`):
-  usage rows past about 1 million, or this endpoint's p95 over 300 ms. This
-  is the same pattern as the estimate query note.
+- There is no cap on the window (6B). The longest possible window today is
+  the whole table, 7,765 usage rows and 177k activity rows, which is still
+  well under a second.
+- I'm not adding an index now. Trigger to add (`created_at`, `feature`) on
+  usage logs and (`user`, `timestamp`) on UserActivity: usage rows past
+  about 1 million, activity rows past about 5 million, or this endpoint's
+  p95 over 300 ms. This is the same pattern as the estimate query note.
 
 Caching: none to start, since each request is fresh and cheap.
 
@@ -328,7 +383,7 @@ Caching: none to start, since each request is fresh and cheap.
   Simplest: call it from inside `stamp_last_login`, so a future sign-in road
   that stamps `last_login` records the day too. `stamp_last_login` already
   runs on exactly these two roads. Token refresh is not a sign-in and is not
-  recorded (question 3).
+  recorded here; UserActivity covers a teacher who stays signed in (3B).
 - **Recording start.** No backfill: we only have the last sign-in.
   `sign_in_days_from` is the day the migration runs. It is stored as a
   `BillingSettings` field set by the data step of the migration, like
@@ -337,8 +392,12 @@ Caching: none to start, since each request is fresh and cheap.
 - **Student data map.** `users.SignInDay.user` must get a role in
   `students/student_data_map.py`, or `students.tests_student_data_map`
   fails. It is sign-in data, so: deleted and not exported (owner 2026-11-06).
-- **Retention.** The spec is silent for sign-in data (A6 covers the audit
-  log). See question 7.
+- **Retention (7A).** 13 months.
+  - A monthly Celery beat job, `users.tasks.delete_old_sign_in_days`,
+    deletes rows whose `day` is more than 13 months before today, in one
+    queryset delete.
+  - It is added to `CELERY_BEAT_SCHEDULE` and to the beat-health list if
+    that list names each job.
 
 ## 9. Swagger
 
@@ -364,8 +423,9 @@ gate and the active basis.
 1. Validation:
    - the defaults (60 days ending today, frozen clock);
    - only one date given;
-   - each refusal (bad date, start after end, end in the future, too long,
-     unknown plan) is a 400 with its field error.
+   - each refusal (bad date, start after end, end in the future, unknown
+     plan, `beta`) is a 400 with its field error;
+   - a window of several years is accepted (no cap, 6B).
 2. The teacher set:
    - school admins', students' and super admins' charges are left out;
    - refunded rows are left out;
@@ -375,17 +435,31 @@ gate and the active basis.
    two.
 4. Card 1:
    - an active teacher with no AI use is in the denominator only;
-   - a teacher with no access, or not signed in, is in neither;
-   - an expired trial is not access.
-5. Active basis:
-   - window ending today uses `last_login`;
-   - a past window after recording uses sign-in days;
-   - a past window before recording uses `access_only`;
+   - a teacher with no access, or neither signed in nor active, is in
+     neither;
+   - an expired trial is not access;
+   - a BETA-tier plan is not access (5B).
+5. Active basis (3B):
+   - a teacher with only a UserActivity row in the window is active (stays
+     signed in by refresh);
+   - a teacher with only `last_login` in the window, and one with only a
+     sign-in day, are each active;
+   - a window starting before the first UserActivity row uses
+     `access_only`;
    - `basis.active` says which, every time.
-6. Card 3: the top feature is by unique teachers, not by actions; a tie is
-   listed in `tied_with`; nothing used gives null.
-7. Card 4: the average of distinct features over teachers who used at
-   least one; null with none.
+5b. Plan at the end of the window (4B):
+   - a teacher who was paid Standard at the end date and is Pro now is
+     eligible by Standard;
+   - a teacher whose paid plan ended before the end date has no access then;
+   - a trial running over the end date is access;
+   - a license teacher uses the current allocation;
+   - `basis.plan` is `current`, `rebuilt` or `rebuilt_before_history`.
+6. Card 3: the top feature is by unique ACTIVE teachers, not by actions; a
+   tie is listed in `tied_with`; nothing used gives null; the label is the
+   approved one.
+7. Card 4: the average of distinct features over active teachers who used
+   at least one; null with none. A teacher charged only automatically (not
+   active) is in Card 2 and the donut but not in Cards 3 and 4 (2B).
 8. Adoption:
    - a gated feature counts only teachers whose plan includes it;
    - an open feature counts every active teacher;
@@ -402,7 +476,8 @@ gate and the active basis.
     - a second sign-in the same day writes nothing new;
     - a student's or admin's sign-in writes none;
     - a write failure doesn't fail the sign-in;
-    - migration 0044 sets `sign_in_days_from`.
+    - migration 0044 sets `sign_in_days_from`;
+    - the monthly job deletes rows older than 13 months and keeps the rest.
 12. Guards and other checks:
     - the allowlist covers every `feature=` string in application code;
     - the student data map lists `SignInDay.user`;
@@ -436,8 +511,8 @@ product analytics. The spec is silent on this feature; these apply:
   student identifiers. The new table records teachers only.
 - BE-A-06: no new reason code. Validation errors are a super admin's filter
   errors, in the house 400 shape (section 4).
-- BE-A-07 / assumption A6 (retention): sign-in days need a retention rule
-  (question 7).
+- BE-A-07 / assumption A6 (retention): sign-in days are kept 13 months
+  (owner 7A).
 - BE-H-03 (deterministic aggregation): every number is SQL. If the super
   admin AI prompt later reads this endpoint, it narrates these numbers, never
   computes them.
@@ -445,106 +520,23 @@ product analytics. The spec is silent on this feature; these apply:
   service boundary stays as today: billing owns credit analytics, users
   owns sign-in records.
 
-## 13. Questions for the owner
+## 13. Owner rulings on the plan's questions (2026-12-16)
 
-1. **Display names for the Feature Adoption bars.**
-   - Meaning: each bar is one AI feature. The stored names are internal
-     ("Grading Assignment", "Formatted Grade"), and new user-facing words
-     need your approval. The spec is silent.
-   - Options:
-     - A: approve these labels. Grading Assignment = "Grading"; Answer
-       Extraction = "Reading student answers"; Assignment Extraction =
-       "Assignment upload"; Assignment Generation = "AI assignment
-       creation"; Lesson Generation = "AI lesson creation"; Formatted Grade
-       = "Student feedback"; Student Summary = "Student summaries"; Teacher
-       Custom AI Prompt = "Ask AI"; Weekly Course Summary = "Weekly course
-       summary".
-     - B: change any of them.
-     - C: the backend sends the internal names only and the frontend
-       labels them.
-   - Recommendation: A, or your edits. The backend sends both `feature` (a
-     stable key) and `label`.
-2. **Charges with no teacher action.**
-   - Meaning: weekly course summaries and the daily student-summary refresh
-     are charged to a teacher automatically. On beta, 2 teachers were
-     charged in the last 60 days without signing in. The spec is silent.
-   - Options:
-     - A: count every AI charge billed to the teacher everywhere. Card 1 and
-       the bars still count only active teachers, so they stay at most
-       100%. Cards 2, 3 and 4 and the donut include the automatic charges.
-     - B: as A, but Cards 3 and 4 also count only active teachers.
-     - C: leave automatic charges out everywhere. This needs a new marker
-       on the charge, since today's rows can't tell a scheduled weekly
-       summary from one a teacher asked for.
-   - Recommendation: B. Every teacher-based number is then over the same
-     active teachers, and Card 2 stays "all AI actions" as you confirmed.
-3. **What "signed in" means for a teacher who stays signed in.**
-   - Meaning: the app keeps a teacher signed in by refreshing the token, so
-     a teacher can use it for weeks without signing in again. UserActivity
-     already records each teacher's use (at most a row per 5 minutes) back
-     to 2026-02-17. On beta, 9 teachers were active by UserActivity and 10
-     by `last_login` in the last 60 days. Your ruling 2C says "signed in";
-     the spec is silent.
-   - Options:
-     - A: as ruled, sign-ins only (`last_login` plus the new sign-in days).
-     - B: a sign-in OR any use of the app (UserActivity) in the window.
-       This is exact for past windows back to February, so the
-       "has access only" fallback is almost never needed.
-     - C: as B, and drop the new sign-in-day table: UserActivity already
-       holds the days.
-   - Recommendation: B. Keep the small table as well, since it records
-     sign-ins and UserActivity has no retention promise. Choose C if you
-     want no new table.
-4. **Plan and access for a window that ended in the past.**
-   - Meaning: 5A says eligibility goes by the plan at the end of the
-     window. For a window ending today, that is the current plan, which is
-     exact. For a past end date, only part of the history is stored:
-     - individual paid plans: `paid_since` / `ended_at`;
-     - trials: their dates;
-     - school license allocations: a start time but no end time.
+The owner has answered the eight questions; these are folded into the
+sections above. The plan itself is not yet signed off: no build.
 
-     The spec is silent.
-   - Options:
-     - A: use the current plan and access for every window, and say
-       `basis.plan = "current"`.
-     - B: rebuild the plan at the end date from the stored history where it
-       exists (individual plans and trials), fall back to the current plan
-       for licenses, and say which.
-   - Recommendation: A. The default window ends today, 6A already filters
-     by the current plan, and B adds a second code path for a case that is
-     rarely used. B can be added later without changing the response shape.
-5. **The BETA plan tier.**
-   - Meaning: the plan model has a BETA tier, and no beta teacher is on it
-     today. Your list (paid plan, trial or school license) doesn't name it.
-   - Options:
-     - A: BETA counts as access, and a `beta` plan filter value is added.
-     - B: BETA is not access.
-   - Recommendation: A, so a teacher with a beta plan isn't silently left
-     out.
-6. **The longest window.**
-   - Meaning: a cap keeps the query bounded. Usage logs start 2026-03-26.
-     The spec is silent.
-   - Options:
-     - A: 366 days.
-     - B: no cap.
-     - C: 90 days.
-   - Recommendation: A. A year covers any yearly view and is cheap at this
-     size.
-7. **How long sign-in days are kept.**
-   - Meaning: the new table grows by one row per teacher per sign-in day.
-     A6 sets retention for the audit log only.
-   - Options:
-     - A: keep 13 months, then delete via a monthly job, so a yearly window
-       always has data.
-     - B: keep with no limit.
-     - C: 12 months, like the audit log's general events.
-   - Recommendation: A.
-8. **Donut average field names.**
-   - Meaning: feature-usage-mix calls its averages `avg_tokens_*`, but they
-     are AI credits. The new endpoint is new, so it can use the right word.
-   - Options:
-     - A: `avg_credits_*` in the new endpoint, with the old endpoint
-       unchanged.
-     - B: keep `avg_tokens_*` so the frontend can reuse its donut code
-       unchanged.
-   - Recommendation: A. It's one rename in the frontend's mapping.
+1. Bar labels: A, the proposed labels approved verbatim (section 6).
+2. Automatic charges: B. Card 2 and the donut count every AI charge,
+   automatic ones included. Cards 1, 3 and 4 and the bars count only active
+   teachers.
+3. "Active": B. A sign-in OR any use of the app (UserActivity) in the
+   window. The SignInDay table is kept.
+4. Plan at a past end date: B. Rebuilt from `paid_since` / `ended_at` and
+   trial dates; school licenses fall back to the current allocation; the
+   response says which (`basis.plan`).
+5. BETA tier: B. Not access, and no `beta` plan filter value.
+6. Window length: B. No cap. Bad dates, start after end and a future end
+   are still 400.
+7. Sign-in day retention: A. 13 months, deleted by a monthly job.
+8. Donut field names: A (decided by the SM). `avg_credits_*` in the new
+   endpoint; `feature-usage-mix` is untouched.
