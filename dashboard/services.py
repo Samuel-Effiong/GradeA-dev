@@ -27,7 +27,7 @@ from classrooms.models import (
 )
 from dashboard.rigor import build_rigor_by_teacher, empty_rigor_payload
 from dashboard.risk import TREND_INSUFFICIENT_DATA, RiskInputs, StudentRiskEvaluator
-from dashboard.units import unit_links_prefetch, unit_names
+from dashboard.units import unit_names, unit_names_annotation
 from students.models import StudentSubmission
 from students.services import get_grade_details
 from users.models import CustomUser, UserTypes
@@ -284,11 +284,11 @@ class WeeklyCourseSummaryService:
             .select_related("assignment")
             .order_by("submission_date", "graded_at")
         )
-        # Each assignment's Unit tags, one query for the course (remove
+        # Each assignment's Unit tag names, read in the same query (remove
         # course Topics, owner 2026-12-16, 2A).
-        units = unit_links_prefetch()
+        units = unit_names_annotation()
         if units is not None:
-            course_submissions_qs = course_submissions_qs.prefetch_related(units)
+            course_submissions_qs = course_submissions_qs.annotate(**units)
 
         enrollments = list(
             StudentCourse.objects.filter(
@@ -459,7 +459,7 @@ class WeeklyCourseSummaryService:
             ):
                 continue
 
-            names = unit_names(submission.assignment)
+            names = unit_names(submission)
             if names:
                 unit_names_seen.update(names)
             elif submission.assignment.title:

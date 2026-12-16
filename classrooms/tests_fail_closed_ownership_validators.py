@@ -1,11 +1,12 @@
 """H-18 hardening: classroom ownership validators fail closed without a request.
 
-TopicSerializer.validate_course and CourseSerializer.validate_session used
-to return the value unchecked when the serializer had no authenticated
+CourseSerializer.validate_session (and TopicSerializer.validate_course,
+until course topics were removed on 2026-12-16) used to return the value
+unchecked when the serializer had no authenticated
 request in its context. Every current data-bound caller passes context, so
 this was not exploitable - but assignments' update_async shows how easily a
 view builds a serializer without it, and there the same pass-through was a
-live bypass (see assignments/tests_course_ownership_idor.py). Both now refuse.
+live bypass (see assignments/tests_course_ownership_idor.py). It now refuses.
 
 Each check is pinned in both directions: no context -> refused; the owning
 teacher with context -> accepted; another teacher (same school and other
@@ -19,7 +20,7 @@ from rest_framework.test import APITestCase
 
 from assignments.tests_security import TenancyAttackFixture, make_teacher
 from classrooms.models import SessionOwnerType
-from classrooms.serializers import CourseSerializer, TopicSerializer
+from classrooms.serializers import CourseSerializer
 
 
 class FailClosedFixture(TenancyAttackFixture, APITestCase):
@@ -31,29 +32,6 @@ class FailClosedFixture(TenancyAttackFixture, APITestCase):
 
     def ctx(self, user):
         return {"request": SimpleNamespace(user=user)}
-
-
-class TopicValidateCourseFailClosedTest(FailClosedFixture):
-    def serializer(self, context):
-        return TopicSerializer(
-            data={"name": "Photosynthesis", "course": str(self.course_a.id)},
-            context=context,
-        )
-
-    def test_no_request_in_context_is_refused(self):
-        serializer = self.serializer({})
-        self.assertFalse(serializer.is_valid())
-        self.assertIn("course", serializer.errors)
-
-    def test_owner_is_accepted(self):
-        self.assertTrue(self.serializer(self.ctx(self.teacher_a)).is_valid())
-
-    def test_other_teachers_are_refused(self):
-        for user in (self.teacher_b, self.colleague_a):
-            with self.subTest(user=user.email):
-                serializer = self.serializer(self.ctx(user))
-                self.assertFalse(serializer.is_valid())
-                self.assertIn("course", serializer.errors)
 
 
 class CourseValidateSessionFailClosedTest(FailClosedFixture):

@@ -9,50 +9,67 @@ these figures show nothing the course's assignment list does not. While tags
 are off, assignment lists show no tags, and neither do these figures.
 """
 
-from django.db.models import Count, Prefetch
+from django.contrib.postgres.expressions import ArraySubquery
+from django.db.models import CharField, Count, F, OuterRef, UUIDField, Value
 
 from tags.assignment_field import tags_enabled
 from tags.models import AssignmentTag, TagType
 
 UNIT_LINK = "assignment__tag_links__tag"
 
-#: Where `unit_links_prefetch` puts an assignment's Unit links.
-UNIT_LINKS = "unit_links"
+#: Where `unit_names_annotation` puts a submission's assignment's Unit names.
+UNIT_NAMES = "assignment_unit_names"
 
 
 def grade_by_unit(graded_submissions, average):
     """`average` of `graded_submissions` per Unit tag, by tag name, then one
     row for the work in no unit (a null id and name), when there is any.
 
-    Two queries, whatever the number of tags. The filter and the grouping
-    share one join, so a submission counts once in each of its assignment's
-    Unit tags, and never twice in one (one link per assignment and tag).
+    One query, as the topic grouping it replaces was: the per-tag grouping
+    UNION ALL the rest. The filter and the grouping share one join, so a
+    submission counts once in each of its assignment's Unit tags, and never
+    twice in one (one link per assignment and tag). While tags are off, all
+    the work is in the null row.
     """
-    rows = []
-    untagged = graded_submissions
+    no_unit = {
+        "uid": Value(None, output_field=UUIDField()),
+        "uname": Value(None, output_field=CharField()),
+        "uorder": Value(None, output_field=CharField()),
+    }
+    rest = graded_submissions
+    query = None
     if tags_enabled():
         unit = {f"{UNIT_LINK}__tag_type": TagType.UNIT}
-        grouped = (
+        query = (
             graded_submissions.filter(**unit)
-            .values(f"{UNIT_LINK}__id", f"{UNIT_LINK}__name")
-            .annotate(avg_score=average)
-            .order_by(f"{UNIT_LINK}__normalized_name", f"{UNIT_LINK}__id")
+            .values(
+                uid=F(f"{UNIT_LINK}__id"),
+                uname=F(f"{UNIT_LINK}__name"),
+                uorder=F(f"{UNIT_LINK}__normalized_name"),
+            )
+            .annotate(avg_score=average, rows=Count("pk"))
+            .order_by()
         )
-        rows = [
-            {
-                "unit_tag_id": row[f"{UNIT_LINK}__id"],
-                "unit_tag_name": row[f"{UNIT_LINK}__name"],
-                "avg_score": row["avg_score"],
-            }
-            for row in grouped
-        ]
-        untagged = graded_submissions.exclude(**unit)
-    rest = untagged.order_by().aggregate(avg_score=average, rows=Count("pk"))
-    if rest["rows"]:
-        rows.append(
-            {"unit_tag_id": None, "unit_tag_name": None, "avg_score": rest["avg_score"]}
-        )
-    return rows
+        rest = graded_submissions.exclude(**unit)
+    rest = (
+        rest.annotate(**no_unit)
+        .values(*no_unit)
+        .annotate(avg_score=average, rows=Count("pk"))
+        .order_by()
+    )
+    query = rest if query is None else query.union(rest, all=True)
+    rows = [row for row in query if row["rows"]]
+    rows.sort(
+        key=lambda row: (row["uid"] is None, row["uorder"] or "", str(row["uid"]))
+    )
+    return [
+        {
+            "unit_tag_id": row["uid"],
+            "unit_tag_name": row["uname"],
+            "avg_score": row["avg_score"],
+        }
+        for row in rows
+    ]
 
 
 def unit_tags_of(assignment):
@@ -67,21 +84,23 @@ def unit_tags_of(assignment):
     return [{"id": tag_id, "name": name} for tag_id, name in links]
 
 
-def unit_links_prefetch():
-    """For a submission queryset that select_related its assignment: each
-    assignment's Unit links (with their tags) in `UNIT_LINKS`, one query for
-    the lot. None while tags are off (`unit_names` then finds none)."""
+def unit_names_annotation():
+    """For a submission queryset: its assignment's Unit tag names, by name,
+    as `UNIT_NAMES` (a subquery in the same query, no extra round trip).
+    None while tags are off (`unit_names` then finds none)."""
     if not tags_enabled():
         return None
-    return Prefetch(
-        "assignment__tag_links",
-        queryset=AssignmentTag.objects.filter(tag__tag_type=TagType.UNIT)
-        .select_related("tag")
-        .order_by("tag__normalized_name", "tag_id"),
-        to_attr=UNIT_LINKS,
-    )
+    return {
+        UNIT_NAMES: ArraySubquery(
+            AssignmentTag.objects.filter(
+                assignment_id=OuterRef("assignment_id"), tag__tag_type=TagType.UNIT
+            )
+            .order_by("tag__normalized_name", "tag_id")
+            .values("tag__name")
+        )
+    }
 
 
-def unit_names(assignment):
-    """The names `unit_links_prefetch` loaded for this assignment."""
-    return [link.tag.name for link in getattr(assignment, UNIT_LINKS, ())]
+def unit_names(submission):
+    """The names `unit_names_annotation` loaded for this submission."""
+    return list(getattr(submission, UNIT_NAMES, None) or ())
