@@ -442,7 +442,8 @@ class RealTaskSkipTests(TestCase):
         # 26: the overage price detector (D10, owner 2026-11-30).
         # 27: the sweep of typed creates that stopped (owner 2026-12-13).
         # 28: the daily refresh of out-of-date summaries (owner 2026-12-15).
-        self.assertEqual(len(beta_guarded), 28)
+        # 29: the monthly delete of old sign-in days (owner 2026-12-16, 7A).
+        self.assertEqual(len(beta_guarded), 29)
         for task, lock in guarded:
             with self.subTest(task):
                 assert lock is not None

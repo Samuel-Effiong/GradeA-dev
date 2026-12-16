@@ -42,6 +42,7 @@ from dashboard.serializers import (
 from dashboard.throttling import CustomAIPromptThrottle
 from users.models import UserTypes
 
+from . import acquisition_growth as growth_numbers
 from . import cancel_charge, conversion_numbers
 from . import feature_adoption as adoption_numbers
 from . import intent_signals as signal_rules
@@ -67,6 +68,10 @@ from .models import (
 from .plan_policy import self_service_plans
 from .refusals import PERMANENT_AI_REFUSALS, log_refusal, refusal_response
 from .serializers import (
+    RANGE_CHOICES_TEXT,
+    RANGE_MESSAGE,
+    AcquisitionGrowthQuerySerializer,
+    AcquisitionGrowthResponseSerializer,
     BetaCohortStatsSerializer,
     BetaFeatureMixSerializer,
     BetaProfileSerializer,
@@ -1765,6 +1770,61 @@ class SubscriptionManagementViewSet(viewsets.GenericViewSet):
         return Response(serializer.data)
 
 
+ACQUISITION_GROWTH_DESCRIPTION = """\
+User Acquisition & Paid Growth (owner, 2026-12-16): one row per UTC day of
+the period, oldest first, every day present (a day with none is 0), and the
+totals of the period and of the same-length period just before it.
+
+**range**: `7d`, `30d`, `60d` (default) or `90d` are that many UTC days ending
+today. `6m` and `12m` run from the day after the same date 6 or 12 calendar
+months ago through today (on 16 Dec, `6m` is 17 Jun to 16 Dec). Any other
+value is a 400.
+
+**new_registered_users**: teachers who signed up themselves, counted on the
+UTC day their email was verified (a Google sign-up: the day it activated).
+Not counted: students, school admins and teachers invited by a school
+license (even after they verify by resetting their password, or later buy a
+plan). A teacher counts as self-signed when their earliest subscription is
+the individual sign-up plan made with the account; a sign-up whose free
+trial could not be started has none and is not counted. Complete for every
+day.
+
+**new_paying_users**: users who paid for the first time that day: the
+earliest start of a Stripe-billed individual plan (the "paying" of the
+conversion numbers), so each user once, ever. First payments are exact only
+from `paying_history_from`: a day that begins before it has
+`new_paying_users: null` (no data), not 0.
+
+**totals**: `current` and `previous` (the same number of days just before
+`start_date`) and `percent_change` = (current - previous) / previous * 100,
+2 decimals. `percent_change` is null when `previous` is 0. A total that
+covers a no-data day is null, and so is its percent.
+"""
+
+ACQUISITION_GROWTH_EXAMPLE = {
+    "range": "7d",
+    "start_date": "2026-12-10",
+    "end_date": "2026-12-16",
+    "days": 7,
+    "previous_start_date": "2026-12-03",
+    "previous_end_date": "2026-12-09",
+    "paying_history_from": "2026-11-25T09:14:02Z",
+    "series": [
+        {"date": "2026-12-10", "new_registered_users": 3, "new_paying_users": 1},
+        {"date": "2026-12-11", "new_registered_users": 0, "new_paying_users": 0},
+        {"date": "2026-12-12", "new_registered_users": 2, "new_paying_users": 0},
+        {"date": "2026-12-13", "new_registered_users": 1, "new_paying_users": 0},
+        {"date": "2026-12-14", "new_registered_users": 4, "new_paying_users": 2},
+        {"date": "2026-12-15", "new_registered_users": 2, "new_paying_users": 0},
+        {"date": "2026-12-16", "new_registered_users": 0, "new_paying_users": 0},
+    ],
+    "totals": {
+        "new_registered_users": {"current": 12, "previous": 8, "percent_change": 50.0},
+        "new_paying_users": {"current": 3, "previous": 0, "percent_change": None},
+    },
+}
+
+
 FEATURE_ADOPTION_DESCRIPTION = """\
 Feature adoption over a window of UTC days, for ALL teachers on the platform
 (school admins, super admins and students are left out). Default window: the
@@ -2401,6 +2461,50 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
             query.validated_data["window"], query.validated_data.get("plan")
         )
         return Response(FeatureAdoptionResponseSerializer(body).data)
+
+    @extend_schema(
+        tags=["Beta Analytics Charts"],
+        summary="User acquisition & paid growth",
+        description=ACQUISITION_GROWTH_DESCRIPTION,
+        parameters=[AcquisitionGrowthQuerySerializer],
+        responses={
+            200: OpenApiResponse(
+                response=AcquisitionGrowthResponseSerializer,
+                examples=[
+                    OpenApiExample(
+                        "Last 7 days",
+                        value=ACQUISITION_GROWTH_EXAMPLE,
+                        response_only=True,
+                    )
+                ],
+            ),
+            400: OpenApiResponse(
+                description="A range that isn't one of the six values.",
+                examples=[
+                    OpenApiExample(
+                        "Unknown range",
+                        value={
+                            "success": False,
+                            "message": RANGE_MESSAGE,
+                            "error": {"field_errors": {"range": [RANGE_CHOICES_TEXT]}},
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+        },
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="acquisition-growth",
+        url_name="acquisition-growth",
+    )
+    def acquisition_growth(self, request, *args, **kwargs):
+        query = AcquisitionGrowthQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        body = growth_numbers.growth(query.validated_data["range"])
+        return Response(AcquisitionGrowthResponseSerializer(body).data)
 
 
 class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
