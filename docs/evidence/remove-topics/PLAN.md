@@ -523,7 +523,21 @@ push 1 carry `topic_id`. The task kwarg stays (ignored) until push 2.
 classrooms 0022 before this lands means renumbering. I'll recheck at build
 start.
 
-## 12. Owner questions
+## 12. Owner rulings (2026-12-16, relayed by the SM)
+
+- **1A.** `performance.average_assignment_grade_by_unit`, rows
+  `{unit_tag_id, unit_tag_name, avg_score}`, with one last null row for work
+  in no unit; `unit_tags: [{id, name}]` on the assignment dashboard (§6.1,
+  §6.2).
+- **2A.** The commonalities sentence becomes: "Several at-risk students are
+  struggling on work in the unit 'X'." (§6.3)
+- **3A.** Drop only the clause "(e.g. don't suggest a topic that duplicates
+  an existing one below)" from the generation system message; the rest stays
+  (§7).
+
+Build waits for the owner's explicit sign-off of this plan.
+
+## 13. Owner questions (as asked; answered above)
 
 1. **Names and the untagged row in the new analytics.**
    - **What it means:** the course dashboard's grade-by-topic list becomes a
