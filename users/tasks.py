@@ -2,6 +2,9 @@ import logging
 
 from celery import Task, shared_task
 
+from AutoGrader import beat_locks
+from AutoGrader.beat_locks import single_instance
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,6 +55,7 @@ SIGN_IN_DAY_MONTHS = 13
 
 
 @shared_task
+@single_instance(max_hold=beat_locks.DAILY)
 def delete_old_sign_in_days():
     """Delete sign-in days more than 13 months before today (UTC). Monthly
     (CELERY_BEAT_SCHEDULE "delete-old-sign-in-days")."""

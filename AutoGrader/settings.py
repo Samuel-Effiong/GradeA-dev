@@ -1335,6 +1335,7 @@ BEAT_HEALTH_EXPECTATIONS = {
     "reconcile-beta-tallies": (timedelta(days=1), timedelta(days=2)),
     "recalculate-conversion-probabilities": (timedelta(days=1), timedelta(days=2)),
     "check-credit-estimate-drift-monthly": (timedelta(days=31), timedelta(days=35)),
+    "delete-old-sign-in-days": (timedelta(days=31), timedelta(days=35)),
 }
 
 # Static files (CSS, JavaScript, Images)
