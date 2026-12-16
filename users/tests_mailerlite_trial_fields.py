@@ -264,7 +264,7 @@ class AFirstActivation(Base):
         self.pending()
         with (
             patch(
-                "users.mailerlite_service.BaseThrottle.get_ident",
+                "users.mailerlite_service._client_ip",
                 side_effect=RuntimeError("boom"),
             ),
             self.assertLogs("users.mailerlite_service", "ERROR") as logs,
