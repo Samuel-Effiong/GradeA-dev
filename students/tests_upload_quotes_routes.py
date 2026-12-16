@@ -148,25 +148,18 @@ class Create(Base):
         self.assertEqual(states(), ["STORED", "STORED"])
         self.assertTrue(UploadQuote.objects.get().assignment_id == self.assignment.pk)
 
-    def test_assignment_files_create_with_a_topic(self):
-        from classrooms.models import Topic
+    def test_a_stale_topic_id_is_ignored(self):
+        """Course Topics are removed (owner 2026-12-16): a `topic_id` an old
+        caller still sends is ignored, and the relaunch carries none."""
+        import uuid
 
-        topic = Topic.objects.create(name="T", course=self.course)
-        response = self.create([pdf()], kind="assignment_files", topic_id=str(topic.pk))
+        response = self.create(
+            [pdf()], kind="assignment_files", topic_id=str(uuid.uuid4())
+        )
         self.assertEqual(response.status_code, 201, response.content)
         quote = UploadQuote.objects.get()
         self.assertEqual(quote.course_id, self.course.pk)
-        self.assertEqual(quote.relaunch, {"topic_id": str(topic.pk)})
-
-    def test_a_topic_of_another_course_is_the_house_404(self):
-        from classrooms.models import Course, Session, Topic
-
-        session = Session.objects.create(name="O", teacher=self.other)
-        course = Course.objects.create(name="O", teacher=self.other, session=session)
-        topic = Topic.objects.create(name="T", course=course)
-        response = self.create([pdf()], kind="assignment_files", topic_id=str(topic.pk))
-        self.assertEqual(response.status_code, 404)
-        self.assertFalse(UploadQuote.objects.exists())
+        self.assertEqual(quote.relaunch, {})
 
     def test_the_files_are_kept_and_the_measure_is_asked_for_each_after_commit(self):
         response = self.create([pdf("a.pdf"), pdf("b.pdf", pages=3)])
