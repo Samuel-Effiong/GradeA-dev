@@ -19,9 +19,13 @@ class _UnloggedKwargsTask(Task):
 
 @shared_task(bind=True, base=_UnloggedKwargsTask, max_retries=3, default_retry_delay=60)
 def sync_user_to_mailerlite(
-    self, user_id, trial_activated_at=None, meta_client_user_agent=None
+    self,
+    user_id,
+    trial_activated_at=None,
+    meta_client_user_agent=None,
+    meta_client_ip=None,
 ):
-    """The two optional values come from trial_activation_fields, for a
+    """The optional values come from trial_activation_fields, for a
     teacher's first activation only."""
     from users.mailerlite_service import MailerLiteService
     from users.models import CustomUser
@@ -36,6 +40,7 @@ def sync_user_to_mailerlite(
         user,
         trial_activated_at=trial_activated_at,
         meta_client_user_agent=meta_client_user_agent,
+        meta_client_ip=meta_client_ip,
     )
     if synced is False:
         # Without `exc`, the error after the last retry prints the arguments.
