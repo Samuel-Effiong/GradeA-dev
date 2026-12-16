@@ -12,7 +12,7 @@ from rest_framework import serializers
 from AutoGrader.error_messages import describe_user_error
 from users.models import CustomUser, UserTypes
 
-from . import cancel_charge, feature_adoption
+from . import acquisition_growth, cancel_charge, feature_adoption
 from .credit_units import display_credits
 from .license_service import LicenseRequestError, LicenseSubscriptionService
 from .models import (
@@ -1995,6 +1995,88 @@ class FeatureAdoptionResponseSerializer(serializers.Serializer):
     cards = AdoptionCardsSerializer()
     feature_mix = AdoptionFeatureMixSerializer()
     feature_adoption = AdoptionBarSerializer(many=True)
+
+
+# --- User Acquisition & Paid Growth (owner GO 2026-12-16;
+# billing/acquisition_growth.py) ---
+
+RANGE_CHOICES_TEXT = "must be one of 7d, 30d, 60d, 90d, 6m, 12m."
+#: What the renderer shows as `message` (it puts the field label first).
+RANGE_MESSAGE = f"Range: {RANGE_CHOICES_TEXT}"
+
+
+class AcquisitionGrowthQuerySerializer(serializers.Serializer):
+    """The query of GET beta-chart/acquisition-growth/."""
+
+    range = serializers.ChoiceField(
+        choices=list(acquisition_growth.RANGES),
+        required=False,
+        default=acquisition_growth.DEFAULT_RANGE,
+        # Blank allowed here only so that "range=" reaches validate_range
+        # and is refused like any other value, not read as the default.
+        allow_blank=True,
+        error_messages={"invalid_choice": RANGE_CHOICES_TEXT},
+        help_text="7d, 30d, 60d (default) or 90d: that many UTC days ending "
+        "today. 6m or 12m: from the day after the same date 6 or 12 calendar "
+        "months ago, through today (6m on 16 Dec: 17 Jun to 16 Dec).",
+    )
+
+    def validate_range(self, value):
+        if value not in acquisition_growth.RANGES:
+            raise serializers.ValidationError(RANGE_CHOICES_TEXT)
+        return value
+
+
+class AcquisitionGrowthDaySerializer(serializers.Serializer):
+    date = serializers.DateField(help_text="A UTC day.")
+    new_registered_users = serializers.IntegerField(
+        help_text="Self-signed teachers whose email was verified this day "
+        "(a Google sign-up: when it activated)."
+    )
+    new_paying_users = serializers.IntegerField(
+        allow_null=True,
+        help_text="Users who paid for the first time this day (earliest "
+        "paid_since of a Stripe-billed individual plan). Null: no data (the "
+        "day begins before paying_history_from).",
+    )
+
+
+class AcquisitionGrowthTotalSerializer(serializers.Serializer):
+    current = serializers.IntegerField(
+        allow_null=True,
+        help_text="Total over the period. Null when a day of it has no data.",
+    )
+    previous = serializers.IntegerField(
+        allow_null=True,
+        help_text="Total over the same-length period just before. Null when a "
+        "day of it has no data.",
+    )
+    percent_change = serializers.FloatField(
+        allow_null=True,
+        help_text="(current - previous) / previous * 100, 2 decimals. Null when "
+        "previous is 0 or null, or current is null.",
+    )
+
+
+class AcquisitionGrowthTotalsSerializer(serializers.Serializer):
+    new_registered_users = AcquisitionGrowthTotalSerializer()
+    new_paying_users = AcquisitionGrowthTotalSerializer()
+
+
+class AcquisitionGrowthResponseSerializer(serializers.Serializer):
+    range = serializers.CharField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField(help_text="Today (UTC).")
+    days = serializers.IntegerField()
+    previous_start_date = serializers.DateField()
+    previous_end_date = serializers.DateField()
+    paying_history_from = serializers.DateTimeField(
+        allow_null=True,
+        help_text="From when first payments are exact. Days that begin "
+        "before it have new_paying_users null. Null: exact for every day.",
+    )
+    series = AcquisitionGrowthDaySerializer(many=True)
+    totals = AcquisitionGrowthTotalsSerializer()
 
 
 class PeakUsageHourSerializer(serializers.Serializer):

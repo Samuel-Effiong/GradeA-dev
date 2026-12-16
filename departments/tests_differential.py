@@ -116,6 +116,7 @@ PINNED_READ_ROUTES = (
             "beat-health",
             "beta-chart-churn-monthly",
             "beta-chart-credit-usage-distribution",
+            "beta-chart-acquisition-growth",
             "beta-chart-daily-credit-consumption",
             "beta-chart-daily-credit-consumption-grouping",
             "beta-chart-detail",
