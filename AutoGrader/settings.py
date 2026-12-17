@@ -418,6 +418,9 @@ MIDDLEWARE = [
     # middleware/view/signal handler runs, and torn down only after all of
     # them have returned - see AutoGrader.middleware.RequestIDMiddleware.
     "AutoGrader.middleware.RequestIDMiddleware",
+    # API response time (owner 2026-12-17): times each /api/ request; the
+    # write to Redis happens after the response is sent (response_times).
+    "AutoGrader.middleware.ResponseTimeMiddleware",
     "django.middleware.security.SecurityMiddleware",
     # H-271: serves the collected static files (the admin's CSS/JS). Directly
     # after SecurityMiddleware, as WhiteNoise documents, so a static file is

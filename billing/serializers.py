@@ -12,7 +12,7 @@ from rest_framework import serializers
 from AutoGrader.error_messages import describe_user_error
 from users.models import CustomUser, UserTypes
 
-from . import acquisition_growth, cancel_charge, feature_adoption
+from . import acquisition_growth, cancel_charge, feature_adoption, task_timing
 from .credit_units import display_credits
 from .license_service import LicenseRequestError, LicenseSubscriptionService
 from .models import (
@@ -2118,6 +2118,177 @@ class CreditUsageResponseSerializer(serializers.Serializer):
     totals = CreditUsageTotalsSerializer()
 
 
+# --- AI Processing Load & Queue Pressure and the Timing & Load cards (owner
+# 2026-12-17; billing/queue_pressure.py, billing/timing_cards.py, their shared
+# rules billing/task_timing.py) ---
+
+WINDOW_CHOICES_TEXT = f"must be one of {', '.join(task_timing.WINDOWS)}."
+FEATURE_CHOICES_TEXT = f"must be one of {', '.join(task_timing.FEATURES)}."
+#: What the renderer shows as `message` (it puts the field label first).
+WINDOW_MESSAGE = f"Window: {WINDOW_CHOICES_TEXT}"
+FEATURE_MESSAGE = f"Feature: {FEATURE_CHOICES_TEXT}"
+
+
+class QueuePressureQuerySerializer(serializers.Serializer):
+    """The query of GET beta-chart/queue-pressure/."""
+
+    window = serializers.ChoiceField(
+        choices=list(task_timing.WINDOWS),
+        required=False,
+        default=task_timing.DEFAULT_WINDOW,
+        # Blank allowed only so that "window=" reaches validate_window and is
+        # refused like any other value, not read as the default.
+        allow_blank=True,
+        error_messages={"invalid_choice": WINDOW_CHOICES_TEXT},
+        help_text="24h (default): the 24 UTC hours ending with this one. 7d: "
+        "the 168 UTC hours ending with this one. 30d: the 30 UTC days ending "
+        "today.",
+    )
+    feature = serializers.ChoiceField(
+        choices=list(task_timing.FEATURES),
+        required=False,
+        allow_blank=True,
+        error_messages={"invalid_choice": FEATURE_CHOICES_TEXT},
+        help_text="Count only this feature's tasks (a key of `features`). "
+        "Leave it out for every AI task.",
+    )
+
+    def validate_window(self, value):
+        if value not in task_timing.WINDOWS:
+            raise serializers.ValidationError(WINDOW_CHOICES_TEXT)
+        return value
+
+    def validate_feature(self, value):
+        if value not in task_timing.FEATURES:
+            raise serializers.ValidationError(FEATURE_CHOICES_TEXT)
+        return value
+
+
+class TimingCardsQuerySerializer(QueuePressureQuerySerializer):
+    """The query of GET beta-chart/timing-cards/: the chart's window and
+    feature values."""
+
+    feature = serializers.ChoiceField(
+        choices=list(task_timing.FEATURES),
+        required=False,
+        allow_blank=True,
+        error_messages={"invalid_choice": FEATURE_CHOICES_TEXT},
+        help_text="Count only this feature's tasks in `queue_wait` and "
+        "`success_rate` (a key of the chart's `features`). "
+        "`grading_turnaround` is always grading.",
+    )
+
+
+class QueuePressurePointSerializer(serializers.Serializer):
+    start = serializers.DateTimeField(help_text="The bucket's start (UTC).")
+    peak_queued = serializers.IntegerField(
+        help_text="The most tasks waiting at the same moment in this bucket."
+    )
+    peak_processing = serializers.IntegerField(
+        help_text="The most tasks running at the same moment in this bucket."
+    )
+
+
+class QueuePressureFiltersSerializer(serializers.Serializer):
+    feature = serializers.CharField(allow_null=True)
+
+
+class QueuePressureFeatureSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="The value for `feature`.")
+    label = serializers.CharField()
+
+
+class QueuePressureResponseSerializer(serializers.Serializer):
+    window = serializers.CharField()
+    bucket = serializers.ChoiceField(choices=["hour", "day"])
+    start = serializers.DateTimeField(help_text="The first bucket's start (UTC).")
+    end = serializers.DateTimeField(
+        help_text="The end of the last bucket, the current hour or day (UTC)."
+    )
+    as_of = serializers.DateTimeField(help_text="When the numbers were taken.")
+    filters = QueuePressureFiltersSerializer()
+    currently_processing = serializers.IntegerField(
+        help_text="Tasks running now (stale ones left out)."
+    )
+    currently_queued = serializers.IntegerField(
+        help_text="Tasks waiting now (stale ones left out)."
+    )
+    series = QueuePressurePointSerializer(many=True)
+    features = QueuePressureFeatureSerializer(many=True)
+
+
+class TimingCardTimesSerializer(serializers.Serializer):
+    p50_seconds = serializers.FloatField(
+        allow_null=True, help_text="The median job's time. Null when count is 0."
+    )
+    p95_seconds = serializers.FloatField(
+        allow_null=True,
+        help_text="95% of jobs took this long or less (a real job's time). "
+        "Null when count is 0.",
+    )
+    count = serializers.IntegerField(help_text="The jobs measured.")
+
+
+class TimingCardSuccessSerializer(serializers.Serializer):
+    percent = serializers.FloatField(
+        allow_null=True,
+        help_text="success_count / (success_count + failure_count) * 100, 2 "
+        "decimals. Null when both are 0.",
+    )
+    success_count = serializers.IntegerField()
+    failure_count = serializers.IntegerField()
+
+
+class TimingCardApiSerializer(serializers.Serializer):
+    p50_ms = serializers.FloatField(
+        allow_null=True, help_text="Median API response time, ms (1 decimal)."
+    )
+    p95_ms = serializers.FloatField(
+        allow_null=True,
+        help_text="95% of API requests were answered in this many ms or less. "
+        "Estimated within its time bucket; 30 s or more shows 30000.",
+    )
+    count = serializers.IntegerField(
+        allow_null=True, help_text="API requests timed in the window."
+    )
+    measured_since = serializers.DateTimeField(
+        allow_null=True,
+        help_text="When timing began (the first request timed). After the "
+        "window's start: the numbers cover only part of the window.",
+    )
+
+
+class TimingCardsSerializer(serializers.Serializer):
+    grading_turnaround = TimingCardTimesSerializer(
+        help_text="Grading jobs that succeeded in the window: requested to "
+        "result ready. Always grading, whatever the feature filter."
+    )
+    queue_wait = TimingCardTimesSerializer(
+        help_text="AI jobs that started in the window: requested to started."
+    )
+    success_rate = TimingCardSuccessSerializer(
+        help_text="AI jobs that ended in the window, succeeded or failed. "
+        "Cancelled jobs and files refused for credits are left out."
+    )
+    api_response_time = TimingCardApiSerializer(
+        help_text="API requests (under /api/) timed in the hours of the window, "
+        "from Django receiving each to its response being ready. Not timed: "
+        "health checks, the API docs, Stripe webhooks, CORS preflights, file "
+        "and streaming downloads. Every field null when none was timed."
+    )
+
+
+class TimingCardsResponseSerializer(serializers.Serializer):
+    window = serializers.CharField()
+    start = serializers.DateTimeField(help_text="The window's start (UTC).")
+    end = serializers.DateTimeField(
+        help_text="The window's end, the end of the current hour or day (UTC)."
+    )
+    as_of = serializers.DateTimeField(help_text="When the numbers were taken.")
+    filters = QueuePressureFiltersSerializer()
+    cards = TimingCardsSerializer()
+
+
 class PeakUsageHourSerializer(serializers.Serializer):
     hour_24h = serializers.IntegerField()
     total_credits = serializers.IntegerField()
@@ -3246,3 +3417,47 @@ class BillingTransactionSerializer(serializers.ModelSerializer):
 
     def get_display_refunded_amount(self, obj) -> float:
         return obj.display_refunded_amount
+
+
+# --- Peak usage v2 (owner 2026-12-17, rulings 1A and B; billing/peak_usage.py) ---
+
+
+class PeakUsageQuerySerializer(AcquisitionGrowthQuerySerializer):
+    """The query of GET beta-chart/peak-usage: the acquisition-growth
+    ranges, with the same days and the same refusal."""
+
+
+class PeakUsageHourRowSerializer(serializers.Serializer):
+    hour_24h = serializers.IntegerField(help_text="UTC hour of the day, 0-23.")
+    total_credits = serializers.IntegerField(
+        help_text="AI credits used in this hour over the window (refunded "
+        "usage left out), whole credits."
+    )
+    avg_credits_per_day = serializers.FloatField(
+        help_text="Credits in this hour per day of the window (2 decimals)."
+    )
+    unique_active_users = serializers.IntegerField(
+        help_text="Distinct teachers who used the app in this hour on any day "
+        "of the window."
+    )
+    avg_active_users_per_day = serializers.FloatField(
+        help_text="Each day's distinct teachers active in this hour, summed, "
+        "divided by the days (2 decimals)."
+    )
+    ai_jobs = serializers.IntegerField(
+        help_text="AI jobs started in this hour: non-refunded AI charges, one "
+        "per charge (a charge over two credit buckets is one job)."
+    )
+    avg_ai_jobs_per_day = serializers.FloatField(
+        help_text="AI jobs in this hour per day of the window (2 decimals)."
+    )
+
+
+class PeakUsageResponseSerializer(serializers.Serializer):
+    range = serializers.CharField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField(help_text="Today (UTC).")
+    days = serializers.IntegerField(help_text="Days in the window, today included.")
+    hours = PeakUsageHourRowSerializer(
+        many=True, help_text="24 rows, hour 0 to 23, every hour present."
+    )

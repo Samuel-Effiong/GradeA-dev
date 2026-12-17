@@ -281,19 +281,23 @@ def _signed_in_or_used(window, teacher_ids):
 # ---------------------------------------------------------------------------
 
 
-def _usage(window):
-    """{(teacher id, feature): (charges, credits)} in the window: AI
-    features only, refunded rows left out. A charge that drained two
-    credit buckets wrote two rows with the same wallet, task and moment:
-    it is one action. A row with no task is one action."""
-    billed = Coalesce(
+def billed_user():
+    """The user a usage row billed: its user_id, or its wallet's owner for
+    rows written before that column existed."""
+    return Coalesce(
         "user_id",
         Subquery(
             CreditWallet.objects.filter(pk=OuterRef("wallet_id")).values("user_id")[:1]
         ),
         output_field=UUIDField(),
     )
-    charge = Case(
+
+
+def charge_key():
+    """One key per charge (an AI action). A charge that drained two credit
+    buckets wrote two rows with the same wallet, task and moment: one key.
+    A row with no task is a charge of its own."""
+    return Case(
         When(task_id__isnull=True, then=Cast("id", TextField())),
         default=Concat(
             Cast("wallet_id", TextField()),
@@ -305,6 +309,13 @@ def _usage(window):
         ),
         output_field=TextField(),
     )
+
+
+def _usage(window):
+    """{(teacher id, feature): (charges, credits)} in the window: AI
+    features only, refunded rows left out, one action per `charge_key`."""
+    billed = billed_user()
+    charge = charge_key()
     rows = (
         CreditUsageLog.objects.filter(
             is_refunded=False,
