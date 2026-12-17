@@ -231,6 +231,9 @@ class ActiveUsersTest(PeakUsageBase):
 
 class QueryCountTest(PeakUsageBase):
     def queries(self):
+        # The first request of a session also writes the admin's activity
+        # heartbeat (users.middleware): leave it out of the count.
+        self.fetch()
         with CaptureQueriesContext(connection) as ctx:
             self.fetch()
         return len(ctx.captured_queries)

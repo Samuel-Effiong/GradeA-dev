@@ -3403,3 +3403,47 @@ class BillingTransactionSerializer(serializers.ModelSerializer):
 
     def get_display_refunded_amount(self, obj) -> float:
         return obj.display_refunded_amount
+
+
+# --- Peak usage v2 (owner 2026-12-17, rulings 1A and B; billing/peak_usage.py) ---
+
+
+class PeakUsageQuerySerializer(AcquisitionGrowthQuerySerializer):
+    """The query of GET beta-chart/peak-usage: the acquisition-growth
+    ranges, with the same days and the same refusal."""
+
+
+class PeakUsageHourRowSerializer(serializers.Serializer):
+    hour_24h = serializers.IntegerField(help_text="UTC hour of the day, 0-23.")
+    total_credits = serializers.IntegerField(
+        help_text="AI credits used in this hour over the window (refunded "
+        "usage left out), whole credits."
+    )
+    avg_credits_per_day = serializers.FloatField(
+        help_text="Credits in this hour per day of the window (2 decimals)."
+    )
+    unique_active_users = serializers.IntegerField(
+        help_text="Distinct teachers who used the app in this hour on any day "
+        "of the window."
+    )
+    avg_active_users_per_day = serializers.FloatField(
+        help_text="Each day's distinct teachers active in this hour, summed, "
+        "divided by the days (2 decimals)."
+    )
+    ai_jobs = serializers.IntegerField(
+        help_text="AI jobs started in this hour: non-refunded AI charges, one "
+        "per charge (a charge over two credit buckets is one job)."
+    )
+    avg_ai_jobs_per_day = serializers.FloatField(
+        help_text="AI jobs in this hour per day of the window (2 decimals)."
+    )
+
+
+class PeakUsageResponseSerializer(serializers.Serializer):
+    range = serializers.CharField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField(help_text="Today (UTC).")
+    days = serializers.IntegerField(help_text="Days in the window, today included.")
+    hours = PeakUsageHourRowSerializer(
+        many=True, help_text="24 rows, hour 0 to 23, every hour present."
+    )

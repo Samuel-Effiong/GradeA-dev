@@ -48,6 +48,7 @@ from . import credit_usage_chart as usage_numbers
 from . import feature_adoption as adoption_numbers
 from . import intent_signals as signal_rules
 from . import lead_filters
+from . import peak_usage as peak_numbers
 from . import queue_pressure as queue_numbers
 from . import timing_cards as timing_numbers
 from .credit_units import AVERAGE_PLACES, display_credits
@@ -107,6 +108,8 @@ from .serializers import (
     OverageCheckoutSessionSerializer,
     OverageStatusSerializer,
     PeakUsageHourSerializer,
+    PeakUsageQuerySerializer,
+    PeakUsageResponseSerializer,
     PlanChangeResultSerializer,
     QueuePressureQuerySerializer,
     QueuePressureResponseSerializer,
@@ -1968,6 +1971,59 @@ TIMING_CARDS_EXAMPLE = {
 }
 
 
+PEAK_USAGE_DESCRIPTION = """\
+Peak usage (owner, 2026-12-17): for each UTC hour of the day, 0 to 23 (all
+24 rows, 0 when none), over a window of UTC days ending today, for ALL
+teachers on the platform (not only the beta cohort). Hours are UTC.
+
+**range**: as acquisition-growth: `7d`, `30d`, `60d` (default) or `90d` UTC
+days ending today; `6m` and `12m` from the day after the same date 6 or 12
+calendar months ago through today. Any other value is a 400.
+
+Each row has the totals over the window and their per-day averages (the
+total divided by `days`, 2 decimals):
+
+- **total_credits** / **avg_credits_per_day**: AI credits used in that hour
+  (refunded usage left out).
+- **unique_active_users**: distinct teachers who used the app in that hour on
+  any day of the window. **avg_active_users_per_day**: each day's distinct
+  teachers in that hour, summed, divided by `days`.
+- **ai_jobs** / **avg_ai_jobs_per_day**: AI jobs started in that hour: one
+  per non-refunded AI charge (a charge spread over two credit buckets is one
+  job).
+
+Usage up to now only; the window includes today. `peak-usage-hours` (beta
+cohort, all time) is a different feed and is unchanged.
+"""
+
+PEAK_USAGE_EXAMPLE = {
+    "range": "7d",
+    "start_date": "2026-12-11",
+    "end_date": "2026-12-17",
+    "days": 7,
+    "hours": [
+        {
+            "hour_24h": 0,
+            "total_credits": 0,
+            "avg_credits_per_day": 0.0,
+            "unique_active_users": 0,
+            "avg_active_users_per_day": 0.0,
+            "ai_jobs": 0,
+            "avg_ai_jobs_per_day": 0.0,
+        },
+        {
+            "hour_24h": 14,
+            "total_credits": 84,
+            "avg_credits_per_day": 12.0,
+            "unique_active_users": 9,
+            "avg_active_users_per_day": 3.43,
+            "ai_jobs": 21,
+            "avg_ai_jobs_per_day": 3.0,
+        },
+    ],
+}
+
+
 FEATURE_ADOPTION_DESCRIPTION = """\
 Feature adoption over a window of UTC days, for ALL teachers on the platform
 (school admins, super admins and students are left out). Default window: the
@@ -2808,6 +2864,50 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
             query.validated_data["window"], query.validated_data.get("feature")
         )
         return Response(TimingCardsResponseSerializer(body).data)
+
+    @extend_schema(
+        tags=["Beta Analytics Charts"],
+        summary="Peak usage by hour (all teachers)",
+        description=PEAK_USAGE_DESCRIPTION,
+        parameters=[PeakUsageQuerySerializer],
+        responses={
+            200: OpenApiResponse(
+                response=PeakUsageResponseSerializer,
+                examples=[
+                    OpenApiExample(
+                        "Last 7 days (2 of the 24 rows shown)",
+                        value=PEAK_USAGE_EXAMPLE,
+                        response_only=True,
+                    )
+                ],
+            ),
+            400: OpenApiResponse(
+                description="A range that isn't one of the six values.",
+                examples=[
+                    OpenApiExample(
+                        "Unknown range",
+                        value={
+                            "success": False,
+                            "message": RANGE_MESSAGE,
+                            "error": {"field_errors": {"range": [RANGE_CHOICES_TEXT]}},
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+        },
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="peak-usage",
+        url_name="peak-usage",
+    )
+    def peak_usage(self, request, *args, **kwargs):
+        query = PeakUsageQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        body = peak_numbers.peak_usage(query.validated_data["range"])
+        return Response(PeakUsageResponseSerializer(body).data)
 
 
 class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
