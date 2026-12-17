@@ -224,8 +224,23 @@ class TheWindowTest(Base):
             {"start_date": "2026-10-18", "end_date": "2026-12-16", "days": 60},
         )
         self.assertEqual(body["filters"], {"plan": None})
-        self.assertEqual(body["basis"]["plan"], "current")
-        self.assertEqual(body["basis"]["active"], "sign_in_or_activity")
+
+    def test_there_is_no_basis_field(self):
+        # Owner 2026-12-17: `basis` is gone; every other field stays.
+        for params in ({}, {"start_date": "2026-01-01", "end_date": "2026-02-28"}):
+            body = self.fetch(**params)
+            self.assertNotIn("basis", body)
+            self.assertEqual(
+                set(body),
+                {
+                    "window",
+                    "filters",
+                    "active_teachers",
+                    "cards",
+                    "feature_mix",
+                    "feature_adoption",
+                },
+            )
 
     def test_one_date_alone_sets_the_other_60_days_away(self):
         self.assertEqual(
@@ -444,20 +459,16 @@ class WhoIsActiveTest(Base):
         self.assertEqual(self.active(plan="trial"), 1)
 
     def test_a_window_before_the_activity_records_uses_access_only(self):
-        user = self.paid(since=datetime(2025, 1, 1, tzinfo=UTC))
+        # Never signed in nor used the app, yet active: access alone counts.
+        self.paid(since=datetime(2025, 1, 1, tzinfo=UTC))
         body = self.fetch(start_date="2026-01-01", end_date="2026-02-28")
-        self.assertEqual(body["basis"]["active"], "access_only")
-        self.assertEqual(
-            body["basis"]["activity_from"], days_ago(300).date().isoformat()
-        )
-        self.assertGreaterEqual(body["active_teachers"], 1)
-        self.assertIsNotNone(user)
+        self.assertEqual(body["active_teachers"], 1)
 
     def test_a_past_window_after_the_records_is_exact(self):
         user = self.paid()
         self.used_app(user, days_ago(100))
+        self.paid()  # access in September, no sign-in or use: not active
         body = self.fetch(start_date="2026-09-01", end_date="2026-09-30")
-        self.assertEqual(body["basis"]["active"], "sign_in_or_activity")
         self.assertEqual(body["active_teachers"], 1)
 
 
@@ -484,7 +495,6 @@ class ThePlanAtAPastEndDateTest(Base):
         )
         self.sub(then_pro, self.standard, datetime(2026, 11, 1, tzinfo=UTC))
         body = self.fetch(**self.END)
-        self.assertEqual(body["basis"]["plan"], "rebuilt")
         self.assertEqual(self.bar(body, GENERATION)["eligible_teachers"], 1)
         # today the same teacher is on Standard: not eligible
         self.assertEqual(self.bar(self.fetch(), GENERATION)["eligible_teachers"], 0)
@@ -518,9 +528,12 @@ class ThePlanAtAPastEndDateTest(Base):
         self.active_in_september(self.licensed())
         self.assertEqual(self.fetch(**self.END)["active_teachers"], 1)
 
-    def test_before_the_history_it_says_so(self):
+    def test_before_the_history_it_still_rebuilds(self):
+        user = self.paid(since=datetime(2025, 1, 1, tzinfo=UTC))
+        self.used_app(user, datetime(2025, 11, 15, tzinfo=UTC))
+        self.paid(since=datetime(2025, 12, 5, tzinfo=UTC))  # started after
         body = self.fetch(start_date="2025-11-01", end_date="2025-11-30")
-        self.assertEqual(body["basis"]["plan"], "rebuilt_before_history")
+        self.assertEqual(body["active_teachers"], 1)
 
 
 class TheFeatureListTest(Base):

@@ -52,7 +52,6 @@ from users.models import CustomUser, SignInDay, UserActivity, UserTypes
 from .access_control import AI_FEATURE_GATING_MAP
 from .credit_units import AVERAGE_PLACES, display_credits
 from .models import (
-    BillingSettings,
     CreditUsageLog,
     CreditWallet,
     PlanCategory,
@@ -103,12 +102,6 @@ PAID_TIERS = {
     PlanTier.CUSTOM: "custom",
 }
 DEFAULT_DAYS = 60
-
-ACTIVE_EXACT = "sign_in_or_activity"
-ACTIVE_ACCESS_ONLY = "access_only"
-PLAN_CURRENT = "current"
-PLAN_REBUILT = "rebuilt"
-PLAN_BEFORE_HISTORY = "rebuilt_before_history"
 
 
 def today():
@@ -384,23 +377,12 @@ def adoption(window, plan=None, now=None):
 
     # Access and plan at the end of the window (4B).
     if window.end >= now.astimezone(dt_timezone.utc).date():
-        basis_plan = PLAN_CURRENT
         access = {
             row["pk"]: plan_id
             for row in rows
             if (plan_id := _current_access(row, now)) is not None
         }
     else:
-        history = (
-            BillingSettings.objects.filter(pk=1)
-            .values_list("subscription_history_from", flat=True)
-            .first()
-        )
-        basis_plan = (
-            PLAN_REBUILT
-            if history is not None and window.until >= history
-            else PLAN_BEFORE_HISTORY
-        )
         access = {
             teacher: plan_id
             for teacher, plan_id in _rebuilt_access(rows, window.until).items()
@@ -409,9 +391,7 @@ def adoption(window, plan=None, now=None):
 
     # Active (2C, 3B).
     activity_from = _first_day(UserActivity.objects.all(), "timestamp")
-    sign_in_days_from = _first_day(SignInDay.objects.all(), "day")
     if activity_from is not None and window.start >= activity_from:
-        basis_active = ACTIVE_EXACT
         seen = _signed_in_or_used(window, teacher_ids)
         seen |= {
             row["pk"]
@@ -421,7 +401,6 @@ def adoption(window, plan=None, now=None):
         }
         active = {teacher for teacher in access if teacher in seen}
     else:
-        basis_active = ACTIVE_ACCESS_ONLY
         active = set(access)
 
     # Usage by every teacher in the set (Card 2, the donut, bar actions).
@@ -536,12 +515,6 @@ def adoption(window, plan=None, now=None):
             "days": window.days,
         },
         "filters": {"plan": plan},
-        "basis": {
-            "active": basis_active,
-            "plan": basis_plan,
-            "activity_from": activity_from,
-            "sign_in_days_from": sign_in_days_from,
-        },
         "active_teachers": len(active),
         "cards": cards,
         "feature_mix": feature_mix,
