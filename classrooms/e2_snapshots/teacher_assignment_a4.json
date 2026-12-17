@@ -7,7 +7,12 @@
   "due_date": "2026-10-10T12:00:00Z",
   "assignment_type": "SHORT-ANSWER",
   "total_submissions": 1,
-  "unit": "Algebra - Graphs",
+  "unit_tags": [
+   {
+    "id": "tag:Graphs",
+    "name": "Graphs"
+   }
+  ],
   "average_grade": 0.0,
   "question_extraction_confidence": 80,
   "ai_extraction_confidence": 64.0,

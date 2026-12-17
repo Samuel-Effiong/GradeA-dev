@@ -26,7 +26,6 @@ from classrooms.models import (
     School,
     Session,
     StudentCourse,
-    Topic,
 )
 from students.models import StudentSubmission
 from users.models import UserTypes
@@ -61,7 +60,6 @@ class QueryBudgetBase(APITestCase):
             course = Course.objects.create(
                 name=f"Course {self._seq}", teacher=self.teacher, session=self.session
             )
-            Topic.objects.create(name=f"Topic {self._seq}", course=course)
             assignments = [
                 Assignment.objects.create(
                     title=f"A{self._seq}-{i}",
@@ -141,13 +139,6 @@ class ListEndpointQueryBudgets(QueryBudgetBase):
             reverse("student-course-list"),
             {"courses": 1, "students_per_course": 2, "assignments_per_course": 2},
             {"courses": 3, "students_per_course": 4, "assignments_per_course": 3},
-        )
-
-    def test_topic_list_is_flat(self):
-        self.assert_flat(
-            reverse("topic-list"),
-            {"courses": 1, "students_per_course": 1, "assignments_per_course": 1},
-            {"courses": 5, "students_per_course": 1, "assignments_per_course": 1},
         )
 
     def test_session_list_is_flat(self):

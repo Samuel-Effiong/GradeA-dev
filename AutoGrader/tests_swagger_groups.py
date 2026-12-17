@@ -308,7 +308,6 @@ COURSE_OPERATIONS = (
     ("get", "/api/v1/course/{id}/student-summary"),
     ("delete", "/api/v1/course/{id}/student/{student_id}"),
     ("post", "/api/v1/course/{id}/students"),
-    ("post", "/api/v1/course/{id}/topics"),
     ("get", "/api/v1/course/my-courses"),
     ("post", "/api/v1/course/renew-student-token"),
 )

@@ -42,7 +42,6 @@ from billing.holds import holds_for_new_work, metered_unit, note_saved_after_fai
 from billing.refusals import PERMANENT_AI_REFUSALS, log_refusal
 from classrooms.models import (
     EnrollmentStatusType,
-    Topic,
     reachable_courses,
     teacher_can_reach_course,
 )
@@ -367,6 +366,9 @@ def update_assignment_background_task(
     assignment_id,
     content,
     raw_input=None,
+    # Course Topics were removed (owner 2026-12-16). A message queued by the
+    # release before still carries `topic_id`: accepted and ignored until
+    # the contract step (remove-topics push 2).
     topic_id=None,
     processing_task_id=None,
 ):
@@ -403,18 +405,11 @@ def update_assignment_background_task(
         assignment = Assignment.objects.get(id=assignment_id)
         user = CustomUser.objects.get(id=user_id)
 
-        topic = None
-        if topic_id:
-            from classrooms.models import Topic as TopicModel
-
-            topic = TopicModel.objects.filter(id=topic_id).first()
-
         ensure_task_not_cancelled(processing_task_id)
         assignment = AssignmentProcessingService.update_assignment_from_extraction(
             user,
             assignment,
             content,
-            topic=topic,
             raw_input=raw_input,
             # The teacher's title survives an edit (an untitled assignment
             # still takes the AI's), and the stored document is the
@@ -1635,6 +1630,9 @@ def upload_assignment_async(
     *,
     user_id,
     course_id,
+    # Course Topics were removed (owner 2026-12-16). A message queued by the
+    # release before still carries `topic_id`: accepted and ignored until
+    # the contract step (remove-topics push 2).
     topic_id=None,
     session_id=None,
     file_payload=None,
@@ -1656,7 +1654,6 @@ def upload_assignment_async(
 
         user = CustomUser.objects.get(id=user_id)
         course = reachable_courses(user).get(id=course_id)
-        topic = Topic.objects.get(id=topic_id) if topic_id else None
         # Epic E2 (Q3): the category the request checked, carried through.
         from assignments.category_fields import upload_category_for_task
 
@@ -1683,7 +1680,6 @@ def upload_assignment_async(
             uploaded_file,
             prompt_text,
             course=course,
-            topic=topic,
             **({"category": category} if category else {}),
             sha256=digest,
             processing_task_id=processing_task_id,
@@ -2476,9 +2472,9 @@ def send_assignment_due_reminder(assignment_id, hours_before):
 @shared_task(name="assignments.tasks.send_new_assignment_posted_notification")
 def send_new_assignment_posted_notification(assignment_id):
     try:
-        assignment = Assignment.objects.select_related(
-            "course", "course__teacher", "topic"
-        ).get(id=assignment_id)
+        assignment = Assignment.objects.select_related("course", "course__teacher").get(
+            id=assignment_id
+        )
 
         if assignment.status != AssignmentStatus.PUBLISHED:
             return "Assignment is not published."

@@ -375,11 +375,11 @@ def _parse_due_date(due_date):
 # ASSIGNMENT_GENERATION_RESPONSE_SCHEMA.
 #
 # The AI's JSON used to be passed whole into AssignmentSerializer, whose
-# writable fields include course, topic, teacher, status, due_date and
+# writable fields include course, teacher, status, due_date and
 # auto_grade_on_due_date. Extraction runs on free-form json_object output,
 # so text in an uploaded document could steer the model into emitting, say,
 # "status": "PUBLISHED" or "teacher": "<uuid>" and have it saved (H-18).
-# Everything the server sets (course, topic, raw_input, timestamps) is added
+# Everything the server sets (course, raw_input, timestamps) is added
 # AFTER this filter, from trusted values.
 AI_ASSIGNMENT_CONTENT_FIELDS = frozenset(
     {
@@ -1132,7 +1132,6 @@ class AssignmentProcessingService:
         *,
         assignment=None,
         course=None,
-        topic=None,
         raw_input=None,
         keep_existing_title=False,
         generate_raw_input=False,
@@ -1209,20 +1208,12 @@ class AssignmentProcessingService:
         assignment_questions["extraction_completed_at"] = extraction_completed_at
 
         resolved_course = course or (assignment.course if assignment else None)
-        resolved_topic = (
-            topic if topic is not None else (assignment.topic if assignment else None)
-        )
 
         if resolved_course is not None:
             assignment_questions["course"] = (
                 resolved_course.id
                 if hasattr(resolved_course, "id")
                 else resolved_course
-            )
-
-        if resolved_topic is not None:
-            assignment_questions["topic"] = (
-                resolved_topic.id if hasattr(resolved_topic, "id") else resolved_topic
             )
 
         if raw_input is not None:
@@ -1244,7 +1235,6 @@ class AssignmentProcessingService:
         assignment,
         content,
         *,
-        topic=None,
         raw_input=None,
         keep_existing_title=False,
         generate_raw_input=False,
@@ -1281,7 +1271,6 @@ class AssignmentProcessingService:
                 user,
                 content,
                 assignment=assignment,
-                topic=topic,
                 raw_input=raw_input,
                 keep_existing_title=keep_existing_title,
                 generate_raw_input=generate_raw_input,

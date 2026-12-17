@@ -145,7 +145,6 @@ class M07Assignments(_MatrixCase):
     def test_a_colleagues_assignment_is_hidden(self):
         self.assertHidden(f"{API}/assignments/{self.a.assignment.id}")
         self.assertHidden(f"{API}/assignments/{self.a.assignment.id}/download-pdf")
-        self.assertHidden(f"{API}/topics/{self.a.topic.id}")
 
     def test_assignment_lists_leave_it_out(self):
         self.assertExcludes(f"{API}/assignments", self.a.assignment.id)
@@ -153,7 +152,6 @@ class M07Assignments(_MatrixCase):
             f"{API}/assignments", self.a.assignment.id, course=str(self.a.course.id)
         )
         self.assertExcludes(f"{API}/assignment-generation-sessions", self.a.course.id)
-        self.assertExcludes(f"{API}/topics", self.a.topic.id)
 
 
 @flag_on
@@ -254,7 +252,6 @@ class M14FiltersNeverWiden(_MatrixCase):
         "users",
         "submissions",
         "assignments",
-        "topics",
         "credit-wallets",
         "credit-buckets",
         "school-credit-allocations",

@@ -253,11 +253,21 @@ class AssignmentGradeByTypeSerializer(serializers.Serializer):
     avg_score = serializers.FloatField(read_only=True)
 
 
-class AssignmentGradeByTopicSerializer(serializers.Serializer):
-    """Serializer for average grade per assignment topic"""
+class AssignmentGradeByUnitSerializer(serializers.Serializer):
+    """Average grade per Unit tag. An assignment with several Unit tags
+    counts toward each; the last row, with a null id and name, is the work
+    in no unit (only when there is some)."""
 
-    assignment__topic__name = serializers.CharField(read_only=True)
+    unit_tag_id = serializers.UUIDField(read_only=True, allow_null=True)
+    unit_tag_name = serializers.CharField(read_only=True, allow_null=True)
     avg_score = serializers.FloatField(read_only=True)
+
+
+class UnitTagSerializer(serializers.Serializer):
+    """One of an assignment's Unit tags."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
 
 
 class LowestMasteryAssignmentSerializer(serializers.Serializer):
@@ -274,7 +284,7 @@ class PerformanceStatsSerializer(serializers.Serializer):
     average_assignment_grade_by_type = AssignmentGradeByTypeSerializer(
         many=True, read_only=True
     )
-    average_assignment_grade_by_topic = AssignmentGradeByTopicSerializer(
+    average_assignment_grade_by_unit = AssignmentGradeByUnitSerializer(
         many=True, read_only=True
     )
     lowest_mastery_assignment = LowestMasteryAssignmentSerializer(
@@ -427,7 +437,11 @@ class TeacherAssignmentAnalyticsSerializer(serializers.Serializer):
     due_date = serializers.DateTimeField(read_only=True)
     assignment_type = serializers.CharField(read_only=True)
     total_submissions = serializers.IntegerField(read_only=True)
-    unit = serializers.CharField(read_only=True, allow_null=True)
+    unit_tags = UnitTagSerializer(
+        many=True,
+        read_only=True,
+        help_text="The assignment's Unit tags, by name; [] when it has none.",
+    )
     average_grade = serializers.FloatField(read_only=True)
     question_extraction_confidence = serializers.IntegerField(read_only=True)
     ai_extraction_confidence = serializers.FloatField(read_only=True)

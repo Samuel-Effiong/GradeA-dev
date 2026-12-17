@@ -47,7 +47,6 @@ from ai_processor.exceptions import ProviderFailureError
 from assignments.tasks import upload_answers_engine_async, upload_assignment_async
 from AutoGrader.beat_locks import declared_lock
 from billing.errors import InsufficientCreditsError
-from classrooms.models import Topic
 from students.exceptions import StudentNameUnmatchedError
 from students.models import (
     BackgroundProcessingTask,
@@ -274,38 +273,29 @@ class TeacherBatchRouteKeepsTheFilesTests(APITestCase):
 
 
 class AssignmentRouteKeepsTheFileTests(APITestCase):
-    def post(self, teacher, course, topic=None):
+    def post(self, teacher, course):
         self.client.force_authenticate(user=teacher)
         data = {"course": str(course.id), "assignments": [_file(name="paper.png")]}
-        if topic is not None:
-            data["topic"] = str(topic.id)
         return self.client.post(
             reverse("assignment-upload-async"), data, format="multipart"
         )
 
     @patch("assignments.views.launch_processing_task")
-    def test_the_file_is_kept_with_its_topic_for_a_retry(self, launch):
+    def test_the_file_is_kept_for_a_retry(self, launch):
         launch.return_value.id = "t-1"
         teacher, _, course, _ = _classroom("kept-assign", RICH)
-        topic = Topic.objects.create(name="Fractions", course=course)
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.post(teacher, course, topic)
+            response = self.post(teacher, course)
 
         self.assertEqual(response.status_code, 202, response.content[:400])
         row = KeptUpload().objects.get()
         kwargs = launch.call_args.kwargs
         self.assertEqual(kwargs["file_payload"], {"kept_upload_id": str(row.id)})
         self.assertEqual(kwargs["prompt_text"], BATCH_PROMPT_VERBATIM)
-        self.assertEqual(row.relaunch, {"topic_id": str(topic.id)})
+        # Course topics were removed (2026-12-16): nothing else to relaunch.
+        self.assertEqual(row.relaunch, {})
+        self.assertNotIn("topic_id", kwargs)
         self.assertEqual(kept_files().load(row.storage_key), PNG)
-
-    @patch("assignments.views.launch_processing_task")
-    def test_no_topic_is_kept_as_none(self, launch):
-        launch.return_value.id = "t-1"
-        teacher, _, course, _ = _classroom("kept-notopic", RICH)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.post(teacher, course)
-        self.assertEqual(KeptUpload().objects.get().relaunch, {"topic_id": None})
 
 
 class SharedPromptTests(SimpleTestCase):

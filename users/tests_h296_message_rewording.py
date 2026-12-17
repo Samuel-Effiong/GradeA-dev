@@ -508,7 +508,6 @@ SWEEP = [
         "billing/views.py",
     ),
     ("Course ID is required.", "Choose a course first.", "assignments/views.py"),
-    ("Topic ID is required.", "Choose a topic first.", "assignments/views.py"),
     (
         "Invalid Course ID format",
         "We couldn't find that course. Go back and select it again.",

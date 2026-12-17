@@ -31,7 +31,7 @@ from assignments.models import Assignment
 from assignments.upload_door import batch_refusal_response, door_balance
 from AutoGrader import uploads
 from AutoGrader.handlers import json_404
-from classrooms.models import Topic, reachable_courses, teacher_course_access_q
+from classrooms.models import reachable_courses, teacher_course_access_q
 from classrooms.permissions import IsTeacher
 from students import upload_quote_service as service
 from students.models import UploadQuote
@@ -69,7 +69,6 @@ class CreateSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=UploadQuote.Kind.choices)
     assignment_id = serializers.UUIDField(required=False)
     course_id = serializers.UUIDField(required=False)
-    topic_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate(self, attrs):
         if attrs["kind"] == UploadQuote.Kind.ANSWER_PAPERS:
@@ -240,8 +239,7 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
         summary="Create a submissions credit estimate with its files",
         description=(
             "Multipart: `kind`, `assignment_id` (answer_papers) or `course_id` "
-            "and optional `topic_id` (assignment_files), and `files` (one or "
-            "many; list order is the order the files are walked). The server "
+            "(assignment_files), and `files` (one or many; list order is the order the files are walked). The server "
             "checks every file; a refused file is its own entry with its "
             "reason code. The reply does not wait for the storage: a kept "
             "file starts `STORING`; poll GET until `ready` (STORING -> STORED "
@@ -262,7 +260,6 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
                     },
                     "assignment_id": {"type": "string", "format": "uuid"},
                     "course_id": {"type": "string", "format": "uuid"},
-                    "topic_id": {"type": "string", "format": "uuid", "nullable": True},
                     "files": {
                         "type": "array",
                         "items": {"type": "string", "format": "binary"},
@@ -295,11 +292,6 @@ class UploadQuoteCollection(CappedUpload, DarkUntilEnabled, APIView):
             course = get_object_or_404(
                 reachable_courses(request.user), pk=data["course_id"]
             )
-            if data.get("topic_id"):
-                topic = get_object_or_404(Topic, pk=data["topic_id"], course=course)
-                relaunch = {"topic_id": str(topic.pk)}
-            else:
-                relaunch = {"topic_id": None}
         key = (request.headers.get("Idempotency-Key") or "").strip()[:64] or None
         if key:
             existing = UploadQuote.objects.filter(

@@ -11,7 +11,6 @@ from classrooms.models import (
     Course,
     EnrollmentStatusType,
     StudentCourse,
-    Topic,
     teacher_can_reach_course,
 )
 from students.feedback_projection import (
@@ -130,7 +129,6 @@ class AssignmentSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "course",
-            "topic",
             "title",
             "instructions",
             "total_points",
@@ -179,15 +177,6 @@ class AssignmentSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, data):
-
-        topic = data.get("topic")
-        course = data.get("course")
-
-        if topic and topic.course != course:
-            raise serializers.ValidationError(
-                "Topic must belong to the same course as the assignment"
-            )
-
         questions = data.get("questions", [])
 
         # H-158, the last defence: grading pairs a question with an answer
@@ -329,7 +318,6 @@ class AssignmentListSerializer(AssignmentTagsFieldMixin, serializers.ModelSerial
         fields = [
             "id",
             "course",
-            "topic",
             "title",
             "instructions",
             "total_points",
@@ -396,7 +384,6 @@ class AssignmentListStudentSerializer(serializers.ModelSerializer):
             "title",
             "course",
             "course_title",
-            "topic",
             "due_date",
             "status",
             "score",
@@ -472,7 +459,6 @@ class AssignmentDetailSerializer(AssignmentTagsFieldMixin, serializers.ModelSeri
             "id",
             "title",
             "course",
-            "topic",
             "status",
             "requested_status",
             "raw_input",
@@ -734,9 +720,6 @@ class GeneratedAssignmentSerializer(serializers.Serializer):
 
 class SaveGeneratedAssignmentDraftSerializer(serializers.Serializer):
     title = serializers.CharField(required=False, allow_blank=True, allow_null=True)
-    topic = serializers.PrimaryKeyRelatedField(
-        queryset=Topic.objects.all(), required=False, allow_null=True
-    )
     status = serializers.ChoiceField(
         choices=AssignmentStatus.choices,
         required=False,
@@ -756,13 +739,6 @@ class SaveGeneratedAssignmentDraftSerializer(serializers.Serializer):
 
     def validate(self, data):
         course = self.context.get("course")
-        topic = data.get("topic")
-
-        if topic and course and topic.course != course:
-            raise serializers.ValidationError(
-                "Topic must belong to the selected course."
-            )
-
         return category_fields.validate(data, course)
 
 
@@ -788,9 +764,6 @@ class AssignmentTextSerializer(serializers.Serializer):
     title = serializers.CharField(required=False, allow_null=True)
     course = serializers.PrimaryKeyRelatedField(
         queryset=Course.objects.all(), required=True
-    )
-    topic = serializers.PrimaryKeyRelatedField(
-        queryset=Topic.objects.all(), required=False, allow_null=True
     )
     status = serializers.CharField(default="DRAFT", required=False)
     raw_input = serializers.CharField(
@@ -819,9 +792,8 @@ class AssignmentTextSerializer(serializers.Serializer):
         course UUID. This serializer backs three doors (create/create-async,
         PATCH, update-async), so the check lives here rather than in each.
 
-        Same rule as TopicSerializer.validate_course, with one deliberate
-        difference: with no authenticated request in context this refuses
-        instead of passing. update_async once built this serializer without
+        With no authenticated request in context this refuses instead of
+        passing. update_async once built this serializer without
         context, so a pass-through would have left that door open; failing
         closed makes a caller that forgets the context break loudly.
         """
@@ -856,16 +828,9 @@ class AssignmentTextSerializer(serializers.Serializer):
 
     def validate(self, data):
         if self.partial:
-            topic = data.get("topic", self.instance.topic)
             course = data.get("course", self.instance.course)
         else:
-            topic = data.get("topic")
             course = data.get("course")
-
-        if topic and topic.course != course:
-            raise serializers.ValidationError(
-                "Topic must belong to the selected course."
-            )
         return category_fields.validate(
             data, course, instance=self.instance if self.partial else None
         )
@@ -874,7 +839,6 @@ class AssignmentTextSerializer(serializers.Serializer):
         category_fields.apply(instance, category_fields.picked(validated_data))
         instance.title = validated_data.get("title", instance.title)
         instance.course = validated_data.get("course", instance.course)
-        instance.topic = validated_data.get("topic", instance.topic)
         instance.status = validated_data.get("status", instance.status)
         instance.due_date = validated_data.get("due_date", instance.due_date)
         instance.auto_grade_on_due_date = validated_data.get(

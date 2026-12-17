@@ -23,7 +23,6 @@ from classrooms.models import (
     School,
     Session,
     StudentCourse,
-    Topic,
 )
 from students.models import StudentSubmission
 from users.models import UserTypes
@@ -124,76 +123,6 @@ class RemoveStudentTest(ClassroomTenancyBase):
         self.client.delete(self.url)
 
         self.assertTrue(StudentSubmission.objects.filter(pk=submission.pk).exists())
-
-
-class TopicPermissionTest(ClassroomTenancyBase):
-    """TopicViewSet's permission classes and course scoping.
-
-    The viewset spelled the attribute `permission_class`, which DRF ignores,
-    so it silently fell back to the project default of IsAuthenticated alone.
-    `course` is also a plain writable PK field, so even a real teacher could
-    point a new topic at somebody else's course by UUID.
-    """
-
-    def test_a_student_cannot_create_a_topic(self):
-        student = self.make_student("s@student.test")
-        StudentCourse.objects.create(student=student, course=self.course_a)
-        self.client.force_authenticate(student)
-
-        response = self.client.post(
-            reverse("topic-list"), {"name": "T", "course": str(self.course_a.id)}
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertFalse(Topic.objects.exists())
-
-    def test_a_teacher_cannot_create_a_topic_on_another_teachers_course(self):
-        self.client.force_authenticate(self.teacher_b)
-
-        response = self.client.post(
-            reverse("topic-list"), {"name": "T", "course": str(self.course_a.id)}
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertFalse(Topic.objects.exists())
-
-    def test_the_owning_teacher_can_still_create_a_topic(self):
-        self.client.force_authenticate(self.teacher_a)
-
-        response = self.client.post(
-            reverse("topic-list"), {"name": "Algebra", "course": str(self.course_a.id)}
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Topic.objects.get().course_id, self.course_a.id)
-
-    def test_a_duplicate_topic_is_a_400_not_a_500(self):
-        Topic.objects.create(name="Algebra", course=self.course_a)
-        self.client.force_authenticate(self.teacher_a)
-
-        response = self.client.post(
-            reverse("topic-list"), {"name": "Algebra", "course": str(self.course_a.id)}
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-
-    def test_a_blank_topic_name_is_rejected(self):
-        self.client.force_authenticate(self.teacher_a)
-
-        response = self.client.post(
-            reverse("topic-list"), {"name": "   ", "course": str(self.course_a.id)}
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-
-    def test_options_preflight_is_allowed(self):
-        """http_method_names said "option", so DRF 405'd every OPTIONS
-        request and CORS preflight to this endpoint failed."""
-        self.client.force_authenticate(self.teacher_a)
-
-        response = self.client.options(reverse("topic-list"))
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
 
 
 class EnrollmentReassignmentTest(ClassroomTenancyBase):
@@ -554,30 +483,3 @@ class StudentAssignmentCountsMatchVisibleAssignmentsTest(ClassroomTenancyBase):
 
         self.assertEqual(len(payload["assignments"]), 3)
         self.assertEqual(payload["total_no_of_assignment"], 3)
-
-
-class CreateTopicsActionTest(ClassroomTenancyBase):
-    """The /course/<id>/topics bulk action still works after TopicSerializer
-    gained a course check - it now passes the view's serializer context so
-    validate_course can see who is asking."""
-
-    def test_the_owning_teacher_can_create_topics_in_bulk(self):
-        self.client.force_authenticate(self.teacher_a)
-        url = reverse("course-create-topics", kwargs={"pk": self.course_a.pk})
-
-        response = self.client.post(url, ["Algebra", "Geometry"], format="json")
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(
-            sorted(Topic.objects.values_list("name", flat=True)),
-            ["Algebra", "Geometry"],
-        )
-
-    def test_another_teachers_course_is_a_404(self):
-        self.client.force_authenticate(self.teacher_b)
-        url = reverse("course-create-topics", kwargs={"pk": self.course_a.pk})
-
-        response = self.client.post(url, ["Algebra"], format="json")
-
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
-        self.assertFalse(Topic.objects.exists())

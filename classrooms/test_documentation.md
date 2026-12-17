@@ -53,6 +53,6 @@ Whenever a model is created, updated, or deleted, the following signals are trig
 *   **Session Signals**: Clears the above plus `*sessions*` and `*course*` patterns.
 *   **Course Signals**: Clears all previous patterns plus `*assignments*`, as courses are the foundation for assignments.
 *   **StudentCourse Signals**: Clears all previous patterns plus `*studentcourses*`.
-*   **Topic Signals**: Clears all previous patterns plus `*topics*`.
+*   **Topic Signals**: removed with course topics (2026-12-16).
 
 This cascading invalidation ensures that any change in the hierarchy (e.g., adding a session) correctly refreshes all dependent cached lists (e.g., the schools list which might show session counts, or the course lists).

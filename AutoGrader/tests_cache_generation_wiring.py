@@ -32,7 +32,7 @@ from AutoGrader.cache_generation import (
     get_generation,
 )
 from AutoGrader.test_cache import real_redis_caches
-from classrooms.models import Course, School, Session, StudentCourse, Topic
+from classrooms.models import Course, School, Session, StudentCourse
 from users.models import UserTypes
 
 User = get_user_model()
@@ -128,11 +128,6 @@ class SignalBumpWiringTests(TransactionTestCase):
         self.course.name = "Renamed"
         self.course.save()
         self.assert_advanced(before, "course", "teacher", "school")
-
-    def test_saving_a_topic_bumps_its_course(self):
-        before = self.snapshot()
-        Topic.objects.create(name="Algebra", course=self.course)
-        self.assert_advanced(before, "course", "teacher")
 
     def test_saving_a_session_bumps_its_teacher(self):
         before = self.snapshot()

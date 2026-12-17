@@ -27,6 +27,7 @@ from classrooms.models import (
 )
 from dashboard.rigor import build_rigor_by_teacher, empty_rigor_payload
 from dashboard.risk import TREND_INSUFFICIENT_DATA, RiskInputs, StudentRiskEvaluator
+from dashboard.units import unit_names, unit_names_annotation
 from students.models import StudentSubmission
 from students.services import get_grade_details
 from users.models import CustomUser, UserTypes
@@ -55,7 +56,7 @@ class StudentWeeklySummaryService:
                 course__in=courses,
                 status=AssignmentStatus.PUBLISHED,
             )
-            .select_related("course", "topic")
+            .select_related("course")
             .order_by("due_date", "created_at", "title")
         )
 
@@ -64,7 +65,7 @@ class StudentWeeklySummaryService:
                 student=student,
                 assignment__in=assignments,
             )
-            .select_related("assignment", "assignment__course", "assignment__topic")
+            .select_related("assignment", "assignment__course")
             .order_by("-graded_at", "-submission_date")
         )
         submissions_by_assignment = {
@@ -263,9 +264,9 @@ class WeeklyCourseSummaryService:
         previous_start = recent_start - timedelta(days=window_days)
 
         published_assignments = list(
-            Assignment.objects.filter(course=course, status=AssignmentStatus.PUBLISHED)
-            .select_related("topic")
-            .order_by("created_at", "title")
+            Assignment.objects.filter(
+                course=course, status=AssignmentStatus.PUBLISHED
+            ).order_by("created_at", "title")
         )
 
         relevant_assignments = [
@@ -280,9 +281,14 @@ class WeeklyCourseSummaryService:
 
         course_submissions_qs = (
             StudentSubmission.objects.filter(assignment__course=course)
-            .select_related("assignment", "assignment__topic")
+            .select_related("assignment")
             .order_by("submission_date", "graded_at")
         )
+        # Each assignment's Unit tag names, read in the same query (remove
+        # course Topics, owner 2026-12-16, 2A).
+        units = unit_names_annotation()
+        if units is not None:
+            course_submissions_qs = course_submissions_qs.annotate(**units)
 
         enrollments = list(
             StudentCourse.objects.filter(
@@ -413,7 +419,7 @@ class WeeklyCourseSummaryService:
                 graded_scores=dated_scores,
             )
         )
-        low_performance_topics, low_performance_assignments = (
+        low_performance_units, low_performance_assignments = (
             self._collect_low_performance_patterns(graded_submissions)
         )
 
@@ -433,12 +439,15 @@ class WeeklyCourseSummaryService:
             "issue_tags": risk_result.issue_tags,
             "risk_reasons": risk_result.reasons,
             "at_risk": risk_result.at_risk,
-            "low_performance_topics": low_performance_topics,
+            "low_performance_units": low_performance_units,
             "low_performance_assignments": low_performance_assignments,
         }
 
     def _collect_low_performance_patterns(self, graded_submissions):
-        topic_names = set()
+        """The Unit tag names of the low-scoring work (each of an
+        assignment's units), and the titles of low-scoring work in no
+        unit."""
+        unit_names_seen = set()
         assignment_titles = set()
 
         for submission in graded_submissions:
@@ -450,12 +459,13 @@ class WeeklyCourseSummaryService:
             ):
                 continue
 
-            if submission.assignment.topic_id and submission.assignment.topic:
-                topic_names.add(submission.assignment.topic.name)
+            names = unit_names(submission)
+            if names:
+                unit_names_seen.update(names)
             elif submission.assignment.title:
                 assignment_titles.add(submission.assignment.title)
 
-        return sorted(topic_names), sorted(assignment_titles)
+        return sorted(unit_names_seen), sorted(assignment_titles)
 
     def _build_overall_metrics(
         self,
@@ -611,19 +621,20 @@ class WeeklyCourseSummaryService:
                 "trending downward on recent graded work."
             )
 
-        topic_counter = Counter()
+        unit_counter = Counter()
         assignment_counter = Counter()
         for student in at_risk_students:
-            for topic_name in student["low_performance_topics"]:
-                topic_counter[topic_name] += 1
+            for unit_name in student["low_performance_units"]:
+                unit_counter[unit_name] += 1
             for assignment_title in student["low_performance_assignments"]:
                 assignment_counter[assignment_title] += 1
 
-        top_topic, topic_count = self._top_counter_item(topic_counter)
-        if top_topic and topic_count >= 2:
+        top_unit, unit_count = self._top_counter_item(unit_counter)
+        if top_unit and unit_count >= 2:
+            # Wording owner-approved 2026-12-16 (remove course Topics, 2A).
             commonalities.append(
-                f"Several at-risk students are struggling on work connected "
-                f"to the topic {top_topic!r}."
+                f"Several at-risk students are struggling on work in the unit "
+                f"{top_unit!r}."
             )
         else:
             top_assignment, assignment_count = self._top_counter_item(

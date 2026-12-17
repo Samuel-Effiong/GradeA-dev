@@ -135,7 +135,6 @@ class SingleCopyTest(_Copy):
         self.assertEqual(new.status, AssignmentStatus.DRAFT)
         self.assertIsNone(new.due_date)
         self.assertFalse(new.auto_grade_on_due_date)
-        self.assertIsNone(new.topic)
         # independent: editing the copy leaves the source alone
         assert isinstance(new.questions, list)
         new.questions[0]["question_text"] = "changed"

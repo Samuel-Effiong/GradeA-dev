@@ -1,7 +1,7 @@
 import logging
 
-from django.db import transaction
-from django.db.models.signals import post_delete, post_save, pre_save
+from django.db import connection, transaction
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from assignments.models import Assignment
@@ -53,12 +53,12 @@ def _course_owner_scopes(course):
 def _course_scopes(course):
     """Entities whose cached responses a course-shaped change can affect.
 
-    H-1 Stage 3 (gap G5): a course or topic change is also visible to every
-    enrolled student - the course name and topics appear in their own
+    H-1 Stage 3 (gap G5): a course change is also visible to every
+    enrolled student - the course name appears in their own
     user-keyed caches (course list, dashboards, submissions) - not only to
     the teacher who owns it. One query for the enrolled student ids, folded
     into the caller's own pipelined `bump_many`. That is O(class size) per
-    call, which is fine for a rename or a topic edit, a single write.
+    call, which is fine for a rename, a single write.
 
     An ENROLMENT does not use this: see `clear_student_course_cache`.
     """
@@ -168,11 +168,24 @@ def clear_student_course_cache(sender, instance, **kwargs):
     )
 
 
-@receiver([post_save, post_delete], sender=Topic)
-def clear_topic_cache(sender, instance, **kwargs):
-    bump_many(
-        _course_scopes(getattr(instance, "course", None)) + [(SCOPE_GLOBAL, None)]
-    )
+#: The columns that still point at a topic (remove course Topics, push 1).
+TOPIC_POINTERS = ("assignments_assignment", "assignments_pendingassignment")
+
+
+@receiver(pre_delete, sender=Topic)
+def clear_topic_pointers(sender, instance, **kwargs):
+    """Remove course Topics, push 1 (SM review 2026-12-16): with `topic`
+    out of the model state Django no longer nulls these columns when a topic
+    goes (a course delete takes its topics), and work moved to another
+    course could still point at one, so the delete broke the foreign key at
+    commit. Clear them first. Push 2 drops the columns and this with them.
+    """
+    with connection.cursor() as cursor:
+        for table in TOPIC_POINTERS:
+            cursor.execute(
+                f"UPDATE {table} SET topic_id = NULL WHERE topic_id = %s",  # nosec B608
+                [instance.pk],
+            )
 
 
 def _course_id_for_assignment(assignment_id):

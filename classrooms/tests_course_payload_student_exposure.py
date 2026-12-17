@@ -61,7 +61,6 @@ COURSE_FIELDS = [
     "student_count",
     "assignment_count",
     "students",
-    "topics",
     "assignments",
 ]
 #: Owner 2026-12-13: the teacher's own setting. A student's payload is
@@ -112,7 +111,7 @@ class CoursePayloadBase(APITestCase):
         self.client.force_authenticate(teacher)
         response = self.client.post(
             reverse("course-list"),
-            {"name": name, "session": str(session.id), "topic_names": ["Algebra"]},
+            {"name": name, "session": str(session.id)},
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)

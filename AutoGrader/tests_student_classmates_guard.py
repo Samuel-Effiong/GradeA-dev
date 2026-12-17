@@ -103,7 +103,6 @@ ACTIONS = {
     ("CourseViewSet", "destroy"): (False, TEACHER_WRITE),
     ("CourseViewSet", "students"): (False, TEACHER_WRITE),
     ("CourseViewSet", "remove_student"): (False, TEACHER_WRITE),
-    ("CourseViewSet", "create_topics"): (False, TEACHER_WRITE),
     ("CourseViewSet", "direct_add_student"): (False, IS_TEACHER),
     ("CourseViewSet", "bulk_add_students"): (False, IS_TEACHER),
     ("CourseViewSet", "student_summary"): (False, IS_TEACHER),

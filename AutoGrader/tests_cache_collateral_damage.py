@@ -42,7 +42,7 @@ from django.test import TransactionTestCase, override_settings
 
 from AutoGrader.cache_generation import SCOPE_USER, versioned_key
 from AutoGrader.test_cache import real_redis_caches
-from classrooms.models import Course, School, Session, StudentCourse, Topic
+from classrooms.models import Course, School, Session, StudentCourse
 from users.models import UserTypes
 
 User = get_user_model()
@@ -237,12 +237,6 @@ class CacheInvalidationCollateralDamageTests(TransactionTestCase):
         with self._structurally_harmless("Creating a Session"):
             Session.objects.create(name="Another", teacher=self.teacher)
         self._assert_no_collateral("Creating a Session")
-
-    def test_saving_a_topic_spares_non_cache_keys(self):
-        self._seed()
-        with self._structurally_harmless("Creating a Topic"):
-            Topic.objects.create(name="T", course=self.course)
-        self._assert_no_collateral("Creating a Topic")
 
     def test_saving_a_school_spares_non_cache_keys(self):
         self._seed()

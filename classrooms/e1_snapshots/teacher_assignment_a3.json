@@ -7,7 +7,12 @@
   "due_date": "2026-10-05T12:00:00Z",
   "assignment_type": "OBJECTIVE",
   "total_submissions": 3,
-  "unit": "Algebra - Graphs",
+  "unit_tags": [
+   {
+    "id": "tag:Graphs",
+    "name": "Graphs"
+   }
+  ],
   "average_grade": 45.0,
   "question_extraction_confidence": 80,
   "ai_extraction_confidence": 68.0,

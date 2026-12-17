@@ -122,6 +122,7 @@ from dashboard.services import (
     dashboard_context_json,
 )
 from dashboard.throttling import CustomAIPromptThrottle
+from dashboard.units import grade_by_unit, unit_tags_of
 from students.confidence import average_confidence_from
 from students.feedback_projection import student_safe_feedback
 from students.models import StudentSubmission
@@ -3417,7 +3418,8 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             f"teacheradmins:user_id__{request.user.id}"
             # :wf1 (H-250): the workflow counts changed meaning; nothing
             # cached under the old ones is served.
-            f":instance_id__{course_id}:view__courses:wf1",
+            # :u1 (remove course Topics): by Unit tag, not by topic.
+            f":instance_id__{course_id}:view__courses:wf1:u1",
             # `usr` alone. A `crs` scope was tried here and removed: every
             # SCOPE_COURSE bump in the project is accompanied by the
             # teacher's SCOPE_USER bump (verified across all three signal
@@ -3459,9 +3461,10 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                 "assignment__assignment_type"
             ).annotate(avg_score=grade_service.mean_percentage())
 
-            avg_grade_by_topic = graded_submissions.values(
-                "assignment__topic__name"
-            ).annotate(avg_score=grade_service.mean_percentage())
+            # Remove course Topics (owner 2026-12-16, 2A/1A): by Unit tag.
+            avg_grade_by_unit = grade_by_unit(
+                graded_submissions, grade_service.mean_percentage()
+            )
 
             # Lowest Mastery Assignment
             lowest_assignment = (
@@ -3522,7 +3525,7 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                 "workflow": workflow,
                 "performance": {
                     "average_assignment_grade_by_type": avg_grade_by_type,
-                    "average_assignment_grade_by_topic": avg_grade_by_topic,
+                    "average_assignment_grade_by_unit": avg_grade_by_unit,
                     "lowest_mastery_assignment": lowest_assignment,
                     "course_performance_trend": trend,
                 },
@@ -3626,7 +3629,8 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
         cache_key = versioned_key(
             f"teacheradmins:user_id__{request.user.id}"
             f":instance_id__{assignment_id}:view__assignments"
-            f":{question_limit}:qd6",
+            # :u1 (remove course Topics): `unit_tags`, not `unit`.
+            f":{question_limit}:qd6:u1",
             [(SCOPE_USER, request.user.id)],
         )
         data = cache.get(cache_key)
@@ -3664,7 +3668,7 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                 "due_date": assignment.due_date,
                 "assignment_type": assignment.assignment_type,
                 "total_submissions": total_submissions,
-                "unit": assignment.topic,
+                "unit_tags": unit_tags_of(assignment),
                 "average_grade": round(float(average_grade), 2),
                 "question_extraction_confidence": assignment.extraction_confidence,
                 "ai_extraction_confidence": round(

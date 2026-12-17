@@ -10,7 +10,6 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
-from rest_framework.validators import UniqueTogetherValidator
 
 from assignments.models import AssignmentStatus
 from assignments.serializers import (
@@ -40,8 +39,6 @@ from .models import (
     Session,
     SessionOwnerType,
     StudentCourse,
-    Topic,
-    teacher_can_reach_course,
 )
 
 
@@ -88,62 +85,6 @@ class SessionSerializer(serializers.ModelSerializer):
         return data
 
 
-class TopicSerializer(serializers.ModelSerializer):
-    """Serializer for Topic"""
-
-    class Meta:
-        model = Topic
-        fields = [
-            "id",
-            "name",
-            "course",
-        ]
-        read_only_fields = [
-            "id",
-        ]
-
-        extra_kwargs = {
-            "course": {"write_only": True},
-        }
-
-        validators = [
-            UniqueTogetherValidator(
-                queryset=Topic.objects.all(),
-                fields=["name", "course"],
-                message="This Course already has this topic",
-            )
-        ]
-
-    def validate_name(self, value):
-        """Validate that name is not empty."""
-        if not value.strip():
-            raise serializers.ValidationError("Name cannot be empty.")
-        return value
-
-    def validate_course(self, value):
-        """Reject a course the requesting teacher doesn't own.
-
-        `course` is a plain writable PK field, so without this a caller
-        could attach a topic to any course in the system just by knowing
-        (or enumerating) its UUID - the viewset's get_queryset() only
-        scopes reads and edits of existing rows, never the course a NEW
-        topic points at.
-        """
-        request = self.context.get("request")
-        user = getattr(request, "user", None) if request else None
-        if user is None or not user.is_authenticated:
-            # Fail closed (H-18 hardening): a caller that builds this
-            # serializer without the request must not skip the check.
-            raise serializers.ValidationError("You do not have access to this course.")
-
-        if user.is_superuser and user.user_type == UserTypes.SUPER_ADMIN:
-            return value
-
-        if not teacher_can_reach_course(user, value):
-            raise serializers.ValidationError("You do not have access to this course.")
-        return value
-
-
 class CourseSubjectSerializer(serializers.Serializer):
     """The `subject` of a course: the teacher's own Subject tag."""
 
@@ -172,13 +113,6 @@ class CourseSerializer(serializers.ModelSerializer):
     student_count = serializers.SerializerMethodField(method_name="get_student_count")
     students = serializers.SerializerMethodField(method_name="get_students")
 
-    topics = TopicSerializer(many=True, read_only=True)
-    topic_names = serializers.ListField(
-        child=serializers.CharField(max_length=100),
-        write_only=True,
-        required=False,
-        allow_empty=True,
-    )
     assignment_count = serializers.SerializerMethodField()
     # A method field rather than a nested serializer so a student's payload
     # can be filtered to published work - see get_assignments. The schema
@@ -198,8 +132,6 @@ class CourseSerializer(serializers.ModelSerializer):
             "student_count",
             "assignment_count",
             "students",
-            "topics",
-            "topic_names",
             "assignments",
             "grade_level",
         ]
@@ -318,8 +250,8 @@ class CourseSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
-        """Create course and associated topics from topic_names."""
-        topic_names = validated_data.pop("topic_names", [])
+        """Create the course, and apply a grade-category template if one is
+        named."""
         template_id = validated_data.pop("template_id", None)
         with transaction.atomic():
             self._lock_subject(validated_data)
@@ -330,15 +262,10 @@ class CourseSerializer(serializers.ModelSerializer):
             request = self.context.get("request")
             apply_template(course, template_id, actor=request.user, request=request)
 
-        # Create topics from the list of names
-        for topic_name in topic_names:
-            Topic.objects.get_or_create(name=topic_name.strip(), course=course)
-
         return course
 
     def update(self, instance, validated_data):
-        """Update course and replace topics if topic_names is provided."""
-        topic_names = validated_data.pop("topic_names", None)
+        """Update the course."""
         # A template seeds a NEW course only; on an update it is ignored.
         validated_data.pop("template_id", None)
         with transaction.atomic():
@@ -353,19 +280,6 @@ class CourseSerializer(serializers.ModelSerializer):
                 # The tag may have been merged away or deleted in between.
                 instance.subject_tag_id = now.subject_tag_id
             course = super().update(instance, validated_data)
-
-        # If topic_names is provided, make the course's topics match it.
-        # H-297: match by name, never delete-and-recreate. A topic whose name
-        # is still listed keeps its row, so the assignments filed under it
-        # stay filed under it. A topic no longer listed is deleted, and its
-        # assignments stay, unfiled (Assignment.topic is SET_NULL). The old
-        # code deleted every topic and, through a CASCADE, every assignment
-        # filed under one, with its submissions and grades.
-        if topic_names is not None:
-            wanted = list(dict.fromkeys(name.strip() for name in topic_names))
-            instance.topics.exclude(name__in=wanted).delete()
-            for topic_name in wanted:
-                Topic.objects.get_or_create(name=topic_name, course=course)
 
         return course
 

@@ -25,14 +25,16 @@
      "avg_score": null
     }
    ],
-   "average_assignment_grade_by_topic": [
+   "average_assignment_grade_by_unit": [
     {
-     "assignment__topic__name": "Equations",
-     "avg_score": 48.64545454545455
+     "unit_tag_id": "tag:Graphs",
+     "unit_tag_name": "Graphs",
+     "avg_score": 45.0
     },
     {
-     "assignment__topic__name": "Graphs",
-     "avg_score": 45.0
+     "unit_tag_id": "tag:Equations",
+     "unit_tag_name": "Equations",
+     "avg_score": 48.64545454545455
     }
    ],
    "lowest_mastery_assignment": {

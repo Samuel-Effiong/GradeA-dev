@@ -7,7 +7,12 @@
   "due_date": "2026-09-15T12:00:00Z",
   "assignment_type": "ESSAY",
   "total_submissions": 5,
-  "unit": "Algebra - Equations",
+  "unit_tags": [
+   {
+    "id": "tag:Equations",
+    "name": "Equations"
+   }
+  ],
   "average_grade": 55.5,
   "question_extraction_confidence": 80,
   "ai_extraction_confidence": 87.0,

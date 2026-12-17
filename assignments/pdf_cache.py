@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 # "assignments:*" belongs to the per-user DRF list/retrieve JSON that
 # users/mixins.py UserCacheMixin stores. Until H-1 step 4 seven modules
 # swept it with delete_pattern on every save of an Assignment, Course,
-# Session, Topic, StudentCourse or StudentSubmission; those entries are now
+# Session, StudentCourse or StudentSubmission; those entries are now
 # generation-versioned and the sweep is gone, but this prefix still keeps
 # the two families apart.
 #

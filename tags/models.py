@@ -39,6 +39,10 @@ class OwnerType(models.TextChoices):
 
 class LinkSource(models.TextChoices):
     USER = "USER", "User"
+    #: Written only by the topic backfill, which was never run and was
+    #: removed with course Topics (owner 2026-12-16, 1B). Nothing writes it
+    #: now; kept so the column's choices and the source rules stay as they
+    #: are without a migration.
     TOPIC_BACKFILL = "TOPIC_BACKFILL", "Topic backfill"
 
 
@@ -142,8 +146,8 @@ class AssignmentTag(models.Model):
     tag = models.ForeignKey(
         Tag, on_delete=models.CASCADE, related_name="assignment_links"
     )
-    #: TOPIC_BACKFILL links are the ones `backfill_topic_tags --reverse`
-    #: removes. A set that keeps one leaves it TOPIC_BACKFILL (SM, C1 (ii)).
+    #: USER for every link written now. A set that keeps a TOPIC_BACKFILL
+    #: link leaves it so (SM, C1 (ii)); none exist (the backfill never ran).
     source = models.CharField(
         max_length=16, choices=LinkSource.choices, default=LinkSource.USER
     )

@@ -150,7 +150,9 @@ class Confirm(Base):
         args = self.launch.call_args_list[0].args
         self.assertEqual(args[3], {"kept_upload_id": str(first.pk)})
 
-    def test_assignment_files_relaunch_with_the_topic(self):
+    def test_assignment_files_confirm_from_a_quote_made_with_topics(self):
+        """A quote made before course topics were removed (2026-12-16) holds
+        `{"topic_id": None}`: it still confirms, and the row is carried."""
         quote = make_quote(self.teacher, self.assignment, kind="assignment_files")
         response = self.confirm(quote)
         self.assertEqual(response.status_code, 202, response.content)

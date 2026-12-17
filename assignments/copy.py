@@ -11,7 +11,7 @@ plan docs/evidence/epic-e2/STEP0_PLAN.md §5).
   `tags.services.resolve_in_scope`. A LESSON tag the destination may not
   point at is dropped and counted (C3, Q4 A): `new.lesson_tags_dropped`.
 * Never: submissions, grades, feedback, excuses, generation history, the
-  PDF cache, upload fingerprints, `topic`, the AI payload.
+  PDF cache, upload fingerprints, the AI payload.
 * The copy lands as a DRAFT with no due date and auto-grade off (Q6), so no
   post_save side effect fires: no new-assignment email, no reminders, no
   auto-grade task (which would spend credits).
