@@ -44,6 +44,7 @@ from users.models import UserTypes
 
 from . import acquisition_growth as growth_numbers
 from . import cancel_charge, conversion_numbers
+from . import credit_usage_chart as usage_numbers
 from . import feature_adoption as adoption_numbers
 from . import intent_signals as signal_rules
 from . import lead_filters
@@ -85,6 +86,8 @@ from .serializers import (
     CreditLedgerSerializer,
     CreditUsageDistributionResponseSerializer,
     CreditUsageLogSerializer,
+    CreditUsageQuerySerializer,
+    CreditUsageResponseSerializer,
     CreditWalletSerializer,
     DailyTimeSeriesSerializer,
     FeatureAdoptionQuerySerializer,
@@ -1825,6 +1828,52 @@ ACQUISITION_GROWTH_EXAMPLE = {
 }
 
 
+CREDIT_USAGE_DESCRIPTION = """\
+Daily AI credit usage (owner, 2026-12-17): one row per UTC day of the period,
+oldest first, every day present (a day with no usage is 0), and the totals of
+the period and of the same-length period just before it. On the page this one
+chart replaces Week over Week Usage and Daily Credit Burn; their feeds
+(`weekly-credit-trends`, `daily-credit-consumption`) are unchanged.
+
+**range**: `7d`, `30d`, `60d` (default) or `90d` are that many UTC days ending
+today. `6m` and `12m` run from the day after the same date 6 or 12 calendar
+months ago through today (on 17 Dec, `6m` is 18 Jun to 17 Dec). Any other
+value is a 400.
+
+**Who**: ALL teachers on the platform, not only the beta cohort. Refunded
+charges are left out. School admins' charges (school analytics such as the
+weekly school summary) are NOT included, nor are students' or super admins'.
+
+**credits**: AI credits, rounded half up. Each day is rounded on its own, and
+each total from the unrounded sum, so a total can differ by 1 or so from the
+sum of its days.
+
+**totals**: `current`, `previous` and `percent_change` = (current - previous)
+/ previous * 100 on the unrounded amounts, 2 decimals. `percent_change` is
+null when `previous` is 0 (usage records begin 26 Mar 2026, so a previous
+period before that is 0).
+"""
+
+CREDIT_USAGE_EXAMPLE = {
+    "range": "7d",
+    "start_date": "2026-12-11",
+    "end_date": "2026-12-17",
+    "days": 7,
+    "previous_start_date": "2026-12-04",
+    "previous_end_date": "2026-12-10",
+    "series": [
+        {"date": "2026-12-11", "credits": 412},
+        {"date": "2026-12-12", "credits": 96},
+        {"date": "2026-12-13", "credits": 0},
+        {"date": "2026-12-14", "credits": 538},
+        {"date": "2026-12-15", "credits": 640},
+        {"date": "2026-12-16", "credits": 377},
+        {"date": "2026-12-17", "credits": 121},
+    ],
+    "totals": {"current": 2184, "previous": 1820, "percent_change": 20.0},
+}
+
+
 FEATURE_ADOPTION_DESCRIPTION = """\
 Feature adoption over a window of UTC days, for ALL teachers on the platform
 (school admins, super admins and students are left out). Default window: the
@@ -2505,6 +2554,50 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         query.is_valid(raise_exception=True)
         body = growth_numbers.growth(query.validated_data["range"])
         return Response(AcquisitionGrowthResponseSerializer(body).data)
+
+    @extend_schema(
+        tags=["Beta Analytics Charts"],
+        summary="Daily AI credit usage",
+        description=CREDIT_USAGE_DESCRIPTION,
+        parameters=[CreditUsageQuerySerializer],
+        responses={
+            200: OpenApiResponse(
+                response=CreditUsageResponseSerializer,
+                examples=[
+                    OpenApiExample(
+                        "Last 7 days",
+                        value=CREDIT_USAGE_EXAMPLE,
+                        response_only=True,
+                    )
+                ],
+            ),
+            400: OpenApiResponse(
+                description="A range that isn't one of the six values.",
+                examples=[
+                    OpenApiExample(
+                        "Unknown range",
+                        value={
+                            "success": False,
+                            "message": RANGE_MESSAGE,
+                            "error": {"field_errors": {"range": [RANGE_CHOICES_TEXT]}},
+                        },
+                        response_only=True,
+                    )
+                ],
+            ),
+        },
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="credit-usage",
+        url_name="credit-usage",
+    )
+    def credit_usage(self, request, *args, **kwargs):
+        query = CreditUsageQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        body = usage_numbers.usage(query.validated_data["range"])
+        return Response(CreditUsageResponseSerializer(body).data)
 
 
 class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):

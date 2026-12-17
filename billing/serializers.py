@@ -2079,6 +2079,45 @@ class AcquisitionGrowthResponseSerializer(serializers.Serializer):
     totals = AcquisitionGrowthTotalsSerializer()
 
 
+# --- Daily AI credit usage chart (owner 2026-12-17; billing/credit_usage_chart.py) ---
+
+
+class CreditUsageQuerySerializer(AcquisitionGrowthQuerySerializer):
+    """The query of GET beta-chart/credit-usage/: the same range values,
+    date rules and 400 text as acquisition-growth."""
+
+
+class CreditUsageDaySerializer(serializers.Serializer):
+    date = serializers.DateField(help_text="A UTC day.")
+    credits = serializers.IntegerField(
+        help_text="AI credits all teachers used this day (refunds left out), "
+        "rounded half up. 0 when none."
+    )
+
+
+class CreditUsageTotalsSerializer(serializers.Serializer):
+    current = serializers.IntegerField(help_text="AI credits over the period.")
+    previous = serializers.IntegerField(
+        help_text="AI credits over the same number of days just before."
+    )
+    percent_change = serializers.FloatField(
+        allow_null=True,
+        help_text="(current - previous) / previous * 100 on the unrounded "
+        "amounts, 2 decimals. Null when previous is 0.",
+    )
+
+
+class CreditUsageResponseSerializer(serializers.Serializer):
+    range = serializers.CharField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField(help_text="Today (UTC).")
+    days = serializers.IntegerField()
+    previous_start_date = serializers.DateField()
+    previous_end_date = serializers.DateField()
+    series = CreditUsageDaySerializer(many=True)
+    totals = CreditUsageTotalsSerializer()
+
+
 class PeakUsageHourSerializer(serializers.Serializer):
     hour_24h = serializers.IntegerField()
     total_credits = serializers.IntegerField()
