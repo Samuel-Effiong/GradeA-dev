@@ -49,6 +49,7 @@ from . import feature_adoption as adoption_numbers
 from . import intent_signals as signal_rules
 from . import lead_filters
 from . import queue_pressure as queue_numbers
+from . import timing_cards as timing_numbers
 from .credit_units import AVERAGE_PLACES, display_credits
 from .imports import stripe
 from .job_ref import ai_job_schema, with_ai_job_id
@@ -111,6 +112,8 @@ from .serializers import (
     QueuePressureResponseSerializer,
     SelectIndividualPlanSerializer,
     SubscriptionPlanSerializer,
+    TimingCardsQuerySerializer,
+    TimingCardsResponseSerializer,
     UsageQuintileResponseSerializer,
     UsageSummarySerializer,
     UserSubscriptionSerializer,
@@ -1929,6 +1932,42 @@ QUEUE_PRESSURE_EXAMPLE = {
 }
 
 
+TIMING_CARDS_DESCRIPTION = """\
+Timing & Load headline cards (owner, 2026-12-17): four numbers for the top of
+the page, over the same window as `queue-pressure` (its `window` and
+`feature` values, the same 400s). A card with no jobs has null numbers and a
+count of 0.
+
+- **grading_turnaround**: grading jobs that succeeded in the window, from
+  the request to the result. Always grading: `feature` does not change it.
+- **queue_wait**: AI jobs that started in the window, from the request to the
+  start. Follows `feature`.
+- **success_rate**: AI jobs that ended in the window and succeeded or failed,
+  each counted once by how it ended. Cancelled jobs and files refused for
+  credits (parked, or stopped mid-batch) are left out. Follows `feature`.
+- **api_response_time**: not recorded yet; every field is null.
+
+Times are seconds with 1 decimal. `p95_seconds` is a real job's time: 95% of
+the jobs took that long or less. A job retried by hand is left out of both
+times (once it has run, the start of its wait isn't known); its result still
+counts in `success_rate`.
+"""
+
+TIMING_CARDS_EXAMPLE = {
+    "window": "24h",
+    "start": "2026-12-16T13:00:00Z",
+    "end": "2026-12-17T13:00:00Z",
+    "as_of": "2026-12-17T12:30:00Z",
+    "filters": {"feature": None},
+    "cards": {
+        "grading_turnaround": {"p50_seconds": 42.0, "p95_seconds": 310.5, "count": 128},
+        "queue_wait": {"p50_seconds": 1.2, "p95_seconds": 48.0, "count": 402},
+        "success_rate": {"percent": 97.25, "success_count": 389, "failure_count": 11},
+        "api_response_time": {"p50_ms": None, "p95_ms": None, "count": None},
+    },
+}
+
+
 FEATURE_ADOPTION_DESCRIPTION = """\
 Feature adoption over a window of UTC days, for ALL teachers on the platform
 (school admins, super admins and students are left out). Default window: the
@@ -2712,6 +2751,63 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
             query.validated_data["window"], query.validated_data.get("feature")
         )
         return Response(QueuePressureResponseSerializer(body).data)
+
+    @extend_schema(
+        tags=["Beta Analytics Charts"],
+        summary="Timing & load headline cards",
+        description=TIMING_CARDS_DESCRIPTION,
+        parameters=[TimingCardsQuerySerializer],
+        responses={
+            200: OpenApiResponse(
+                response=TimingCardsResponseSerializer,
+                examples=[
+                    OpenApiExample(
+                        "Last 24 hours", value=TIMING_CARDS_EXAMPLE, response_only=True
+                    )
+                ],
+            ),
+            400: OpenApiResponse(
+                description="A window or feature that isn't one of its values.",
+                examples=[
+                    OpenApiExample(
+                        "Unknown window",
+                        value={
+                            "success": False,
+                            "message": WINDOW_MESSAGE,
+                            "error": {
+                                "field_errors": {"window": [WINDOW_CHOICES_TEXT]}
+                            },
+                        },
+                        response_only=True,
+                    ),
+                    OpenApiExample(
+                        "Unknown feature",
+                        value={
+                            "success": False,
+                            "message": FEATURE_MESSAGE,
+                            "error": {
+                                "field_errors": {"feature": [FEATURE_CHOICES_TEXT]}
+                            },
+                        },
+                        response_only=True,
+                    ),
+                ],
+            ),
+        },
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="timing-cards",
+        url_name="timing-cards",
+    )
+    def timing_cards(self, request, *args, **kwargs):
+        query = TimingCardsQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        body = timing_numbers.cards(
+            query.validated_data["window"], query.validated_data.get("feature")
+        )
+        return Response(TimingCardsResponseSerializer(body).data)
 
 
 class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):

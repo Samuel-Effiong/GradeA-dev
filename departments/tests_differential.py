@@ -128,6 +128,7 @@ PINNED_READ_ROUTES = (
             "beta-chart-list",
             "beta-chart-peak-usage-hours",
             "beta-chart-queue-pressure",
+            "beta-chart-timing-cards",
             "beta-chart-weekly-credit-trends",
             "beta-profile-detail",
             "beta-profile-list",
