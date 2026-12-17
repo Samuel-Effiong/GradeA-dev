@@ -28,12 +28,6 @@ is a later task.
 {
   "window": {"start_date": "2026-10-18", "end_date": "2026-12-16", "days": 60},
   "filters": {"plan": null},
-  "basis": {
-    "active": "sign_in_or_activity",
-    "plan": "current",
-    "activity_from": "2026-02-17",
-    "sign_in_days_from": "2026-12-17"
-  },
   "active_teachers": 10,
   "cards": {
     "ai_usage_rate": {"percent": 70.0, "teachers_using_ai": 7, "active_teachers": 10},
@@ -75,10 +69,6 @@ is a later task.
   - Show `label`.
   - The bar is `percent`, which is `teachers_used` of `eligible_teachers`.
   - `percent` is null when no teacher is eligible: show "no data", not 0%.
-- **`basis`:** say "Active = had access" when `basis.active` is
-  `access_only` (the window is older than the activity records). If you want
-  a note for past end dates, `basis.plan` is `rebuilt` or
-  `rebuilt_before_history`.
 - **Percents** are numbers from 0 to 100 with 2 decimals.
 
 ## The 9 feature labels (owner-approved, verbatim)

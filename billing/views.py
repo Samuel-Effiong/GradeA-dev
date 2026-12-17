@@ -2044,13 +2044,11 @@ plan is that one. Only AI features count: one bar per AI feature, every time.
 
 - **Active teacher**: had access at the end of the window (a paid plan, a
   running trial or a school license; a BETA plan is not access) AND, in the
-  window, signed in or used the app. `basis.active` says how this was
-  measured; a window that starts before the first activity record
-  (`basis.activity_from`) counts every teacher with access.
+  window, signed in or used the app. A window that starts before the first
+  activity record counts every teacher with access.
 - **Plan at the end of the window**: the current plan when the window ends
   today. For a past end date, individual plans and trials are rebuilt from
-  their history and school licenses use the current allocation
-  (`basis.plan`).
+  their history and school licenses use the current allocation.
 - `cards.ai_usage_rate`: of the active teachers, the share who used at least
   one AI feature.
 - `cards.ai_actions`: every AI action (charge) in the window, refunds left
@@ -2072,12 +2070,6 @@ plan is that one. Only AI features count: one bar per AI feature, every time.
 FEATURE_ADOPTION_EXAMPLE = {
     "window": {"start_date": "2026-10-18", "end_date": "2026-12-16", "days": 60},
     "filters": {"plan": None},
-    "basis": {
-        "active": "sign_in_or_activity",
-        "plan": "current",
-        "activity_from": "2026-02-17",
-        "sign_in_days_from": "2026-12-17",
-    },
     "active_teachers": 10,
     "cards": {
         "ai_usage_rate": {

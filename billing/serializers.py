@@ -1907,30 +1907,6 @@ class AdoptionFiltersSerializer(serializers.Serializer):
     plan = serializers.CharField(allow_null=True)
 
 
-class AdoptionBasisSerializer(serializers.Serializer):
-    active = serializers.ChoiceField(
-        choices=[feature_adoption.ACTIVE_EXACT, feature_adoption.ACTIVE_ACCESS_ONLY],
-        help_text="How 'active' was measured: sign_in_or_activity (a sign-in "
-        "or any use of the app in the window), or access_only (the window "
-        "starts before the first activity record; every teacher with access "
-        "counts).",
-    )
-    plan = serializers.ChoiceField(
-        choices=[
-            feature_adoption.PLAN_CURRENT,
-            feature_adoption.PLAN_REBUILT,
-            feature_adoption.PLAN_BEFORE_HISTORY,
-        ],
-        help_text="How the plan at the end of the window was found: current "
-        "(the window ends today), rebuilt (individual plans and trials from "
-        "their history, school licenses from the current allocation) or "
-        "rebuilt_before_history (as rebuilt, from before subscription history "
-        "was exact).",
-    )
-    activity_from = serializers.DateField(allow_null=True)
-    sign_in_days_from = serializers.DateField(allow_null=True)
-
-
 class AdoptionRateSerializer(serializers.Serializer):
     percent = serializers.FloatField(allow_null=True)
     teachers_using_ai = serializers.IntegerField()
@@ -1990,7 +1966,6 @@ class AdoptionBarSerializer(serializers.Serializer):
 class FeatureAdoptionResponseSerializer(serializers.Serializer):
     window = AdoptionWindowSerializer()
     filters = AdoptionFiltersSerializer()
-    basis = AdoptionBasisSerializer()
     active_teachers = serializers.IntegerField()
     cards = AdoptionCardsSerializer()
     feature_mix = AdoptionFeatureMixSerializer()
