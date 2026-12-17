@@ -14,7 +14,6 @@ Read side: summary(start, end) merges the hours of [start, end) and returns
 """
 
 import importlib
-import os
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
@@ -26,6 +25,8 @@ from django.test import RequestFactory, SimpleTestCase, TestCase, override_setti
 from django.urls import reverse
 from freezegun import freeze_time
 from rest_framework.test import APIClient
+
+from AutoGrader.testing.response_times import isolate_timings
 
 NOW = datetime(2026, 12, 17, 15, 30, tzinfo=UTC)
 MIDDLEWARE = "AutoGrader.middleware.ResponseTimeMiddleware"
@@ -41,25 +42,15 @@ def times():
 
 
 class Clean(SimpleTestCase):
-    """Deletes this process's timing keys (never a flush)."""
+    """Each test reads and writes timings under its own prefix, deleted
+    afterwards (never a flush)."""
 
     def setUp(self):
         super().setUp()
-        # Parallel test workers share the cache's prefix (it is fixed in the
-        # parent process), so each worker gets its own here.
-        self.enterContext(
-            override_settings(RESPONSE_TIME_KEY_PREFIX=f"gaplus-rt-t{os.getpid()}:")
-        )
+        # Every test its own key prefix: timed requests of other tests (and
+        # of parallel workers, which share the cache's prefix) never show.
+        isolate_timings(self)
         self.rt = times()
-        self.rt.reset_breaker()
-        self.addCleanup(self.wipe)
-        self.wipe()
-
-    def wipe(self):
-        client = self.rt.client()
-        keys = list(client.scan_iter(match=f"{self.rt.key_prefix()}*", count=500))
-        if keys:
-            client.delete(*keys)
 
     def hour_counts(self, when=NOW):
         return self.rt.client().hgetall(self.rt.hour_key(when))

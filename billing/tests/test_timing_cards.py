@@ -29,6 +29,7 @@ from freezegun import freeze_time
 from rest_framework.test import APITestCase
 
 from audit.enums import ReasonCode
+from AutoGrader.testing.response_times import isolate_timings
 from students.models import (
     BackgroundProcessingTask,
     BackgroundTaskStatus,
@@ -64,6 +65,8 @@ class TimingCardsTests(APITestCase):
         freezer.start()
         self.addCleanup(freezer.stop)
         cache.clear()
+        # The API timer card reads Redis: only this test's own timings.
+        isolate_timings(self)
         self.admin = self.person(
             UserTypes.SUPER_ADMIN, is_staff=True, is_superuser=True
         )
