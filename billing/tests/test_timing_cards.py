@@ -178,7 +178,7 @@ class TimingCardsTests(APITestCase):
     def test_the_default_60d_takes_jobs_older_than_30_days(self):
         self.took(at(9, day=1) - timedelta(days=30), 60)  # 1 Nov: 46 days ago
         self.took(at(9), 120)
-        self.took(at(9, day=19) - timedelta(days=61), 300)  # 18 Oct: too old
+        self.took(at(23, day=18) - timedelta(days=61), 300)  # 18 Oct: too old
         for query, count in (("", 2), ("?window=60d", 2), ("?window=30d", 1)):
             with self.subTest(query):
                 card = self.cards(query)["cards"]["grading_turnaround"]
