@@ -119,7 +119,12 @@ the window's whole span (`start` to `end`).
     "grading_turnaround": {"p50_seconds": 42.0, "p95_seconds": 310.5, "count": 128},
     "queue_wait": {"p50_seconds": 1.2, "p95_seconds": 48.0, "count": 402},
     "success_rate": {"percent": 97.25, "success_count": 389, "failure_count": 11},
-    "api_response_time": {"p50_ms": null, "p95_ms": null, "count": null}
+    "api_response_time": {
+      "p50_ms": 84.6,
+      "p95_ms": 412.5,
+      "count": 18342,
+      "measured_since": "2026-12-17T09:12:44Z"
+    }
   }
 }
 ```
@@ -134,8 +139,10 @@ the window's whole span (`start` to `end`).
   - Each job counts once, by how it ended.
   - Cancelled jobs and files refused for credits are left out.
   - `percent` has 2 decimals.
-- `api_response_time`: not recorded yet. Every field is `null` until it is,
-  so show "no data" for now.
+- `api_response_time`: API requests timed in the window, filled from
+  `measured_since` on (when timing began). Every field is `null` when no
+  request was timed. See docs/evidence/api-response-time/FRONTEND_NOTE.md
+  for its fields and how to show it.
 - Times are seconds with 1 decimal.
   - `p50_seconds` is the median job.
   - `p95_seconds` is a real job's time: 95% of the jobs took that long or
