@@ -14,11 +14,13 @@ Read side: summary(start, end) merges the hours of [start, end) and returns
 """
 
 import importlib
+import os
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from django.conf import settings
 from django.core.signals import request_finished
+from django.db import close_old_connections
 from django.http import HttpResponse, StreamingHttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
@@ -43,6 +45,11 @@ class Clean(SimpleTestCase):
 
     def setUp(self):
         super().setUp()
+        # Parallel test workers share the cache's prefix (it is fixed in the
+        # parent process), so each worker gets its own here.
+        self.enterContext(
+            override_settings(RESPONSE_TIME_KEY_PREFIX=f"gaplus-rt-t{os.getpid()}:")
+        )
         self.rt = times()
         self.rt.reset_breaker()
         self.addCleanup(self.wipe)
@@ -163,7 +170,7 @@ class SummaryTests(Clean):
 
     def test_30_days_is_one_round_trip(self):
         self.rt.record(40.0)
-        real = self.rt.client()
+        real = self.rt.reader()
         calls = []
         pipeline = real.pipeline
 
@@ -214,7 +221,7 @@ class MiddlewareTests(Clean, TestCase):
         middleware = self.rt_middleware(lambda request: HttpResponse("ok"))
         response = middleware(factory.get("/api/v1/anything"))
         self.assertEqual(self.hour_counts(), {})  # the body is not out yet
-        response.close()  # WSGI closes the response once it is sent
+        self.close(response)  # WSGI closes the response once it is sent
         self.assertEqual(self.hour_counts().get(b"n"), b"1")
 
     def test_a_streaming_response_is_not_recorded(self):
@@ -223,12 +230,23 @@ class MiddlewareTests(Clean, TestCase):
         )
         response = middleware(RequestFactory().get("/api/v1/anything"))
         list(response)
-        response.close()
+        self.close(response)
         self.assertEqual(self.hour_counts(), {})
 
     def test_a_close_with_no_timed_request_records_nothing(self):
-        request_finished.send(sender=self.__class__)
+        # The receiver alone: sending request_finished itself would also run
+        # close_old_connections and close the test's database connection.
+        self.rt.flush(sender=self.__class__)
         self.assertEqual(self.hour_counts(), {})
+
+    def close(self, response):
+        """Close as Django's test client does: without close_old_connections,
+        which would close the test's database connection."""
+        request_finished.disconnect(close_old_connections)
+        try:
+            response.close()
+        finally:
+            request_finished.connect(close_old_connections)
 
     def rt_middleware(self, get_response):
         module = importlib.import_module("AutoGrader.middleware")
@@ -273,7 +291,8 @@ class RedisDownTests(Clean, TestCase):
                 self.rt.record(10.0)
             self.rt.record(10.0)
             self.assertEqual(broken.pipeline.call_count, 1)
-        with mock.patch.object(self.rt.time, "monotonic", return_value=10**9):
+        later = self.rt._paused_until + 61  # freezegun freezes monotonic too
+        with mock.patch.object(self.rt.time, "monotonic", return_value=later):
             self.rt.record(10.0)
         self.assertEqual(self.hour_counts().get(b"n"), b"1")
 
@@ -290,11 +309,20 @@ class RedisDownTests(Clean, TestCase):
         self.assertEqual(kwargs["socket_timeout"], 0.05)
         self.assertEqual(kwargs["socket_connect_timeout"], 0.05)
 
+    def test_the_card_reads_with_its_own_longer_timeout(self):
+        """A 30-day read (720 hours) must not be cut off at 50 ms."""
+        kwargs = self.rt.reader().connection_pool.connection_kwargs
+        self.assertEqual(kwargs["socket_timeout"], 2.0)
+        self.assertEqual(kwargs["socket_connect_timeout"], 2.0)
+
     def test_a_failing_summary_is_none_not_an_error(self):
         broken = mock.Mock()
         broken.pipeline.side_effect = ConnectionError("redis down")
         with (
-            mock.patch.object(self.rt, "client", return_value=broken),
+            mock.patch.object(self.rt, "reader", return_value=broken),
             self.assertLogs("AutoGrader.response_times", "WARNING"),
         ):
             self.assertIsNone(self.rt.summary(NOW - timedelta(days=1), NOW))
+        # A failed read doesn't pause recording.
+        self.rt.record(10.0)
+        self.assertEqual(self.hour_counts().get(b"n"), b"1")
