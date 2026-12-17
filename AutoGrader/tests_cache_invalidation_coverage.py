@@ -678,6 +678,14 @@ RAW_CLIENT_USERS = {
         "generation counters themselves, not a response cache. The other 2 "
         "are cache-API cache.incr() calls, counted by name",
     ),
+    "AutoGrader/response_times.py": (
+        1,
+        4,
+        "API response time (owner 2026-12-17): per-hour histograms in one "
+        "pipeline (HINCRBY bucket, HINCRBY n, EXPIRE, SET NX since) on its own "
+        "client with 50 ms timeouts, written after the response is sent. "
+        "Counters, not a response cache; the cache API has no hash increment",
+    ),
     "AutoGrader/redis_test_hygiene.py": (
         1,
         1,
