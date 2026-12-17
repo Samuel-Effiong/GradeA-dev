@@ -1,6 +1,7 @@
 # Word (.docx) uploads for assignments and answers: plan
 
 Plan only (owner, 2026-12-17). Nothing is built until the owner signs this off.
+Revised 2026-12-17 for the owner's answers 1B 2A 3A 4A 5A 6A (§14).
 Branch `task/word-uploads`, off beta 58101ecc7.
 
 ## 1. What the owner ruled
@@ -8,7 +9,14 @@ Branch `task/word-uploads`, off beta 58101ecc7.
 - **1A.** Each .docx is converted to a PDF on our own servers with LibreOffice headless. The PDF then goes through today's PDF pipeline unchanged, so layout, tables, equations and pictures are kept.
 - **2A.** All three entry points get it: the teacher's assignment upload, the teacher's upload of student answers, and the student's self-upload.
 - **3A.** Only .docx is added. .doc, .docm, .dotx, .rtf, .odt and the rest keep today's refusal.
-- **4.** `ACCEPTED_FILE_TYPES` becomes `"PDF, Word (.docx), JPEG, PNG, GIF, WebP"` (`AutoGrader/reason_codes.py:67`). The remediation sentence stays the same. No other new wording without the owner (see Q3).
+- **4.** `ACCEPTED_FILE_TYPES` becomes `"PDF, Word (.docx), JPEG, PNG, GIF, WebP"` (`AutoGrader/reason_codes.py:67`). The remediation sentence stays the same. No other new wording.
+- **Answers to the first questions (2026-12-17):**
+  - **1B:** LibreOffice runs inside our image, as an upstream 26.8.x build (§4.1).
+  - **2A:** Cloudinary keeps the original .docx only.
+  - **3A:** the students' own sentence at `students/views.py:650`/`:756` is left as it is.
+  - **4A:** `WORD_UPLOADS_ENABLED`, default on.
+  - **5A:** Word's saved `<Pages>` figure is the advisory door figure.
+  - **6A:** the file name is dropped from `_estimate_for`'s log line in this change.
 
 ## 2. What happens today
 
@@ -42,44 +50,113 @@ There is no separate "late upload" route. In this code "late door" means the kep
   - `is_word_file(name, content_type, data)` decides by the bytes.
   - `check_word_file(name, data)` runs the zip-bomb, encryption, macro and external-link checks.
   - `word_page_figure(data)` reads the page count from the file.
-  - `convert_word_to_pdf(name, data) -> bytes` calls the converter backend.
+  - `convert_word_to_pdf(name, data) -> bytes` runs LibreOffice in the sandbox (§4.1) and returns the PDF bytes.
+- **One new script:** `AutoGrader/word_sandbox.py` (about 80 lines). It locks itself down and then execs `soffice`.
 - **Where it plugs in:** `prepare_ai_content` gains one branch before today's type check. For a Word file it checks, converts, wraps the PDF bytes as an in-memory file with `content_type="application/pdf"` (keeping the original file name for messages), and hands that to the unchanged PDF branch (`PDFService.extract`).
 - **What doesn't change:** after the branch everything is today's code: page cap, empty PDF, rendering, prompts, charging. The upload quote's `_refusal_of` and the door estimate use `is_word_file`/`word_page_figure`, so they never convert in a web request on the batch routes.
 
 ## 4. Where the conversion runs
 
-### 4.1 The converter: a separate service (recommended, Q1)
+### 4.1 The converter: upstream LibreOffice in our image (owner 1B)
 
-LibreOffice runs **outside the web and worker containers**, in a pinned **Gotenberg** container on Railway's private network. Our code makes one HTTP call per file (`POST /forms/libreoffice/convert`, through `requests`, which gevent already patches in the worker).
+**Version and install.**
 
-Why not inside our image:
+- **Which build.** The Document Foundation's upstream **LibreOffice 26.8.3** (`26.8.3.1`), the x86-64 deb tarball. Debian bookworm's own 7.4.7 is not used: it has open 2026 CVEs (§8).
+- **Where it comes from.** The archive URL `https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/deb/x86_64/LibreOffice_26.8.3.1_Linux_x86-64_deb.tar.gz`. It stays put when a newer release comes out; the `stable/` path drops old versions, which would break rebuilds.
+- **Build stage** (it has apt, so curl and gnupg can be added there, not in the runtime image):
+  1. Download.
+  2. Check the SHA-256 against the pinned value: `e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf`. Measured 2026-12-17; it equals TDF's published `.sha256`.
+  3. Check the `.asc` signature against the pinned TDF build key `C2839ECAD9408FBE9531C3E9F434A1EFAFEEAEA3`. Measured: "Good signature from LibreOffice Build Team (CODE SIGNING KEY)".
+  4. Unpack only the Writer set: `libreoffice26.8`, `-ure`, `libobasis26.8-core`, `-writer`, `-math` (equations), `-graphicfilter`, `-ooofonts` (Carlito, Caladea, Liberation, DejaVu: metric-compatible stand-ins for Word's fonts), `-en-us`, `libreoffice26.8-en-us`, `-writer`, `-math`.
+  5. Left out on purpose: `pyuno` and the Java/JavaScript/BeanShell script providers (less macro surface), Base/Firebird/PostgreSQL, Calc/Impress, extensions, GNOME/KDE integration, dictionaries and `images`.
+- **Runtime stage:** `COPY --from=build /opt/libreoffice26.8 /opt/libreoffice26.8`, owned by root and read-only.
+  - The system libraries it needs (cairo, cups, dbus, nss, X11 client libs, fontconfig, freetype) are mostly in the image already through Playwright's Chromium `--with-deps`. Any missing ones are added to the runtime `apt-get install` line.
+  - A build step runs `ldd /opt/libreoffice26.8/program/soffice.bin | grep "not found"` and fails the build if anything is missing, then `soffice --version` must print `26.8.3`.
+- **Pins:** `LO_VERSION`, `LO_SHA256` and `LO_KEY` are Dockerfile `ARG`s, so a bump is three lines (§11, CVE watch).
 
-- **The stock package is not safe.** Debian bookworm's LibreOffice (7.4.7-1+deb12u14) still has open 2026 CVEs on the Debian tracker. Several are importer memory bugs and macro/link bypasses, exactly the class that matters for untrusted student files. Bookworm moved to LTS in June 2026. Only trixie-security (26.8.3.x) or an upstream 26.8.x build is current. Details are in §8.
-- **Same-user reach.** A converter running as `appuser` in our containers could, if exploited, read `/proc/<gunicorn pid>/environ`: same user, so it gets every secret (DB URL, Stripe, Cloudinary). Clearing the subprocess's environment does not stop that. A separate container holds no secrets at all.
-- **Size and memory.** One conversion peaks at about 210 MB RSS (measured, §9). The web runs 9 gthread workers × 4 threads, and the worker runs gevent with concurrency 200. Uncapped, a batch of Word files could take a container's memory. Gotenberg has its own queue (`--libreoffice-max-queue-size`), restarts LibreOffice after N conversions, and has an API timeout.
-- **The image stays the same.** No image size increase and no cold-start change for web/worker. Gotenberg is a plain container behind an HTTP API, so it is not tied to Railway (BE D-06).
+**Size and start.**
 
-Settings (env, never logged):
+- **Image size:** the Writer set is **446 MB unpacked** (measured: core 335 MB, fonts 52 MB). The full tarball is 221 MB. Expect about +450–470 MB on the image, and roughly +170–200 MB compressed per deploy pull.
+  - Docker was not running on this machine, so the image delta and pull size are to be measured at build: `docker image inspect` before and after.
+- **Cold start:** LibreOffice is **not** started with the app. It runs once per file and exits, so gunicorn and celery start as today. The only change is the bigger image pull on deploy.
+  - The first conversion after a container starts was slower (6.5 s vs 2.5–4 s) while the files come into the page cache.
 
-- `WORD_CONVERTER_URL`: private network address.
-- `WORD_CONVERTER_USERNAME` / `WORD_CONVERTER_PASSWORD`: Gotenberg basic auth.
-- `WORD_CONVERTER_TIMEOUT_SECONDS`: default 90, below gunicorn's `--timeout 100` for the two sync routes.
-- `WORD_UPLOADS_ENABLED`: default **True** (Q4).
+**Concurrency cap, per container (hand-built).**
 
-Gotenberg flags to set and verify against the pinned version's docs at build:
+- **Slots:** `WORD_CONVERT_SLOTS` (env), default **1 on web, 2 on the worker**. Set per Railway service.
+- **Mechanism:** slot files in `/tmp/word-convert-slots/` held with `fcntl.flock(LOCK_EX | LOCK_NB)`.
+  - It works across gunicorn's 9 processes and inside the one gevent worker process.
+  - The kernel drops a lock when its holder dies, so nothing leaks after a kill or crash.
+  - Waiting polls every 0.25 s with `time.sleep`, which gevent patches, so a waiting conversion never blocks the worker's other 199 greenlets.
+- **Waits:**
+  - Web: at most 20 s for a slot, then today's system failure. Not the user's fault, and the sync request stays under gunicorn's 100 s.
+  - Worker: at most 120 s, then the task's existing retry with countdown.
+- **gevent + subprocess:** the worker runs with `--pool=gevent`, which patches `subprocess`. `subprocess.run(..., timeout=...)` waits cooperatively, so the hub stays free while LibreOffice runs.
+- **Timeouts:** `WORD_CONVERT_TIMEOUT_SECONDS`, default 60. On expiry the whole process group is killed with SIGKILL (`start_new_session=True`, then `os.killpg`), the temp dir is removed, and the result is `FILE_UNREADABLE`.
+- **Memory headroom:** measured peak **about 240 MB per conversion** (190 MB inside the sandbox). So web takes at most +240 MB per container, and the worker at most +480 MB, on top of today's use.
+  - Railway's memory limits for the web and worker services are not in the repo. The owner should check them in the dashboard before switch-on (new Q1).
+  - Raise the slots only after the batch measurement in §9.
 
-- basic auth on
-- Chromium routes off
-- webhook off
-- `--api-timeout=90s`
-- `--libreoffice-restart-after` 10
-- `--libreoffice-max-queue-size` 10
-- the untrusted-linked-content block (added in 8.34)
-- no public domain
+**Where it runs.**
 
-Pin by image digest. The build checks the bundled `soffice --version` is ≥ 26.8.2, or the current fixed line.
+- **The worker** runs every conversion on the batch and async routes, the upload quote and the kept-file retry (§4.2).
+- **The web container** runs it only for the two sync routes: `upload_assignment` #1 and `upload_answers` #4. They answer with the result in the same request, so they need it in the request; this cannot be moved to the worker without changing those routes' contract.
+- Both containers get the same image.
 
-**For local dev and tests,** a second backend, `local`, runs `soffice` as a subprocess (§6.3). CI mocks the backend; one integration test uses real `soffice` when it is installed and skips otherwise.
+**Mitigations for the secret exposure (no root at runtime).** Measured on this machine (kernel 7.0) with a prototype wrapper.
+
+1. **Landlock sandbox (main layer).** `AutoGrader/word_sandbox.py` is started as `python -I word_sandbox.py <workdir> -- soffice ...`. Before it execs LibreOffice it calls Landlock, an unprivileged Linux security module that needs no root or capabilities. Measured:
+   - **Read-only:** `/opt/libreoffice26.8`, `/usr`, `/lib`, `/lib64`, `/etc`, `/dev`, `/proc`, `/sys`.
+   - **Read-write:** only its own per-file work dir (0700, under `TMPDIR`).
+   - **`/tmp`:** only "make a socket" and "remove a file". LibreOffice binds its single-instance IPC socket in `/tmp` whatever `TMPDIR` says.
+   - **No TCP connect or bind** (Landlock ABI 4+).
+   - **Results:**
+     - Reading a file outside the allowed paths: **Permission denied**.
+     - Writing outside the work dir: **denied**.
+     - Listing `/home`: **denied**.
+     - TCP connect: **denied**.
+     - **Reading `/proc/<pid>/environ` of any of our processes: denied**, even for a dumpable process. A Landlock-restricted process may not ptrace-read processes outside its own domain.
+     - Conversion still works: same pages as unsandboxed, junk refused, 3.7–3.9 s vs 2.5–3.0 s plain for 14 pages.
+   - `/app` (our code) and other conversions' work dirs are outside the allowed paths, so it can't read or change them.
+   - `PR_SET_NO_NEW_PRIVS` is set first, as Landlock requires.
+2. **Private network namespace (second layer, where allowed).** The wrapper also tries `os.unshare(CLONE_NEWUSER | CLONE_NEWNET)` with a one-to-one uid map. Inside, there is no network at all: no TCP, no **UDP or DNS** (Landlock does not cover UDP). Measured here: works, and conversion still succeeds. Railway may forbid unprivileged user namespaces. Then this layer is skipped, logged once, and Landlock still stands.
+3. **Scrubbed environment.** soffice gets only `PATH`, `HOME=<workdir>`, `TMPDIR=<workdir>`, `LANG`. No secret is in its own environ.
+4. **Non-dumpable app processes (fallback layer, cheap).** gunicorn (master, via a `gunicorn.conf.py` `on_starting` hook; workers inherit it on fork) and the celery worker (at `AutoGrader/celery.py` import) call `prctl(PR_SET_DUMPABLE, 0)`.
+   - Measured: a same-uid process can read another's `/proc/<pid>/environ` (it is readable today). After `PR_SET_DUMPABLE=0` the `/proc/<pid>` files belong to root and the read is **denied**.
+   - An exec'd child is dumpable again (measured). That is fine for soffice, but it means children such as `pdftoppm` that inherit the full environment stay readable. Landlock (1) is what covers those.
+5. **PID 1.**
+   - The web `CMD` becomes `... ; exec gunicorn ...`. Today a `/bin/sh` stays as PID 1 holding every secret in a dumpable environ.
+   - The worker's Railway custom start command is plain `celery ...`. At build, log PID 1's command line once on beta to confirm no shell is left.
+6. **Code not writable by the app user.** Today the Dockerfile does `COPY --chown=appuser` and `chown appuser /app`, so anything running as `appuser` could edit our Python code, and gunicorn reloads it on its `--max-requests` restarts.
+   - Change: code owned by root and read-only. Only the directories that need writes (the `collectstatic` target and the media folder, to be confirmed at build) stay owned by `appuser`.
+   - Landlock already denies `/app` to soffice; this covers the fallback.
+7. **No network by content** (§5.5): external relationships are rewritten before LibreOffice sees the file.
+8. **A separate Unix user, not used.**
+   - `setpriv`/`su-exec` need root (CAP_SETUID) to switch users. As `appuser` they would need a setuid-root helper in the image. A setuid binary is its own privilege-escalation surface, and Landlock already gives stronger, file-by-file limits without one.
+   - `hidepid` is a `/proc` mount option. Mounting needs root (or CAP_SYS_ADMIN), which Railway containers don't give us.
+
+**Residual risk, in plain words.**
+
+- **If Landlock is active on Railway** (checked at start-up, below): a crafted Word file that exploits an unpatched LibreOffice bug runs code as `appuser`, but only inside that one conversion.
+  - It can read the LibreOffice program files and system files.
+  - It can write only its own temp dir.
+  - It can't read our code, other students' files, other processes' secrets or `.env`-style files.
+  - It can't open TCP connections.
+  - It can burn CPU until the 60 s kill, and it can delete (not read) files directly under `/tmp`.
+  - Without the network namespace it could still send UDP/DNS packets, but the only data it holds is the file it was given.
+- **If Landlock is not available** (old kernel, or blocked by the platform's seccomp): only layers 3–7 remain.
+  - The code would run as `appuser` with read access to whatever `appuser` can read: other conversions' and page renders' temp files, and the environ of dumpable children such as `pdftoppm`, which hold our secrets. It would also have open network.
+  - That is a real exposure. New Q2 asks whether to refuse Word uploads (fail closed) in that case.
+- **Start-up check:** the first conversion in each process probes the Landlock ABI (and the namespace). It logs one line, `word sandbox: landlock abi=N netns=yes|no`, with no secrets. The result is cached.
+
+**Settings (env):**
+
+- `WORD_UPLOADS_ENABLED` (default True)
+- `WORD_CONVERT_SLOTS` (web 1 / worker 2)
+- `WORD_CONVERT_TIMEOUT_SECONDS` (60)
+- `WORD_CONVERT_REQUIRE_SANDBOX` (per new Q2)
+
+No secrets are needed.
 
 ### 4.2 Web vs worker, and order against the quote and hold
 
@@ -98,11 +175,11 @@ Pin by image digest. The build checks the bundled `soffice --version` is ≥ 26.
 - The figure is advisory (assumption A8). The real figure is the converted PDF's, charged in the task.
 - Why not convert at the door: 4–8 s per file inside a web request, times a batch of up to 30 files, would pass gunicorn's 100 s timeout.
 
-### 4.3 Cloudinary: the original only (recommended, Q2)
+### 4.3 Cloudinary: the original only (owner 2A)
 
 - The kept file is the original .docx, as uploaded. One source of truth, no doubled storage, and every file fits the 10 MB Free-plan raw limit already checked.
-- A retry or confirm converts again: about 5 s, and no AI cost.
-- The converted PDF lives only in the task's memory and temp dir, and is deleted with it.
+- A retry or confirm converts again: about 3–5 s, and no AI cost.
+- The converted PDF lives only in the task's memory and its sandbox work dir, and is deleted with it.
 
 ## 5. Safety (untrusted files)
 
@@ -111,27 +188,29 @@ The checks, in order. All of them run before any byte reaches LibreOffice.
 1. **By the bytes, not the name.**
    - The file is Word when it starts with `PK\x03\x04`, opens as a zip, has `word/document.xml`, and `[Content_Types].xml` declares the main part as `...wordprocessingml.document.main+xml`.
    - `.docm` (`macroEnabled`), `.dotx` (`template`), any `word/vbaProject.bin`, an old `.doc` (OLE, `D0 CF 11 E0` with a non-.docx name) and anything else → `FILE_TYPE_UNSUPPORTED` (3A).
-   - **Measured:** a junk file renamed `.docx` **converts successfully** to a 1-page PDF when LibreOffice is left to guess (it imports it as plain text). So this check is required, not optional. The converter is also forced to the Word filter (`--infilter="MS Word 2007 XML"` locally; Gotenberg's equivalent). With it, junk and a PDF renamed `.docx` are both refused (§9).
+   - **Measured:** a junk file renamed `.docx` **converts successfully** to a 1-page PDF when LibreOffice is left to guess (it imports it as plain text). So this check is required, not optional. The converter is also forced to the Word filter (`--infilter="MS Word 2007 XML"`). With it, junk and a PDF renamed `.docx` are both refused (§9).
+   - Also measured with 26.8.3 inside the sandbox.
 2. **Zip bomb.**
    - Reuse `lessons/text_extract.py`'s limits: `MAX_ZIP_ENTRIES = 5000`, `MAX_UNZIPPED_BYTES = 100 MB`. They are checked from the zip directory before anything is unpacked.
    - Also refuse a single entry over 25:1 compression above 1 MB unzipped.
    - These move into `AutoGrader/word_files.py`, with `lessons/text_extract.py` importing them so there is one copy. Lesson behavior is unchanged and pinned by `lessons/tests_text_extract.py`.
    - Result: `FILE_UNREADABLE`.
 3. **Password-protected.** A protected .docx is an OLE container, not a zip. OLE bytes with a `.docx` name or the docx MIME → `FILE_UNREADABLE`, as ruled. A corrupt or truncated zip → `FILE_UNREADABLE`.
-4. **Macros.** A .docx cannot carry macros, and any `vbaProject.bin` is refused in step 1. LibreOffice in Gotenberg runs with macros disabled. The local backend's profile also sets `MacroSecurityLevel=3` and `DisableMacrosExecution=true`.
+4. **Macros.** A .docx cannot carry macros, and any `vbaProject.bin` is refused in step 1. The install leaves out `pyuno` and the script providers. The per-file profile sets `MacroSecurityLevel=3` and `DisableMacrosExecution=true`.
 5. **No network, no external links or OLE fetch.**
-   - Railway cannot block a service's outbound traffic. So the app rewrites the file before sending it: every `Relationship` with `TargetMode="External"` in `word/_rels/*.rels` gets an empty local target. That covers linked images, `attachedTemplate`, `subDocument`, `altChunk`, linked OLE and hyperlinks. `w:fldSimple`/`INCLUDEPICTURE`/`INCLUDETEXT` fields are left as their cached result.
+   - Railway cannot block a container's outbound traffic, and Landlock blocks TCP but not UDP. So the app rewrites the file before LibreOffice reads it: every `Relationship` with `TargetMode="External"` in `word/_rels/*.rels` gets an empty local target. That covers linked images, `attachedTemplate`, `subDocument`, `altChunk`, linked OLE and hyperlinks. `w:fldSimple`/`INCLUDEPICTURE`/`INCLUDETEXT` fields are left as their cached result.
    - The rewrite uses the hardened parser and writes a new zip in memory. It is checked by a unit test and by a plant.
-   - Gotenberg's untrusted-link block (8.34+) is the second layer.
-   - The local backend's profile also points the proxy at `127.0.0.1:9` and sets link updates to never.
+   - The second layer is the sandbox: no TCP connect under Landlock, and no network at all in the namespace where it's allowed.
+   - The per-file profile also points the proxy at `127.0.0.1:9` and sets link updates to never.
 6. **Sandbox.**
-   - **Gotenberg:** its own container, non-root, no secrets in its env, no public domain, basic auth.
-   - **Local backend:** a `tempfile.TemporaryDirectory()` (0700) for input, output and a fresh `-env:UserInstallation` profile copied from a hardened template. The environment is reduced to `PATH`, `HOME=<tmp>` and `LANG`. `start_new_session=True`, `--headless --norestore --nolockcheck --nodefault --nologo`.
-7. **Kill on timeout.** Gotenberg: `--api-timeout` plus our HTTP timeout. Local: `subprocess.run(timeout=...)`; on expiry `os.killpg(SIGKILL)` on the whole session, and the temp dir is removed in `finally`. Result: `FILE_UNREADABLE` (the file could not be opened in time).
+   - Everything in §4.1 "Mitigations": Landlock, the network namespace where allowed, the scrubbed env, non-dumpable app processes, read-only code.
+   - Per file: a `tempfile.TemporaryDirectory()` (0700) for input, output and a fresh `-env:UserInstallation` profile. `start_new_session=True`, `--headless --norestore --nolockcheck --nodefault --nologo "--infilter=MS Word 2007 XML" --convert-to pdf:writer_pdf_Export`.
+   - A template profile was measured and doesn't help (3.6–4.7 s vs 2.8–6.9 s), so each file gets a fresh one.
+7. **Kill on timeout.** `subprocess.run(timeout=...)`; on expiry `os.killpg(SIGKILL)` on the whole session, and the temp dir is removed in `finally`. Result: `FILE_UNREADABLE` (the file could not be opened in time).
 8. **The output is checked.** It must start with `%PDF-`. It then goes through `PDFService.extract`, which checks it opens, has pages, and has no more than 300 of them.
 9. **Logs (BE-A-04).** The new code logs no file name, no text, and no part of the file. It logs only size, duration, outcome code and the correlation id.
    - **Gap found:** today's `_estimate_for` logs `uploaded_file.name` (`assignments/upload_door.py`, "Upload door could not estimate %s"). A student's file name can be their name.
-   - I propose dropping the name from that line in the same change. It is a log line, not user wording.
+   - The name is dropped from that line in this change (owner 6A). It is a log line, not user wording.
 
 ## 6. Errors: existing coded refusals only
 
@@ -142,7 +221,8 @@ The checks, in order. All of them run before any byte reaches LibreOffice.
 | over 10 MB as uploaded | `FILE_TOO_LARGE` (bytes) | 413 | user |
 | over 300 pages after conversion | `FILE_TOO_LARGE` (pages), today's PDF mapping | 413 | user |
 | empty document (no text, no pictures), so a blank 1-page PDF | `SUBMISSION_EMPTY` for answers / `FILE_UNREADABLE` for an assignment, as an empty PDF today | as today | user |
-| converter unreachable or 5xx | **not** the user's fault: raised as today's transient infrastructure error, so the task's existing retry policy applies (`assignments/tests_upload_task_retry_policy.py`); a sync route answers with today's system failure | as today | system |
+| no free conversion slot in time | **not** the user's fault: raised as today's transient infrastructure error, so the task's existing retry policy applies (`assignments/tests_upload_task_retry_policy.py`); a sync route answers with today's system failure | as today | system |
+| sandbox unavailable and `WORD_CONVERT_REQUIRE_SANDBOX` on (new Q2, option A) | today's refusal, as if `WORD_UPLOADS_ENABLED` were off: `FILE_TYPE_UNSUPPORTED` with today's list | 415 | user-facing, plus one alert log line |
 
 No new reason code (BE-A-06 shared contract). The only catalogue change is the `accepted_types` default (ruling 4), which the frontend gets in the note. `detected_type` stays today's `_declared_type`, so `INTRO.doc` reads "INTRO.doc is a doc file, which isn't supported. Accepted types: PDF, Word (.docx), JPEG, PNG, GIF, WebP."
 
@@ -151,7 +231,7 @@ No new reason code (BE-A-06 shared contract). The only catalogue change is the `
 - **Conversion is not an AI call. It is zero-credit** (BE 5.3, BE-B-01): no metering, no ledger row.
 - **The AI charge is today's** for a PDF of the same pages, taken in the task in `billing.holds.metered_unit`. The actual cost is exposed as today (BE-B-09).
 - **A failed conversion makes no AI call**, so nothing is charged and the item's hold is released by today's failed-item refund. This matches the failed-tries-uncharged rule (`generate-empty-refusal`, `uncharged-failed-calls`). Tested on both the answer and assignment tasks: no `CreditUsageLog` row, hold released.
-- **A converter outage** retries in the task. If it fails for good, it is a failed item: uncharged, hold released.
+- **No free slot** retries in the task. If it fails for good, it is a failed item: uncharged, hold released.
 - **Permissions:** no permission class changes. The billing label still runs because the hold/refund path is under test.
 
 ## 8. Research
@@ -168,7 +248,8 @@ No new reason code (BE-A-06 shared contract). The only catalogue change is the `
 
 - Advisories from 2023–2025 (CVE-2023-2255 remote iframe load, CVE-2023-6185/6186, CVE-2024-3044 graphic-click script, CVE-2024-6472 signed macros, CVE-2024-12425/12426 file write and env leak, CVE-2025-1080 macro URL) are all fixed upstream and backported to bookworm.
 - About 60 advisories in 2026 are fixed upstream in 26.2.7 / 26.8.2. The Debian tracker still lists about 41 as **vulnerable in bookworm**, and only trixie-security (26.8.3.x) is current. Among them: import-side memory bugs, macro-event bypass, file write on DOCX export, local file read and SSRF.
-- **So:** do not use bookworm's or bookworm-backports' build. Pin a current 26.8.x and bump on every LibreOffice security release. The bump is one line (the Gotenberg digest) and is recorded in `docs/ops/railway-services.md`.
+- **So:** do not use bookworm's or bookworm-backports' build. Pin the upstream 26.8.x (§4.1) and bump it on every LibreOffice security release (§11, CVE watch).
+- Landlock (unprivileged sandboxing, Linux 5.13+; TCP rules 6.7+): https://docs.kernel.org/userspace-api/landlock.html
 
 Sources:
 
@@ -179,11 +260,11 @@ Sources:
 - LibreOffice advisories: https://www.libreoffice.org/about-us/security/advisories/
 - Debian tracker: https://security-tracker.debian.org/tracker/libreoffice and https://security-tracker.debian.org/tracker/DLA-4633-1
 - OWASP server-side document rendering: https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Document_and_Media_Rendering_Cheat_Sheet.html
-- Gotenberg LibreOffice route: https://gotenberg.dev/docs/convert-with-libreoffice/convert-to-pdf
+- LibreOffice 26.8.3 archive: https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.3.1/deb/x86_64/
 
 The 2026 CVE counts came from a research pass and spot-checked tracker pages. Re-check them on the tracker at build time.
 
-## 9. Measured today (spike, this machine, LibreOffice 26.2.6)
+## 9. Measured today (spike, this machine)
 
 The test files were the two .docx files in `docs/backend/phase 2/`: the 17-page QA requirements and the 13-page Frontend requirements.
 
@@ -193,6 +274,20 @@ The test files were the two .docx files in `docs/backend/phase 2/`: the 17-page 
 | fresh profile, 13 pages | 5.3–5.5 s | 211 MB |
 | reused profile, 17 pages | 3.8–5.0 s | 214 MB |
 
+Those were the system LibreOffice 26.2.6. Next, the planned **upstream 26.8.3 Writer set**, run from the unpacked debs with the scrubbed env:
+
+| Run (26.8.3) | Time | Peak RSS |
+|---|---|---|
+| fresh profile, QA file (14 pages under 26.8.3) | 2.5–6.9 s | 242 MB |
+| fresh profile, Frontend file (11 pages) | 2.8–4.7 s | 239 MB |
+| in the Landlock + network-namespace sandbox, QA file | 3.7–3.9 s | 193 MB |
+| plain, same 3 runs back to back | 2.5–3.0 s | 242 MB |
+| junk renamed .docx, Word filter forced | refused, exit 1 | 187 MB |
+
+- **Install size:** 446 MB unpacked (Writer set). The tarball is 221 MB, with the SHA-256 and GPG signature checked.
+- **Pagination:** the same files paginate differently between 26.2.6 with system fonts (17/13 pages) and 26.8.3 with its bundled fonts (14/11). The page count, and so the AI cost, depends on the fonts the image has. That is why the door's `<Pages>` figure is only advisory and the charge uses the converted PDF.
+- **Sandbox:** reads outside the allow-list denied; writes outside the work dir denied; TCP connect denied; `/proc/<pid>/environ` of both a dumpable and a non-dumpable process denied. Without the sandbox, a same-uid process read another's environ, and `PR_SET_DUMPABLE=0` turned that into "Permission denied".
+
 Bad inputs:
 
 - a truncated .docx: exit 1, "source file could not be loaded"
@@ -201,16 +296,18 @@ Bad inputs:
 
 **To measure at build** (into `docs/evidence/word-uploads/`):
 
-- p50/p95 through Gotenberg for 1, 10 and 30 pages, with a picture-heavy file and an equation file
-- 3 at once
+- the image size before and after, and the compressed pull size (Docker was not available here)
+- p50/p95 in the image for 1, 10 and 30 pages, with a picture-heavy file and an equation file
+- 1 and 2 at once (the slot defaults)
 - a batch of 30 Word files end to end through the async answers route (mocked AI)
-- Gotenberg memory at its queue limit
+- container memory with the slots full, against the Railway limits
+- whether Landlock and the network namespace are available on Railway (the start-up log line on beta)
 - door time for `word_page_figure`; target < 20 ms per file
 
 The fidelity check:
 
 - Equations (OMML) and tables in the converted PDF are compared by eye against Word's own PDF on 3 sample files.
-- Missing Microsoft fonts fall back to metric-compatible Carlito/Liberation, which the Gotenberg image ships. Line breaks may shift slightly.
+- Missing Microsoft fonts fall back to metric-compatible Carlito/Liberation, which the `ooofonts` package ships. Line breaks may shift slightly.
 
 ## 10. Tests first
 
@@ -230,10 +327,15 @@ Tests go in new modules `AutoGrader/tests_word_files.py` and `assignments/tests_
    - `<Pages>12</Pages>` gives the same estimate as a 12-page PDF.
    - Missing or junk gives `None`, and the file is left to the task.
    - The quote's pages equal the converted PDF's pages.
-7. External links: a file with an external image, attachedTemplate and altChunk is sent with **no** external target left.
+7. External links: a file with an external image, attachedTemplate and altChunk reaches LibreOffice with **no** external target left.
+7a. Slots: with all slots held, a web conversion gives today's system failure after the wait, and a worker conversion retries. A killed holder frees its slot.
+7b. Sandbox (needs Linux with Landlock; skipped otherwise):
+   - the wrapper denies reading a file outside its allow-list, writing outside the work dir, a TCP connect, and reading a sibling process's environ
+   - with `WORD_CONVERT_REQUIRE_SANDBOX` on and Landlock forced unavailable (mocked), Word is refused per new Q2
+7c. The environment soffice gets has only the four allowed names.
 8. Kill switch: `WORD_UPLOADS_ENABLED=False` gives today's refusal **and today's list** in the text.
 9. Logging: on every failure above, no log record contains the file name or text.
-10. Local backend integration (skipped without `soffice`):
+10. Real LibreOffice integration (skipped when `/opt/libreoffice26.8` or `soffice` is absent; runs in the image at build):
     - a fixture .docx becomes a PDF with pages
     - junk renamed .docx is refused (the §9 finding)
     - a timeout kills the process group and leaves no temp dir
@@ -247,7 +349,7 @@ Tests go in new modules `AutoGrader/tests_word_files.py` and `assignments/tests_
 **Plants (≤3):**
 
 - (a) drop the bytes check, so junk `.docx` goes to the converter (tests 2 and 10 must fail)
-- (b) skip the external-link rewrite (test 7)
+- (b) drop the Landlock `/proc` and outside-file rules, i.e. allow `/` (test 7b must fail)
 - (c) charge before conversion / no refund on a failed conversion (test 3)
 
 **Run labels:**
@@ -258,30 +360,46 @@ Tests go in new modules `AutoGrader/tests_word_files.py` and `assignments/tests_
 
 ## 11. Rollout
 
-- **Feature flag:** `WORD_UPLOADS_ENABLED`, default **on**, per the owner's "features default on". It is a kill switch for a converter outage or a new LibreOffice CVE, flipped without a deploy (Q4). When it is off, Word files get today's refusal and the list drops "Word (.docx)".
+- **Feature flag:** `WORD_UPLOADS_ENABLED`, default **on** (owner 4A). It is a kill switch for a new LibreOffice CVE, flipped without a deploy. When it is off, Word files get today's refusal and the list drops "Word (.docx)".
 - **Order:**
-  1. The owner creates the Gotenberg service on Railway (private only, auth env) for beta.
-  2. Set the env on web and worker.
-  3. Push.
-  4. Check health and one real conversion on beta with a test teacher.
-  5. Staging, then main on the owner's OK.
-- **No migration.**
+  1. Owner: check web and worker memory limits on Railway (new Q1).
+  2. Push to beta.
+  3. On beta, read the start-up sandbox line (Landlock ABI, netns) and do one real conversion with a test teacher.
+  4. Staging, then main on the owner's OK.
+- **No migration. No new Railway service, no new secrets.**
+- **CVE watch (how we learn of and ship LibreOffice security fixes):**
+  - **Learn:**
+    - TDF's security advisories page (https://www.libreoffice.org/about-us/security/advisories/) and its announce list. The owner, or whoever runs ops, subscribes to the list. Each advisory names the fixed versions.
+    - A check of the page at every beta batch push, done by the SM as part of the batch.
+    - Optional automation (new Q3): a weekly scheduled check that compares our pinned `LO_VERSION` with TDF's latest 26.8.x and with the advisories, and raises an alert.
+  - **Ship**, using a runbook `docs/ops/libreoffice.md` written in this task:
+    1. Take the new 26.8.x from the archive URL.
+    2. Verify the signature against the pinned key.
+    3. Update `LO_VERSION`/`LO_SHA256`.
+    4. Run the Word test labels plus the real-LibreOffice integration test in the built image.
+    5. One commit, then the owner's OK to push.
+    - About an hour of work, no code change.
+  - **If a critical fix isn't out yet:** set `WORD_UPLOADS_ENABLED=false` until it is.
+  - **Why not apt or Dependabot:** neither watches a tarball pinned by hand.
 - **Frontend note** (`docs/evidence/word-uploads/FRONTEND_NOTE.md`):
   - Add `.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document` to the file pickers on all three entry points and the quote.
-  - Word files take about 5–10 s longer to process.
+  - Word files take a few seconds longer to process.
   - The quote's page count is the converted PDF's.
   - Refusal codes are unchanged, and `accepted_types` now lists Word.
   - No preview of the converted PDF is returned.
+  - The students' own sentence for a non-file upload is unchanged (owner 3A).
 
 ## 12. Alternatives rejected
 
-- **LibreOffice inside our image from Debian bookworm:** open 2026 CVEs (§8), and same-user reach to every secret (§4.1).
-- **Upstream LibreOffice 26.8 .debs in our image:** patched, but every web and worker container grows by about 400 MB, the parser shares a user with our secrets, and concurrency has to be capped by hand. This is Q1's option B.
-- **Move the image to Debian trixie:** patched packages, but it changes the whole runtime (Python base, Playwright's `--with-deps`, poppler) for one feature. Q1 option C.
-- **unoserver (persistent listener):** fast, but one shared profile across students' files, no crash restart, and still in our containers.
+- **Gotenberg sidecar:** not chosen by the owner (1B).
+- **LibreOffice from Debian bookworm (apt):** open 2026 CVEs (§8).
+- **bookworm-backports 25.2:** also behind on the 2026 fixes.
+- **Move the image to Debian trixie for trixie-security's 26.8:** it changes the whole runtime (Python base, Playwright's `--with-deps`, poppler) for one feature. Upstream debs give the same version on today's base.
+- **A setuid helper to run soffice as a second user:** needs a setuid-root binary in the image. Landlock gives tighter limits without one (§4.1).
+- **unoserver (persistent listener):** faster per file, but one long-lived LibreOffice shares its profile and memory across students' files, and needs a supervisor for crashes. One process per file is simpler to sandbox and kill.
 - **docx2pdf:** needs Microsoft Word on Windows or macOS.
 - **pandoc → PDF:** rebuilds the layout (headers, floats, some equations lost). This breaks ruling 1A's "layout kept".
-- **mammoth → HTML → PDF** (WeasyPrint or the Chromium we already ship): keeps text, not layout. Page breaks, complex tables and many equations are lost. Ruling 1A asks for layout.
+- **mammoth → HTML → PDF** (WeasyPrint or the Chromium we already ship): keeps text, not layout. Page breaks, complex tables and many equations are lost.
 - **A cloud conversion API:** sends student work to a new third party. BE 5.1 would need a subprocessor disclosure, and the owner ruled "on the server".
 
 ## 13. Requirements map and where code/docs differ
@@ -300,39 +418,35 @@ Tests go in new modules `AutoGrader/tests_word_files.py` and `assignments/tests_
 | BE-B-07 | holds unchanged |
 | BE-B-09 | actual cost from the real pages, as today |
 | BE-I-07 | the converted PDF goes through the same image pipeline; submission text stays data |
-| D-06 | Gotenberg is a plain container behind HTTP, not a Railway primitive |
+| D-06 | LibreOffice is installed in the image from a pinned, checked tarball. The sandbox uses Linux features, not a Railway primitive. Slots and timeouts are env settings. |
 
 **Code that differs from what you might expect:**
 
 - The answer and assignment routes decide image/PDF by `content_type`, not by bytes. Only PyMuPDF and Pillow check the bytes later. This plan decides Word by the bytes and leaves the image/PDF logic alone (out of scope).
-- The two student routes carry their own sentence, "Use a PDF or an image (JPEG, PNG, GIF or WebP)." (`students/views.py:650`, `:756`), outside the catalogue. Once Word is accepted it is incomplete (Q3).
+- The two student routes carry their own sentence, "Use a PDF or an image (JPEG, PNG, GIF or WebP)." (`students/views.py:650`, `:756`), outside the catalogue. Once Word is accepted it is incomplete. Left as is by the owner's 3A.
 
 ## 14. Questions for the owner
 
-1. **Where LibreOffice runs.** Debian bookworm's LibreOffice has open 2026 CVEs, and a converter inside our containers can reach every secret.
-   - **A.** A pinned Gotenberg service on Railway's private network. Our image is unchanged; it costs one more always-on service of about 1–2 GB RAM.
-   - **B.** Upstream LibreOffice 26.8 inside our image: about +400 MB per container, and a hand-built cap on concurrency.
-   - **C.** Move our whole image to Debian trixie.
-   - The spec is silent; BE 5.1 and D-06 apply. **Recommend A.**
-2. **What Cloudinary keeps.**
-   - **A.** The original .docx only; a retry converts again (about 5 s, no AI cost).
-   - **B.** The original and the PDF: double storage, and the PDF may pass the 10 MB Free limit.
+### Answered (owner, 2026-12-17)
+
+1. Where LibreOffice runs: **B**, upstream 26.8 inside our image (§4.1).
+2. What Cloudinary keeps: **A**, the original .docx only (§4.3).
+3. The students' own sentence: **A**, left as is.
+4. Kill switch `WORD_UPLOADS_ENABLED`: **A**, added, default on.
+5. The door's figure for Word: **A**, Word's saved `<Pages>`, advisory.
+6. The file-name log line: **A**, dropped in this change.
+
+### New questions raised by 1B
+
+1. **Memory headroom.** One conversion peaks at about 240 MB (190 MB sandboxed). The planned caps are 1 at a time per web container and 2 per worker container, so at most +240 MB (web) and +480 MB (worker). Railway's memory limits for the web and worker services aren't in the repo.
+   - **A.** You read the two limits from the Railway dashboard before switch-on, and we keep the 1/2 defaults if there is at least 1 GB free on each.
+   - **B.** Start with 1 slot on both and raise after the beta measurement.
    - The spec is silent. **Recommend A.**
-3. **The students' own sentence** at `students/views.py:650`/`:756`.
-   - **A.** Leave it. It then omits Word.
-   - **B.** Change it to "This file can't be uploaded. Use a PDF, a Word file (.docx) or an image (JPEG, PNG, GIF or WebP)." This is new wording and needs your OK.
-   - **C.** Replace it with the catalogue's `FILE_TYPE_UNSUPPORTED` text.
-   - The spec is silent (BE-A-06 prefers catalogue codes). **Recommend B.**
-4. **Kill switch** `WORD_UPLOADS_ENABLED`.
-   - **A.** Add it, default on.
-   - **B.** No switch.
-   - The spec is silent; this follows your "features default on" rule. **Recommend A.**
-5. **The door's figure for Word files** on the direct upload routes.
-   - **A.** Use the page count Word saves in the file. It is advisory per A8; if it is missing, the task decides.
-   - **B.** No figure, so every Word file is left to the task.
-   - **C.** Convert at the door: exact, but 4–8 s per file in a web request.
-   - BE-B-03/04, A8. **Recommend A.**
-6. **The file-name log line** (BE-A-04): drop the file name from `_estimate_for`'s warning in this change?
-   - **A.** Yes.
-   - **B.** A separate task.
-   - **Recommend A.**
+2. **If the sandbox isn't available on Railway** (Landlock missing or blocked; checked by the start-up log line on beta).
+   - **A.** Fail closed: Word files get today's refusal as if `WORD_UPLOADS_ENABLED` were off, plus one alert log line. PDF and image uploads are unaffected.
+   - **B.** Convert anyway with only the fallback layers: scrubbed env, non-dumpable app processes, read-only code. A crafted file exploiting an unpatched bug could then read temp files and some processes' secrets and reach the network.
+   - BE 5.1 / 5.2 (compliance, tenancy) apply. **Recommend A.**
+3. **CVE watch.**
+   - **A.** Manual: you (or ops) subscribe to TDF's announce list, the SM checks the advisories page at every beta batch, and bumps follow the runbook.
+   - **B.** A also a weekly automatic check that compares our pinned version with TDF's latest 26.8.x and alerts. It needs a scheduled job somewhere with network access, e.g. a GitHub scheduled workflow on the copy repo.
+   - The spec is silent. **Recommend B** (A alone depends on someone remembering).
