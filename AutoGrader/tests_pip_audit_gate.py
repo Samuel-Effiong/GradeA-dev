@@ -154,8 +154,15 @@ class CheckedInFilesTests(SimpleTestCase):
         workflow = yaml.safe_load(WORKFLOW.read_text())
         # PyYAML reads the bare key `on` as True.
         triggers = workflow[True]
-        for event in ("push", "pull_request"):
-            self.assertEqual(triggers[event]["branches"], ["main", "beta", "dev"])
+        # Beta pushes run only in the copy repo (owner 2026-12-16): the
+        # Enhanced repo's jobs can't start and block Railway's beta deploy.
+        self.assertEqual(triggers["push"]["branches"], ["main", "beta", "dev"])
+        self.assertEqual(triggers["pull_request"]["branches"], ["main", "dev"])
+        self.assertEqual(
+            workflow["jobs"]["pip-audit"]["if"],
+            "github.ref_name != 'beta'"
+            " || github.repository == 'Samuel-Effiong/GradeA-dev'",
+        )
         self.assertTrue(triggers["schedule"][0]["cron"])
         steps = [s.get("run", "") for s in workflow["jobs"]["pip-audit"]["steps"]]
         version = load_runner().PIP_AUDIT_VERSION

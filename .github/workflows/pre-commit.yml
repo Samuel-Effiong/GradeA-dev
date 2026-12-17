@@ -6,10 +6,10 @@ name: Pre-commit checks
 # locally or bypassed the hook with --no-verify. Without this, pre-commit
 # only protects a machine it was set up on - a skipped setup or a
 # force-push straight to main goes unchecked.
-# beta removed (owner 2026-12-16): checks run locally before every beta push
+# beta: copy repo only (owner 2026-12-16, Enhanced jobs can't start and block Railway)
 on:
   push:
-    branches: [main, dev]
+    branches: [main, beta, dev]
   pull_request:
     branches: [main, dev]
 
@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   pre-commit:
+    if: github.ref_name != 'beta' || github.repository == 'Samuel-Effiong/GradeA-dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
