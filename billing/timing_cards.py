@@ -13,8 +13,8 @@ billing.task_timing:
   rule 1b) as SUCCESS or FAILURE, each by its final status. Left out:
   CANCELLED, and FAILURE for credits (a file parked for credits, or an item
   stopped mid-batch when credits ran out): neither is the AI failing.
-- api_response_time: from api_response_time() below, a hook the request
-  timer fills later; None until then.
+- api_response_time: from api_response_time() below, the request timer's
+  per-hour histograms (AutoGrader.response_times, owner 2026-12-17, 4A).
 
 A retried row (retry_count > 0) has no known queue start once it has run
 (rule 1a), so it is in neither time card; its outcome still counts.
@@ -28,6 +28,7 @@ from django.db import connection
 from django.utils import timezone
 
 from audit.enums import ReasonCode
+from AutoGrader import response_times
 from students.models import BackgroundProcessingTask
 
 from . import task_timing
@@ -92,11 +93,11 @@ FROM (
 
 
 def api_response_time(start, end):
-    """Hook for card 4 (a separate task): the API's response times over
-    [start, end), as {"p50_ms": float, "p95_ms": float, "count": int}, or
-    None while there is no request timer. The chart shows every field null
+    """Card 4: the API's response times over the hours of [start, end), as
+    {"p50_ms", "p95_ms", "count", "measured_since"}, or None when no request
+    was timed (or Redis can't be read). The card shows every field null
     then."""
-    return None
+    return response_times.summary(start, end)
 
 
 def _seconds(value):
@@ -138,6 +139,7 @@ def cards(window=DEFAULT_WINDOW, feature=None, now=None):
                 "success_count": wins,
                 "failure_count": losses,
             },
-            "api_response_time": api or {"p50_ms": None, "p95_ms": None, "count": None},
+            "api_response_time": api
+            or {"p50_ms": None, "p95_ms": None, "count": None, "measured_since": None},
         },
     }

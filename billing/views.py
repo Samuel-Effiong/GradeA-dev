@@ -1948,7 +1948,13 @@ count of 0.
 - **success_rate**: AI jobs that ended in the window and succeeded or failed,
   each counted once by how it ended. Cancelled jobs and files refused for
   credits (parked, or stopped mid-batch) are left out. Follows `feature`.
-- **api_response_time**: not recorded yet; every field is null.
+- **api_response_time**: API requests (under `/api/`) timed in the hours of
+  the window, in milliseconds: `p50_ms`, `p95_ms` (estimated within fixed time
+  buckets; 30 s or more shows 30000) and `count`. Not timed: health checks,
+  the API docs, Stripe webhooks, CORS preflights, file and streaming
+  downloads. `measured_since` is when timing began: after the window's start,
+  the numbers cover only part of it. Every field is null when no request was
+  timed.
 
 Times are seconds with 1 decimal. `p95_seconds` is a real job's time: 95% of
 the jobs took that long or less. A job retried by hand is left out of both
@@ -1966,7 +1972,12 @@ TIMING_CARDS_EXAMPLE = {
         "grading_turnaround": {"p50_seconds": 42.0, "p95_seconds": 310.5, "count": 128},
         "queue_wait": {"p50_seconds": 1.2, "p95_seconds": 48.0, "count": 402},
         "success_rate": {"percent": 97.25, "success_count": 389, "failure_count": 11},
-        "api_response_time": {"p50_ms": None, "p95_ms": None, "count": None},
+        "api_response_time": {
+            "p50_ms": 84.6,
+            "p95_ms": 412.5,
+            "count": 18342,
+            "measured_since": "2026-12-17T09:12:44Z",
+        },
     },
 }
 

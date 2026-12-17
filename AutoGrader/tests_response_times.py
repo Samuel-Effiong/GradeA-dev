@@ -233,6 +233,15 @@ class MiddlewareTests(Clean, TestCase):
         self.close(response)
         self.assertEqual(self.hour_counts(), {})
 
+    def test_a_close_with_nothing_held_never_touches_redis(self):
+        """request_finished fires for every response; with nothing held the
+        receiver only reads a thread-local."""
+        untouched = mock.Mock()
+        with mock.patch.object(self.rt, "client", return_value=untouched):
+            self.rt.flush(sender=self.__class__)
+        untouched.assert_not_called()
+        untouched.pipeline.assert_not_called()
+
     def test_a_close_with_no_timed_request_records_nothing(self):
         # The receiver alone: sending request_finished itself would also run
         # close_old_connections and close the test's database connection.
@@ -326,3 +335,23 @@ class RedisDownTests(Clean, TestCase):
         # A failed read doesn't pause recording.
         self.rt.record(10.0)
         self.assertEqual(self.hour_counts().get(b"n"), b"1")
+
+
+@freeze_time(NOW)
+class TheCardTests(Clean):
+    """billing.timing_cards' hook reads the timer."""
+
+    def test_the_card_hook_returns_the_summary(self):
+        from billing import timing_cards
+
+        self.rt.record(40.0)
+        self.rt.record(160.0)
+        body = timing_cards.api_response_time(NOW - timedelta(days=1), NOW)
+        self.assertEqual(body["count"], 2)
+        self.assertEqual(body["measured_since"], NOW)
+        self.assertEqual(set(body), {"p50_ms", "p95_ms", "count", "measured_since"})
+
+    def test_the_card_hook_is_none_with_nothing_timed(self):
+        from billing import timing_cards
+
+        self.assertIsNone(timing_cards.api_response_time(NOW - timedelta(days=1), NOW))

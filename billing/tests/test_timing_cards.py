@@ -9,7 +9,8 @@ window as the queue-pressure chart:
 - queue_wait: every AI job that STARTED in the window, made -> started.
 - success_rate: jobs that ended in the window as SUCCESS or FAILURE; cancelled
   jobs and files parked for credits are left out.
-- api_response_time: a placeholder until the request timer exists.
+- api_response_time: from the request timer (AutoGrader.response_times),
+  through its hook; every field null when nothing was timed.
 
 Percentiles are percentile_disc (a real job's time). A retried row whose run
 began has no known queue start (rule 1a), so it is in neither time card.
@@ -138,7 +139,12 @@ class TimingCardsTests(APITestCase):
                     "success_count": 0,
                     "failure_count": 0,
                 },
-                "api_response_time": {"p50_ms": None, "p95_ms": None, "count": None},
+                "api_response_time": {
+                    "p50_ms": None,
+                    "p95_ms": None,
+                    "count": None,
+                    "measured_since": None,
+                },
             },
         )
 
@@ -257,7 +263,12 @@ class TimingCardsTests(APITestCase):
     # --- 4. the API response time hook --------------------------------------
 
     def test_the_api_response_time_comes_from_its_hook(self):
-        numbers = {"p50_ms": 80.0, "p95_ms": 310.0, "count": 1200}
+        numbers = {
+            "p50_ms": 80.0,
+            "p95_ms": 310.0,
+            "count": 1200,
+            "measured_since": "2026-12-11T08:00:00Z",
+        }
         with mock.patch(
             "billing.timing_cards.api_response_time", return_value=numbers
         ) as hook:

@@ -2240,10 +2240,21 @@ class TimingCardSuccessSerializer(serializers.Serializer):
 
 
 class TimingCardApiSerializer(serializers.Serializer):
-    p50_ms = serializers.FloatField(allow_null=True)
-    p95_ms = serializers.FloatField(allow_null=True)
+    p50_ms = serializers.FloatField(
+        allow_null=True, help_text="Median API response time, ms (1 decimal)."
+    )
+    p95_ms = serializers.FloatField(
+        allow_null=True,
+        help_text="95% of API requests were answered in this many ms or less. "
+        "Estimated within its time bucket; 30 s or more shows 30000.",
+    )
     count = serializers.IntegerField(
-        allow_null=True, help_text="Null while API response times aren't recorded."
+        allow_null=True, help_text="API requests timed in the window."
+    )
+    measured_since = serializers.DateTimeField(
+        allow_null=True,
+        help_text="When timing began (the first request timed). After the "
+        "window's start: the numbers cover only part of the window.",
     )
 
 
@@ -2260,7 +2271,10 @@ class TimingCardsSerializer(serializers.Serializer):
         "Cancelled jobs and files refused for credits are left out."
     )
     api_response_time = TimingCardApiSerializer(
-        help_text="Not recorded yet: every field null."
+        help_text="API requests (under /api/) timed in the hours of the window, "
+        "from Django receiving each to its response being ready. Not timed: "
+        "health checks, the API docs, Stripe webhooks, CORS preflights, file "
+        "and streaming downloads. Every field null when none was timed."
     )
 
 
