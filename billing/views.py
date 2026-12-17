@@ -1894,8 +1894,8 @@ waiting right now, and for each UTC hour or day of the window the most that
 were running and waiting at the same moment (the peak, not a snapshot).
 
 **window**: `24h` (default) is the 24 UTC hours ending with the current one,
-`7d` the 168 hours ending with the current one, `30d` the 30 UTC days ending
-today. Oldest first, every bucket present (0 when none); the last bucket is
+`7d` the 168 hours ending with the current one, `30d` and `60d` the 30 or 60
+UTC days ending today (daily buckets). Oldest first, every bucket present (0 when none); the last bucket is
 still running. Any other value is a 400.
 
 **feature**: optional; one of the keys in `features` counts that feature's
@@ -1937,9 +1937,10 @@ QUEUE_PRESSURE_EXAMPLE = {
 
 TIMING_CARDS_DESCRIPTION = """\
 Timing & Load headline cards (owner, 2026-12-17): four numbers for the top of
-the page, over the same window as `queue-pressure` (its `window` and
-`feature` values, the same 400s). A card with no jobs has null numbers and a
-count of 0.
+the page, over a window of `queue-pressure` (its `window` and `feature`
+values, the same 400s). Here **window** defaults to `60d`, the 60 UTC days
+ending today (the chart's default stays `24h`). A card with no jobs has null
+numbers and a count of 0.
 
 - **grading_turnaround**: grading jobs that succeeded in the window, from
   the request to the result. Always grading: `feature` does not change it.
@@ -1952,9 +1953,9 @@ count of 0.
   the window, in milliseconds: `p50_ms`, `p95_ms` (estimated within fixed time
   buckets; 30 s or more shows 30000) and `count`. Not timed: health checks,
   the API docs, Stripe webhooks, CORS preflights, file and streaming
-  downloads. `measured_since` is when timing began: after the window's start,
-  the numbers cover only part of it. Every field is null when no request was
-  timed.
+  downloads. Each hour is kept 60 days. `measured_since` is when timing
+  began: after the window's start, the numbers cover only part of it (until
+  60 days have been timed). Every field is null when no request was timed.
 
 Times are seconds with 1 decimal. `p95_seconds` is a real job's time: 95% of
 the jobs took that long or less. A job retried by hand is left out of both
@@ -1963,9 +1964,9 @@ counts in `success_rate`.
 """
 
 TIMING_CARDS_EXAMPLE = {
-    "window": "24h",
-    "start": "2026-12-16T13:00:00Z",
-    "end": "2026-12-17T13:00:00Z",
+    "window": "60d",
+    "start": "2026-10-19T00:00:00Z",
+    "end": "2026-12-18T00:00:00Z",
     "as_of": "2026-12-17T12:30:00Z",
     "filters": {"feature": None},
     "cards": {

@@ -5,9 +5,9 @@ long the API takes to answer.
 
 ## Where it comes from
 
-`GET /api/v1/beta-chart/timing-cards/?window=24h` (super admin only; built
-by the Fixer) has an `api_response_time` object. `window` is `24h`
-(default), `7d` or `30d`, with the same 400 as the other Timing & Load
+`GET /api/v1/beta-chart/timing-cards/?window=60d` (super admin only; built
+by the Fixer) has an `api_response_time` object. `window` is `60d`
+(default), `24h`, `7d` or `30d`, with the same 400 as the other Timing & Load
 endpoints.
 
 ```json
@@ -44,4 +44,5 @@ The figures above are made up for illustration.
   150, 200, 300, 500, 750 ms, 1, 1.5, 2, 3, 5, 7.5, 10, 15, 30 s), so they
   are accurate to within the bucket they fall in. A P95 of 30 s or more is
   shown as 30000.
-- Hourly figures are kept 31 days, which covers the 30d window.
+- Hourly figures are kept 60 days, which covers the 60d window. Until 60
+  days have been timed, the card covers only the time since `measured_since`.
