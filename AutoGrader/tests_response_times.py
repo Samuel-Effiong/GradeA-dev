@@ -3,7 +3,7 @@
 A middleware times every API request (perf_counter) and, only AFTER the
 response has gone out (request_finished, fired by the response's close()),
 adds it to a per-UTC-hour histogram in Redis: fixed log-spaced millisecond
-buckets, HINCRBY in one pipeline, the hour key kept 31 days. No database
+buckets, HINCRBY in one pipeline, the hour key kept 60 days. No database
 writes, nothing of the request or response is read. A Redis failure is
 swallowed, logged at most once a minute, and pauses recording for 60 s.
 
@@ -126,11 +126,22 @@ class RecordingTests(Clean):
             self.hour_counts(datetime(2026, 12, 17, 16, tzinfo=UTC))[b"n"], b"1"
         )
 
-    def test_an_hour_is_kept_31_days(self):
+    def test_an_hour_is_kept_60_days(self):
+        """Owner 2026-12-17: 60 days, so the cards' 60d window is covered."""
+        self.assertEqual(self.rt.KEEP, timedelta(days=60))
         self.rt.record(10.0)
         ttl = self.rt.client().ttl(self.rt.hour_key(NOW))
-        self.assertGreater(ttl, 31 * 86_400 - 60)
-        self.assertLessEqual(ttl, 31 * 86_400)
+        self.assertGreater(ttl, 60 * 86_400 - 60)
+        self.assertLessEqual(ttl, 60 * 86_400)
+
+    def test_test_cleanup_covers_every_kept_hour(self):
+        """isolate_timings deletes every hour a test could have written: the
+        whole keep, plus a day for frozen clocks."""
+        from AutoGrader.testing import response_times as isolation
+
+        self.assertGreaterEqual(
+            isolation._HOURS_BACK, int(self.rt.KEEP.total_seconds() // 3600) + 24
+        )
 
     def test_the_first_record_sets_measured_since_once(self):
         self.rt.record(10.0)
@@ -152,6 +163,9 @@ class SummaryTests(Clean):
 
     def test_a_partial_window_returns_what_is_there(self):
         self.rt.record(40.0)
+        self.rt.record(70.0, now=NOW - timedelta(days=45))
+        body = self.rt.summary(NOW - timedelta(days=60), NOW)
+        self.assertEqual(body["count"], 2)
         body = self.rt.summary(NOW - timedelta(days=30), NOW)
         self.assertEqual(body["count"], 1)
         self.assertEqual(body["measured_since"], NOW)
@@ -159,7 +173,7 @@ class SummaryTests(Clean):
     def test_nothing_recorded_is_none(self):
         self.assertIsNone(self.rt.summary(NOW - timedelta(days=1), NOW))
 
-    def test_30_days_is_one_round_trip(self):
+    def test_60_days_is_one_round_trip(self):
         self.rt.record(40.0)
         real = self.rt.reader()
         calls = []
@@ -170,7 +184,7 @@ class SummaryTests(Clean):
             return pipeline(*args, **kwargs)
 
         with mock.patch.object(real, "pipeline", side_effect=counting_pipeline):
-            self.rt.summary(NOW - timedelta(days=30), NOW)
+            self.rt.summary(NOW - timedelta(days=60), NOW)
         self.assertEqual(len(calls), 1)
 
 
@@ -310,7 +324,7 @@ class RedisDownTests(Clean, TestCase):
         self.assertEqual(kwargs["socket_connect_timeout"], 0.05)
 
     def test_the_card_reads_with_its_own_longer_timeout(self):
-        """A 30-day read (720 hours) must not be cut off at 50 ms."""
+        """A 60-day read (1440 hours) must not be cut off at 50 ms."""
         kwargs = self.rt.reader().connection_pool.connection_kwargs
         self.assertEqual(kwargs["socket_timeout"], 2.0)
         self.assertEqual(kwargs["socket_connect_timeout"], 2.0)

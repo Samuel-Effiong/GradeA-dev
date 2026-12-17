@@ -1,8 +1,9 @@
 """Timing & Load headline cards (owner 2026-12-17, 1A 2A 3A; ruling B: own
 endpoint).
 
-GET beta-chart/timing-cards/?window=24h|7d|30d&feature=<group>, over the same
-window as the queue-pressure chart:
+GET beta-chart/timing-cards/?window=24h|7d|30d|60d&feature=<group>, over the
+same windows as the queue-pressure chart; the default is 60d (owner
+2026-12-17), the chart's stays 24h:
 
 - grading_turnaround: grading jobs that SUCCEEDED in the window, made -> done;
   always grading (a feature filter doesn't apply).
@@ -40,7 +41,7 @@ from users.models import CustomUser, UserTypes
 NOW = datetime(2026, 12, 17, 12, 30, tzinfo=UTC)
 URL = "beta-chart-timing-cards"
 PW = "Timing-Cards-Pw-1!"
-BAD_WINDOW = {"window": ["must be one of 24h, 7d, 30d."]}
+BAD_WINDOW = {"window": ["must be one of 24h, 7d, 30d, 60d."]}
 BAD_FEATURE = {
     "feature": [
         "must be one of grading, assignment_uploads, answer_uploads, feedback, "
@@ -127,9 +128,10 @@ class TimingCardsTests(APITestCase):
 
     def test_an_empty_window_has_nulls_and_zero_counts(self):
         body = self.cards()
-        self.assertEqual(body["window"], "24h")
-        self.assertEqual(body["start"], "2026-12-16T13:00:00Z")
-        self.assertEqual(body["end"], "2026-12-17T13:00:00Z")
+        # The default is 60d: the 60 UTC days ending today.
+        self.assertEqual(body["window"], "60d")
+        self.assertEqual(body["start"], "2026-10-19T00:00:00Z")
+        self.assertEqual(body["end"], "2026-12-18T00:00:00Z")
         self.assertEqual(body["as_of"], "2026-12-17T12:30:00Z")
         self.assertEqual(body["filters"], {"feature": None})
         self.assertEqual(
@@ -152,6 +154,11 @@ class TimingCardsTests(APITestCase):
         )
 
     def test_the_windows_match_the_chart(self):
+        day = self.cards("?window=24h")
+        self.assertEqual(
+            (day["window"], day["start"], day["end"]),
+            ("24h", "2026-12-16T13:00:00Z", "2026-12-17T13:00:00Z"),
+        )
         week = self.cards("?window=7d")
         self.assertEqual(
             (week["start"], week["end"]),
@@ -162,10 +169,25 @@ class TimingCardsTests(APITestCase):
             (month["start"], month["end"]),
             ("2026-11-18T00:00:00Z", "2026-12-18T00:00:00Z"),
         )
+        sixty = self.cards("?window=60d")
+        self.assertEqual(
+            (sixty["window"], sixty["start"], sixty["end"]),
+            ("60d", "2026-10-19T00:00:00Z", "2026-12-18T00:00:00Z"),
+        )
+
+    def test_the_default_60d_takes_jobs_older_than_30_days(self):
+        self.took(at(9, day=1) - timedelta(days=30), 60)  # 1 Nov: 46 days ago
+        self.took(at(9), 120)
+        self.took(at(9, day=19) - timedelta(days=61), 300)  # 18 Oct: too old
+        for query, count in (("", 2), ("?window=60d", 2), ("?window=30d", 1)):
+            with self.subTest(query):
+                card = self.cards(query)["cards"]["grading_turnaround"]
+                self.assertEqual(card["count"], count)
 
     def test_any_other_window_or_feature_is_a_400(self):
         for query, errors in (
             ("?window=1h", BAD_WINDOW),
+            ("?window=90d", BAD_WINDOW),
             ("?window=", BAD_WINDOW),
             ("?feature=uploads", BAD_FEATURE),
             ("?feature=", BAD_FEATURE),
@@ -190,7 +212,7 @@ class TimingCardsTests(APITestCase):
         self.took(at(9), 5000, task_type=T.LESSON_GENERATION)
         self.took(at(9), 5000, retry_count=1)
         self.took(at(12, day=16), 5000)
-        card = self.cards()["cards"]["grading_turnaround"]
+        card = self.cards("?window=24h")["cards"]["grading_turnaround"]
         self.assertEqual(card, {"p50_seconds": 120.0, "p95_seconds": 600.0, "count": 3})
 
     def test_grading_turnaround_ignores_a_feature_filter(self):
@@ -214,7 +236,7 @@ class TimingCardsTests(APITestCase):
         self.waited(at(9), 9000, retry_count=2)
         self.waited(at(12, day=16), 9000)
         self.task(at(12), status=S.PENDING)
-        card = self.cards()["cards"]["queue_wait"]
+        card = self.cards("?window=24h")["cards"]["queue_wait"]
         self.assertEqual(card, {"p50_seconds": 20.0, "p95_seconds": 40.5, "count": 4})
 
     def test_queue_wait_follows_the_feature_filter(self):
@@ -248,7 +270,7 @@ class TimingCardsTests(APITestCase):
         )
         self.waited(at(12), 10)
         self.took(at(11, day=16), 60, status=S.FAILURE)
-        card = self.cards()["cards"]["success_rate"]
+        card = self.cards("?window=24h")["cards"]["success_rate"]
         self.assertEqual(
             card, {"percent": 60.0, "success_count": 3, "failure_count": 2}
         )
@@ -278,6 +300,13 @@ class TimingCardsTests(APITestCase):
             body = self.cards("?window=7d")
         self.assertEqual(body["cards"]["api_response_time"], numbers)
         hook.assert_called_once_with(at(13, day=10), at(13))
+
+    def test_the_default_asks_the_hook_for_60_days(self):
+        with mock.patch(
+            "billing.timing_cards.api_response_time", return_value=None
+        ) as hook:
+            self.cards()
+        hook.assert_called_once_with(at(0, day=18) - timedelta(days=60), at(0, day=18))
 
     # --- cost -----------------------------------------------------------
 

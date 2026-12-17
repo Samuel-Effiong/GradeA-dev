@@ -1,8 +1,8 @@
 """AI Processing Load & Queue Pressure (owner GO 2026-12-17; rulings 4A 5A 6).
 
-GET beta-chart/queue-pressure/?window=24h|7d|30d&feature=<group>: the number
-of AI tasks processing and queued right now, and per UTC hour (24h, 7d) or
-day (30d) the PEAK number at once of each, oldest first, every bucket present.
+GET beta-chart/queue-pressure/?window=24h|7d|30d|60d&feature=<group>: the
+number of AI tasks processing and queued right now, and per UTC hour (24h, 7d)
+or day (30d, 60d) the PEAK number at once of each, oldest first, every bucket present.
 
 Time rules (SM 2026-12-17, 1a-1e): a row is queued from created_at (a retried
 row still PENDING: from updated_at, its reset; a retried row that started: its
@@ -14,7 +14,7 @@ past 2 h (stale).
     python manage.py test billing.tests.test_queue_pressure
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from django.core.cache import cache
 from django.db import connection
@@ -34,7 +34,7 @@ from users.models import CustomUser, UserTypes
 NOW = datetime(2026, 12, 17, 12, 30, tzinfo=UTC)
 URL = "beta-chart-queue-pressure"
 PW = "Queue-Pressure-Pw-1!"
-BAD_WINDOW = {"window": ["must be one of 24h, 7d, 30d."]}
+BAD_WINDOW = {"window": ["must be one of 24h, 7d, 30d, 60d."]}
 BAD_FEATURE = {
     "feature": [
         "must be one of grading, assignment_uploads, answer_uploads, feedback, "
@@ -151,6 +151,25 @@ class QueuePressureTests(APITestCase):
         self.assertEqual(self.point(body, at(0, day=3)), (2, 2))
         self.assertEqual(self.point(body, at(0, day=4)), (0, 0))
 
+    def test_60d_is_60_daily_buckets_ending_today(self):
+        # 1 Nov, 46 days ago: inside 60d, outside 30d.
+        nov1 = at(9, day=1) - timedelta(days=30)
+
+        def m(minutes):
+            return nov1 + timedelta(minutes=minutes)
+
+        self.task(m(10), m(20), m(40))
+        self.task(m(15), m(30), m(50))
+        body = self.chart("?window=60d")
+        self.assertEqual((body["window"], body["bucket"]), ("60d", "day"))
+        self.assertEqual(len(body["series"]), 60)
+        self.assertEqual(body["start"], "2026-10-19T00:00:00Z")
+        self.assertEqual(body["end"], "2026-12-18T00:00:00Z")
+        self.assertEqual(body["series"][0]["start"], "2026-10-19T00:00:00Z")
+        self.assertEqual(body["series"][-1]["start"], "2026-12-17T00:00:00Z")
+        self.assertEqual(self.point(body, nov1.replace(hour=0)), (2, 2))
+        self.assertEqual(self.point(body, nov1.replace(day=2, hour=0)), (0, 0))
+
     def test_the_feature_list_comes_with_every_answer(self):
         self.assertEqual(
             self.chart()["features"],
@@ -171,14 +190,14 @@ class QueuePressureTests(APITestCase):
     # --- refusals -------------------------------------------------------
 
     def test_any_other_window_is_a_400(self):
-        for bad in ("1h", "24H", "", "60d", "all"):
+        for bad in ("1h", "24H", "", "90d", "60D", "all"):
             with self.subTest(bad):
                 response = self.client.get(reverse(URL) + f"?window={bad}")
                 self.assertEqual(response.status_code, 400)
                 body = response.json()
                 self.assertEqual(body["error"]["field_errors"], BAD_WINDOW)
                 self.assertEqual(
-                    body["message"], "Window: must be one of 24h, 7d, 30d."
+                    body["message"], "Window: must be one of 24h, 7d, 30d, 60d."
                 )
 
     def test_any_other_feature_is_a_400(self):
