@@ -15,6 +15,7 @@ Both parameters are optional.
 - `24h` (the default): 24 hourly points, ending with the current UTC hour.
 - `7d`: 168 hourly points, ending with the current UTC hour.
 - `30d`: 30 daily points, ending today (UTC).
+- `60d`: 60 daily points, ending today (UTC).
 
 `feature`: one of the `key` values in `features` (below). With it, only that
 feature's tasks are counted. Leave it out to count every AI task.
@@ -24,8 +25,8 @@ Any other value, an empty one included, is a 400:
 ```json
 {
   "success": false,
-  "message": "Window: must be one of 24h, 7d, 30d.",
-  "error": {"field_errors": {"window": ["must be one of 24h, 7d, 30d."]}}
+  "message": "Window: must be one of 24h, 7d, 30d, 60d.",
+  "error": {"field_errors": {"window": ["must be one of 24h, 7d, 30d, 60d."]}}
 }
 ```
 
@@ -99,18 +100,19 @@ below for the top of the page, and the chart above.
 
 ## Endpoint
 
-`GET /api/v1/beta-chart/timing-cards/?window=24h&feature=grading` (super admin only)
+`GET /api/v1/beta-chart/timing-cards/?window=60d&feature=grading` (super admin only)
 
-`window` and `feature` take the chart's values and give the same 400s. The
-cards cover the chart's whole window (`start` to `end`).
+`window` and `feature` take the chart's values and give the same 400s. Here
+`window` defaults to `60d` (the chart's default stays `24h`). The cards cover
+the window's whole span (`start` to `end`).
 
 ## Response
 
 ```json
 {
-  "window": "24h",
-  "start": "2026-12-16T13:00:00Z",
-  "end": "2026-12-17T13:00:00Z",
+  "window": "60d",
+  "start": "2026-10-19T00:00:00Z",
+  "end": "2026-12-18T00:00:00Z",
   "as_of": "2026-12-17T12:30:00Z",
   "filters": {"feature": null},
   "cards": {

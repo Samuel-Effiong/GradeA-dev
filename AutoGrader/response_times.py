@@ -6,12 +6,12 @@ written to Redis only from the request_finished signal, which the response's
 close() sends after the WSGI server has sent the body, so Redis can never
 add to what a client waits for. Each write is one non-transactional
 pipeline: HINCRBY of the time's bucket and of the hour's count `n` in the
-UTC hour's hash (atomic across workers), and EXPIRE 31 days. The first
+UTC hour's hash (atomic across workers), and EXPIRE 60 days. The first
 write also sets `since` (SET NX, no expiry). No database writes; nothing of
 the request or response is read.
 
 Failure: writes use a dedicated client with 50 ms connect and socket
-timeouts (django-redis's has none); the card's read, which may fetch 720
+timeouts (django-redis's has none); the card's read, which may fetch 1440
 hours, uses its own with 2 s. Any error is swallowed, logged at most
 once a minute, and recording pauses 60 s, so a down Redis costs one short
 try a minute per process.
@@ -39,10 +39,11 @@ BUCKET_BOUNDS_MS = (
     5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 1500,
     2000, 3000, 5000, 7500, 10000, 15000, 30000,
 )  # fmt: skip
-KEEP = timedelta(days=31)
+#: Owner 2026-12-17: 60 days, the cards' longest window (was 31).
+KEEP = timedelta(days=60)
 TIMEOUT_SECONDS = 0.05
-#: The read is a super admin's card, never on a user's request; 30 days is
-#: 720 hashes in one round trip, too much for 50 ms on a busy Redis.
+#: The read is a super admin's card, never on a user's request; 60 days is
+#: 1440 hashes in one round trip, too much for 50 ms on a busy Redis.
 READ_TIMEOUT_SECONDS = 2.0
 PAUSE_SECONDS = 60
 LOG_EVERY_SECONDS = 60

@@ -36,13 +36,16 @@ class Window:
     buckets: int
 
 
-#: Ruling 5A.
+#: Ruling 5A; 60d added by the owner 2026-12-17.
 WINDOWS = {
     "24h": Window("hour", timedelta(hours=1), 24),
     "7d": Window("hour", timedelta(hours=1), 168),
     "30d": Window("day", timedelta(days=1), 30),
+    "60d": Window("day", timedelta(days=1), 60),
 }
+#: The chart's default; the cards' is CARDS_DEFAULT_WINDOW (owner 2026-12-17).
 DEFAULT_WINDOW = "24h"
+CARDS_DEFAULT_WINDOW = "60d"
 
 
 @dataclass(frozen=True)

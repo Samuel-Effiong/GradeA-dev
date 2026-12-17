@@ -2141,8 +2141,8 @@ class QueuePressureQuerySerializer(serializers.Serializer):
         allow_blank=True,
         error_messages={"invalid_choice": WINDOW_CHOICES_TEXT},
         help_text="24h (default): the 24 UTC hours ending with this one. 7d: "
-        "the 168 UTC hours ending with this one. 30d: the 30 UTC days ending "
-        "today.",
+        "the 168 UTC hours ending with this one. 30d and 60d: the 30 or 60 "
+        "UTC days ending today.",
     )
     feature = serializers.ChoiceField(
         choices=list(task_timing.FEATURES),
@@ -2166,7 +2166,18 @@ class QueuePressureQuerySerializer(serializers.Serializer):
 
 class TimingCardsQuerySerializer(QueuePressureQuerySerializer):
     """The query of GET beta-chart/timing-cards/: the chart's window and
-    feature values."""
+    feature values; its window defaults to 60d (owner 2026-12-17)."""
+
+    window = serializers.ChoiceField(
+        choices=list(task_timing.WINDOWS),
+        required=False,
+        default=task_timing.CARDS_DEFAULT_WINDOW,
+        allow_blank=True,  # see QueuePressureQuerySerializer.window
+        error_messages={"invalid_choice": WINDOW_CHOICES_TEXT},
+        help_text="60d (default) or 30d: the 60 or 30 UTC days ending today. "
+        "24h: the 24 UTC hours ending with this one. 7d: the 168 UTC hours "
+        "ending with this one.",
+    )
 
     feature = serializers.ChoiceField(
         choices=list(task_timing.FEATURES),

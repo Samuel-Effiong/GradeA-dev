@@ -32,7 +32,7 @@ from AutoGrader import response_times
 from students.models import BackgroundProcessingTask
 
 from . import task_timing
-from .task_timing import DEFAULT_WINDOW, FEATURES
+from .task_timing import CARDS_DEFAULT_WINDOW, FEATURES
 
 GRADING_TYPES = [str(value) for value in FEATURES["grading"].types]
 #: FAILURE codes that are a refusal for credits, not the AI failing.
@@ -108,7 +108,7 @@ def _times(p50, p95, count):
     return {"p50_seconds": _seconds(p50), "p95_seconds": _seconds(p95), "count": count}
 
 
-def cards(window=DEFAULT_WINDOW, feature=None, now=None):
+def cards(window=CARDS_DEFAULT_WINDOW, feature=None, now=None):
     """The endpoint's body."""
     now = now or timezone.now()
     params = task_timing.params(window, now, feature)
