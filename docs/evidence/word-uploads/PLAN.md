@@ -90,7 +90,17 @@ There is no separate "late upload" route. In this code "late door" means the kep
   - Waiting polls every 0.25 s with `time.sleep`, which gevent patches, so a waiting conversion never blocks the worker's other 199 greenlets.
 - **Waits:**
   - Web: at most 20 s for a slot, then today's system failure. Not the user's fault, and the sync request stays under gunicorn's 100 s.
-  - Worker: at most 120 s, then the task's existing retry with countdown.
+  - Worker: at most 120 s, then a retry with countdown (below).
+- **Queueing in the worker: 200 greenlets vs 2 slots.** The staging and beta worker runs Railway's custom start command, `celery ... --pool=gevent --concurrency=200 --prefetch-multiplier=1`, not `scripts/start-worker.sh`. So up to 200 upload tasks can be running in the one worker process at once, and only 2 of them convert.
+  - **What waits:** a task that reaches conversion without a slot sleeps in its greenlet, polling every 0.25 s. That costs no CPU and doesn't block the other greenlets. It holds only the file's bytes (≤ 10 MB) and no DB connection: the slot is taken before any DB or AI work for that file, and the conversion holds no transaction.
+  - **Order:** whoever polls first after a slot frees gets it. Order isn't guaranteed (flock isn't FIFO), but every waiter gets a turn within the wait.
+  - **Example:** a 30-file Word batch is 30 tasks. 2 convert at a time at about 4 s each, so the last starts after about 60 s, inside the 120 s wait. Bigger bursts (several teachers at once) hit the 120 s wait and retry.
+  - **Retries:**
+    - A wait-for-a-slot retry is not a failure. It must not use the task's `max_retries=3` (`assignments/tasks.py:1248`), which is for real failures.
+    - It is counted on its own (a task header counter, `self.retry(countdown=30-60 s jittered, max_retries=None)` with our own cap of 20 waits, about 40 min). Only past that cap does the item fail as today's system failure: uncharged, hold released.
+    - The task's soft time limit (2700 s answers, 1800 s assignment) restarts on each retry, so the waits don't eat it.
+  - **Other work goes on:** grading and other tasks in the same worker aren't held up, because waiting greenlets yield. Only Word conversions queue.
+  - **Measured at build:** the 30-file batch end to end (§9), recording the longest wait.
 - **gevent + subprocess:** the worker runs with `--pool=gevent`, which patches `subprocess`. `subprocess.run(..., timeout=...)` waits cooperatively, so the hub stays free while LibreOffice runs.
 - **Timeouts:** `WORD_CONVERT_TIMEOUT_SECONDS`, default 60. On expiry the whole process group is killed with SIGKILL (`start_new_session=True`, then `os.killpg`), the temp dir is removed, and the result is `FILE_UNREADABLE`.
 - **Memory headroom:** measured peak **about 240 MB per conversion** (190 MB inside the sandbox). So web takes at most +240 MB per container, and the worker at most +480 MB, on top of today's use.
@@ -121,12 +131,21 @@ There is no separate "late upload" route. In this code "late door" means the kep
    - `PR_SET_NO_NEW_PRIVS` is set first, as Landlock requires.
 2. **Private network namespace (second layer, where allowed).** The wrapper also tries `os.unshare(CLONE_NEWUSER | CLONE_NEWNET)` with a one-to-one uid map. Inside, there is no network at all: no TCP, no **UDP or DNS** (Landlock does not cover UDP). Measured here: works, and conversion still succeeds. Railway may forbid unprivileged user namespaces. Then this layer is skipped, logged once, and Landlock still stands.
 3. **Scrubbed environment.** soffice gets only `PATH`, `HOME=<workdir>`, `TMPDIR=<workdir>`, `LANG`. No secret is in its own environ.
-4. **Non-dumpable app processes (fallback layer, cheap).** gunicorn (master, via a `gunicorn.conf.py` `on_starting` hook; workers inherit it on fork) and the celery worker (at `AutoGrader/celery.py` import) call `prctl(PR_SET_DUMPABLE, 0)`.
+4. **Non-dumpable app processes (fallback layer, cheap).** This is set **in-process**, from code our processes import, never from start scripts. Railway's web and worker services use custom start commands (the worker doesn't use `scripts/start-worker.sh`), so a script change wouldn't reach them.
+   - One helper, `AutoGrader/process_hardening.py: make_non_dumpable()`, calls `prctl(PR_SET_DUMPABLE, 0)` through ctypes. It is idempotent, Linux only, and a no-op elsewhere.
+   - **Worker:** called at import of `AutoGrader/celery.py`, which every `celery -A AutoGrader ...` command imports whatever its flags. With `--pool=gevent` there is one process, so that covers all 200 greenlets.
+   - **Prefork workers** (local `start-worker.sh`): also hooked on the `worker_process_init` signal in `AutoGrader/celery_signals.py`. Forked children inherit the flag anyway; the hook is a belt for a pool that execs.
+   - **Beat:** covered by the same `celery.py` import.
+   - **gunicorn workers:** called in `AutoGrader/wsgi.py`, which every gunicorn worker imports, whatever the command line.
+   - **gunicorn master:** it doesn't import `wsgi.py` (no `--preload`), so a `gunicorn.conf.py` at the repo root has an `on_starting` hook (and `post_fork`, as a belt). gunicorn reads `./gunicorn.conf.py` from the working directory (`/app`) by default, with or without a custom command, unless the command passes `-c` elsewhere. There is no such file today.
+   - **Check at start-up:** each process logs `prctl(PR_GET_DUMPABLE)` once (0 expected) with the sandbox line. A test checks the helper sets it, and that `celery.py` and `wsgi.py` call it.
+   - **Trade-off:** a non-dumpable process writes no core dumps and can't be attached to by same-user debuggers (py-spy, gdb). We use neither in production.
    - Measured: a same-uid process can read another's `/proc/<pid>/environ` (it is readable today). After `PR_SET_DUMPABLE=0` the `/proc/<pid>` files belong to root and the read is **denied**.
    - An exec'd child is dumpable again (measured). That is fine for soffice, but it means children such as `pdftoppm` that inherit the full environment stay readable. Landlock (1) is what covers those.
 5. **PID 1.**
    - The web `CMD` becomes `... ; exec gunicorn ...`. Today a `/bin/sh` stays as PID 1 holding every secret in a dumpable environ.
-   - The worker's Railway custom start command is plain `celery ...`. At build, log PID 1's command line once on beta to confirm no shell is left.
+   - The worker's Railway custom start command is plain `celery ...`. Whether Railway wraps it in a shell isn't in our hands. In-process `prctl` can't reach a wrapping shell, and that shell would hold every secret.
+   - So the start-up line also logs PID 1's `/proc/1/comm` (a name, no secrets), checked once on beta. If it is a shell, Railway's start command becomes `exec celery ...` (an owner change in the dashboard). Either way Landlock (1) already stops soffice from reading PID 1's environ.
 6. **Code not writable by the app user.** Today the Dockerfile does `COPY --chown=appuser` and `chown appuser /app`, so anything running as `appuser` could edit our Python code, and gunicorn reloads it on its `--max-requests` restarts.
    - Change: code owned by root and read-only. Only the directories that need writes (the `collectstatic` target and the media folder, to be confirmed at build) stay owned by `appuser`.
    - Landlock already denies `/app` to soffice; this covers the fallback.
