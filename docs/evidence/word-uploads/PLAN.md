@@ -72,7 +72,7 @@ There is no separate "late upload" route. In this code "late door" means the kep
 - **Runtime stage:** `COPY --from=build /opt/libreoffice26.8 /opt/libreoffice26.8`, owned by root and read-only.
   - The system libraries it needs (cairo, cups, dbus, nss, X11 client libs, fontconfig, freetype) are mostly in the image already through Playwright's Chromium `--with-deps`. Any missing ones are added to the runtime `apt-get install` line.
   - A build step runs `ldd /opt/libreoffice26.8/program/soffice.bin | grep "not found"` and fails the build if anything is missing, then `soffice --version` must print `26.8.3`.
-- **Pins:** `LO_VERSION`, `LO_SHA256` and `LO_KEY` are Dockerfile `ARG`s, so a bump is three lines (§11, CVE watch).
+- **Pins:** `LO_VERSION`, `LO_SHA256` and `LO_KEY` are Dockerfile `ARG`s, so a bump is three lines (§11, bump runbook).
 
 **Size and start.**
 
@@ -104,7 +104,7 @@ There is no separate "late upload" route. In this code "late door" means the kep
 - **gevent + subprocess:** the worker runs with `--pool=gevent`, which patches `subprocess`. `subprocess.run(..., timeout=...)` waits cooperatively, so the hub stays free while LibreOffice runs.
 - **Timeouts:** `WORD_CONVERT_TIMEOUT_SECONDS`, default 60. On expiry the whole process group is killed with SIGKILL (`start_new_session=True`, then `os.killpg`), the temp dir is removed, and the result is `FILE_UNREADABLE`.
 - **Memory headroom:** measured peak **about 240 MB per conversion** (190 MB inside the sandbox). So web takes at most +240 MB per container, and the worker at most +480 MB, on top of today's use.
-  - Railway's memory limits for the web and worker services are not in the repo. The owner should check them in the dashboard before switch-on (new Q1).
+  - Railway has over 20 GB of memory spare (owner, 2026-12-17), so the defaults stay **web 1 / worker 2**, with no dashboard step.
   - Raise the slots only after the batch measurement in §9.
 
 **Where it runs.**
@@ -165,7 +165,8 @@ There is no separate "late upload" route. In this code "late door" means the kep
   - Without the network namespace it could still send UDP/DNS packets, but the only data it holds is the file it was given.
 - **If Landlock is not available** (old kernel, or blocked by the platform's seccomp): only layers 3–7 remain.
   - The code would run as `appuser` with read access to whatever `appuser` can read: other conversions' and page renders' temp files, and the environ of dumpable children such as `pdftoppm`, which hold our secrets. It would also have open network.
-  - That is a real exposure. New Q2 asks whether to refuse Word uploads (fail closed) in that case.
+  - That is a real exposure, so the owner ruled **fail closed** (2026-12-17). Without Landlock, Word files get today's refusal, as if `WORD_UPLOADS_ENABLED` were off, plus one alert log line (`word sandbox unavailable: Word uploads refused`, no secrets). PDF and image uploads are unaffected.
+  - This is fixed behavior with no setting to turn it off. Tests mock the probe.
 - **Start-up check:** the first conversion in each process probes the Landlock ABI (and the namespace). It logs one line, `word sandbox: landlock abi=N netns=yes|no`, with no secrets. The result is cached.
 
 **Settings (env):**
@@ -173,7 +174,6 @@ There is no separate "late upload" route. In this code "late door" means the kep
 - `WORD_UPLOADS_ENABLED` (default True)
 - `WORD_CONVERT_SLOTS` (web 1 / worker 2)
 - `WORD_CONVERT_TIMEOUT_SECONDS` (60)
-- `WORD_CONVERT_REQUIRE_SANDBOX` (per new Q2)
 
 No secrets are needed.
 
@@ -241,7 +241,7 @@ The checks, in order. All of them run before any byte reaches LibreOffice.
 | over 300 pages after conversion | `FILE_TOO_LARGE` (pages), today's PDF mapping | 413 | user |
 | empty document (no text, no pictures), so a blank 1-page PDF | `SUBMISSION_EMPTY` for answers / `FILE_UNREADABLE` for an assignment, as an empty PDF today | as today | user |
 | no free conversion slot in time | **not** the user's fault: raised as today's transient infrastructure error, so the task's existing retry policy applies (`assignments/tests_upload_task_retry_policy.py`); a sync route answers with today's system failure | as today | system |
-| sandbox unavailable and `WORD_CONVERT_REQUIRE_SANDBOX` on (new Q2, option A) | today's refusal, as if `WORD_UPLOADS_ENABLED` were off: `FILE_TYPE_UNSUPPORTED` with today's list | 415 | user-facing, plus one alert log line |
+| sandbox (Landlock) unavailable: fail closed (owner, 2026-12-17) | today's refusal, as if `WORD_UPLOADS_ENABLED` were off: `FILE_TYPE_UNSUPPORTED` with today's list | 415 | user-facing, plus one alert log line |
 
 No new reason code (BE-A-06 shared contract). The only catalogue change is the `accepted_types` default (ruling 4), which the frontend gets in the note. `detected_type` stays today's `_declared_type`, so `INTRO.doc` reads "INTRO.doc is a doc file, which isn't supported. Accepted types: PDF, Word (.docx), JPEG, PNG, GIF, WebP."
 
@@ -267,7 +267,7 @@ No new reason code (BE-A-06 shared contract). The only catalogue change is the `
 
 - Advisories from 2023–2025 (CVE-2023-2255 remote iframe load, CVE-2023-6185/6186, CVE-2024-3044 graphic-click script, CVE-2024-6472 signed macros, CVE-2024-12425/12426 file write and env leak, CVE-2025-1080 macro URL) are all fixed upstream and backported to bookworm.
 - About 60 advisories in 2026 are fixed upstream in 26.2.7 / 26.8.2. The Debian tracker still lists about 41 as **vulnerable in bookworm**, and only trixie-security (26.8.3.x) is current. Among them: import-side memory bugs, macro-event bypass, file write on DOCX export, local file read and SSRF.
-- **So:** do not use bookworm's or bookworm-backports' build. Pin the upstream 26.8.x (§4.1) and bump it on every LibreOffice security release (§11, CVE watch).
+- **So:** do not use bookworm's or bookworm-backports' build. Pin the upstream 26.8.x (§4.1) and bump it on every LibreOffice security release (§11, bump runbook).
 - Landlock (unprivileged sandboxing, Linux 5.13+; TCP rules 6.7+): https://docs.kernel.org/userspace-api/landlock.html
 
 Sources:
@@ -350,7 +350,7 @@ Tests go in new modules `AutoGrader/tests_word_files.py` and `assignments/tests_
 7a. Slots: with all slots held, a web conversion gives today's system failure after the wait, and a worker conversion retries. A killed holder frees its slot.
 7b. Sandbox (needs Linux with Landlock; skipped otherwise):
    - the wrapper denies reading a file outside its allow-list, writing outside the work dir, a TCP connect, and reading a sibling process's environ
-   - with `WORD_CONVERT_REQUIRE_SANDBOX` on and Landlock forced unavailable (mocked), Word is refused per new Q2
+   - with Landlock forced unavailable (mocked), Word gets today's refusal with today's list and one alert log line, and a PDF upload in the same state still works (fail closed)
 7c. The environment soffice gets has only the four allowed names.
 8. Kill switch: `WORD_UPLOADS_ENABLED=False` gives today's refusal **and today's list** in the text.
 9. Logging: on every failure above, no log record contains the file name or text.
@@ -381,25 +381,19 @@ Tests go in new modules `AutoGrader/tests_word_files.py` and `assignments/tests_
 
 - **Feature flag:** `WORD_UPLOADS_ENABLED`, default **on** (owner 4A). It is a kill switch for a new LibreOffice CVE, flipped without a deploy. When it is off, Word files get today's refusal and the list drops "Word (.docx)".
 - **Order:**
-  1. Owner: check web and worker memory limits on Railway (new Q1).
-  2. Push to beta.
-  3. On beta, read the start-up sandbox line (Landlock ABI, netns) and do one real conversion with a test teacher.
-  4. Staging, then main on the owner's OK.
+  1. Push to beta.
+  2. On beta, read the start-up sandbox line (Landlock ABI, netns, dumpable, PID 1) and do one real conversion with a test teacher. If Landlock is missing, Word stays refused (fail closed) and we report it.
+  3. Staging, then main on the owner's OK.
 - **No migration. No new Railway service, no new secrets.**
-- **CVE watch (how we learn of and ship LibreOffice security fixes):**
-  - **Learn:**
-    - TDF's security advisories page (https://www.libreoffice.org/about-us/security/advisories/) and its announce list. The owner, or whoever runs ops, subscribes to the list. Each advisory names the fixed versions.
-    - A check of the page at every beta batch push, done by the SM as part of the batch.
-    - Optional automation (new Q3): a weekly scheduled check that compares our pinned `LO_VERSION` with TDF's latest 26.8.x and with the advisories, and raises an alert.
-  - **Ship**, using a runbook `docs/ops/libreoffice.md` written in this task:
+- **LibreOffice security updates (owner, 2026-12-17): no CVE watch.** No announce-list subscription, no per-batch check and no scheduled workflow.
+  - The task still writes a short bump runbook, `docs/ops/libreoffice.md`, as reference only:
     1. Take the new 26.8.x from the archive URL.
     2. Verify the signature against the pinned key.
     3. Update `LO_VERSION`/`LO_SHA256`.
     4. Run the Word test labels plus the real-LibreOffice integration test in the built image.
     5. One commit, then the owner's OK to push.
-    - About an hour of work, no code change.
-  - **If a critical fix isn't out yet:** set `WORD_UPLOADS_ENABLED=false` until it is.
-  - **Why not apt or Dependabot:** neither watches a tarball pinned by hand.
+  - The kill switch `WORD_UPLOADS_ENABLED=false` stays, to turn Word uploads off without a deploy.
+  - In plain words: the pinned version is updated only when someone decides to. A LibreOffice fix released later reaches us only by that decision. Until then the sandbox (§4.1) is what limits a crafted file.
 - **Frontend note** (`docs/evidence/word-uploads/FRONTEND_NOTE.md`):
   - Add `.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document` to the file pickers on all three entry points and the quote.
   - Word files take a few seconds longer to process.
@@ -455,17 +449,10 @@ Tests go in new modules `AutoGrader/tests_word_files.py` and `assignments/tests_
 5. The door's figure for Word: **A**, Word's saved `<Pages>`, advisory.
 6. The file-name log line: **A**, dropped in this change.
 
-### New questions raised by 1B
+### Answered (owner, 2026-12-17), the questions raised by 1B
 
-1. **Memory headroom.** One conversion peaks at about 240 MB (190 MB sandboxed). The planned caps are 1 at a time per web container and 2 per worker container, so at most +240 MB (web) and +480 MB (worker). Railway's memory limits for the web and worker services aren't in the repo.
-   - **A.** You read the two limits from the Railway dashboard before switch-on, and we keep the 1/2 defaults if there is at least 1 GB free on each.
-   - **B.** Start with 1 slot on both and raise after the beta measurement.
-   - The spec is silent. **Recommend A.**
-2. **If the sandbox isn't available on Railway** (Landlock missing or blocked; checked by the start-up log line on beta).
-   - **A.** Fail closed: Word files get today's refusal as if `WORD_UPLOADS_ENABLED` were off, plus one alert log line. PDF and image uploads are unaffected.
-   - **B.** Convert anyway with only the fallback layers: scrubbed env, non-dumpable app processes, read-only code. A crafted file exploiting an unpatched bug could then read temp files and some processes' secrets and reach the network.
-   - BE 5.1 / 5.2 (compliance, tenancy) apply. **Recommend A.**
-3. **CVE watch.**
-   - **A.** Manual: you (or ops) subscribe to TDF's announce list, the SM checks the advisories page at every beta batch, and bumps follow the runbook.
-   - **B.** A also a weekly automatic check that compares our pinned version with TDF's latest 26.8.x and alerts. It needs a scheduled job somewhere with network access, e.g. a GitHub scheduled workflow on the copy repo.
-   - The spec is silent. **Recommend B** (A alone depends on someone remembering).
+1. Memory headroom: Railway has over 20 GB spare, so the defaults stay **web 1 / worker 2** with no dashboard step (§4.1).
+2. Sandbox not available: **A, fail closed**. Without Landlock, Word gets today's refusal plus an alert line; PDF and images are unaffected (§4.1, §6).
+3. CVE watch: **none**. No announce-list subscription, no per-batch check, no scheduled workflow. The bump runbook `docs/ops/libreoffice.md` is kept as reference only, and so is the kill switch (§11).
+
+No open questions.
