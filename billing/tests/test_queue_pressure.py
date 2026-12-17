@@ -334,7 +334,7 @@ class QueuePressureTests(APITestCase):
         self.task(at(10, 5), at(10, 10), at(10, 20))
         few = count()
         for minute in range(0, 50, 5):
-            self.task(at(9, minute), at(9, minute + 2), at(9, minute + 30))
+            self.task(at(9, minute), at(9, minute + 2), at(10, minute))
             self.task(at(11, minute), status=S.PENDING)
         self.assertEqual(count(), few)
 

@@ -12,7 +12,7 @@ from rest_framework import serializers
 from AutoGrader.error_messages import describe_user_error
 from users.models import CustomUser, UserTypes
 
-from . import acquisition_growth, cancel_charge, feature_adoption
+from . import acquisition_growth, cancel_charge, feature_adoption, queue_pressure
 from .credit_units import display_credits
 from .license_service import LicenseRequestError, LicenseSubscriptionService
 from .models import (
@@ -2116,6 +2116,89 @@ class CreditUsageResponseSerializer(serializers.Serializer):
     previous_end_date = serializers.DateField()
     series = CreditUsageDaySerializer(many=True)
     totals = CreditUsageTotalsSerializer()
+
+
+# --- AI Processing Load & Queue Pressure (owner GO 2026-12-17;
+# billing/queue_pressure.py) ---
+
+WINDOW_CHOICES_TEXT = f"must be one of {', '.join(queue_pressure.WINDOWS)}."
+FEATURE_CHOICES_TEXT = f"must be one of {', '.join(queue_pressure.FEATURES)}."
+#: What the renderer shows as `message` (it puts the field label first).
+WINDOW_MESSAGE = f"Window: {WINDOW_CHOICES_TEXT}"
+FEATURE_MESSAGE = f"Feature: {FEATURE_CHOICES_TEXT}"
+
+
+class QueuePressureQuerySerializer(serializers.Serializer):
+    """The query of GET beta-chart/queue-pressure/."""
+
+    window = serializers.ChoiceField(
+        choices=list(queue_pressure.WINDOWS),
+        required=False,
+        default=queue_pressure.DEFAULT_WINDOW,
+        # Blank allowed only so that "window=" reaches validate_window and is
+        # refused like any other value, not read as the default.
+        allow_blank=True,
+        error_messages={"invalid_choice": WINDOW_CHOICES_TEXT},
+        help_text="24h (default): the 24 UTC hours ending with this one. 7d: "
+        "the 168 UTC hours ending with this one. 30d: the 30 UTC days ending "
+        "today.",
+    )
+    feature = serializers.ChoiceField(
+        choices=list(queue_pressure.FEATURES),
+        required=False,
+        allow_blank=True,
+        error_messages={"invalid_choice": FEATURE_CHOICES_TEXT},
+        help_text="Count only this feature's tasks (a key of `features`). "
+        "Leave it out for every AI task.",
+    )
+
+    def validate_window(self, value):
+        if value not in queue_pressure.WINDOWS:
+            raise serializers.ValidationError(WINDOW_CHOICES_TEXT)
+        return value
+
+    def validate_feature(self, value):
+        if value not in queue_pressure.FEATURES:
+            raise serializers.ValidationError(FEATURE_CHOICES_TEXT)
+        return value
+
+
+class QueuePressurePointSerializer(serializers.Serializer):
+    start = serializers.DateTimeField(help_text="The bucket's start (UTC).")
+    peak_queued = serializers.IntegerField(
+        help_text="The most tasks waiting at the same moment in this bucket."
+    )
+    peak_processing = serializers.IntegerField(
+        help_text="The most tasks running at the same moment in this bucket."
+    )
+
+
+class QueuePressureFiltersSerializer(serializers.Serializer):
+    feature = serializers.CharField(allow_null=True)
+
+
+class QueuePressureFeatureSerializer(serializers.Serializer):
+    key = serializers.CharField(help_text="The value for `feature`.")
+    label = serializers.CharField()
+
+
+class QueuePressureResponseSerializer(serializers.Serializer):
+    window = serializers.CharField()
+    bucket = serializers.ChoiceField(choices=["hour", "day"])
+    start = serializers.DateTimeField(help_text="The first bucket's start (UTC).")
+    end = serializers.DateTimeField(
+        help_text="The end of the last bucket, the current hour or day (UTC)."
+    )
+    as_of = serializers.DateTimeField(help_text="When the numbers were taken.")
+    filters = QueuePressureFiltersSerializer()
+    currently_processing = serializers.IntegerField(
+        help_text="Tasks running now (stale ones left out)."
+    )
+    currently_queued = serializers.IntegerField(
+        help_text="Tasks waiting now (stale ones left out)."
+    )
+    series = QueuePressurePointSerializer(many=True)
+    features = QueuePressureFeatureSerializer(many=True)
 
 
 class PeakUsageHourSerializer(serializers.Serializer):

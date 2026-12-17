@@ -48,6 +48,7 @@ from . import credit_usage_chart as usage_numbers
 from . import feature_adoption as adoption_numbers
 from . import intent_signals as signal_rules
 from . import lead_filters
+from . import queue_pressure as queue_numbers
 from .credit_units import AVERAGE_PLACES, display_credits
 from .imports import stripe
 from .job_ref import ai_job_schema, with_ai_job_id
@@ -69,8 +70,12 @@ from .models import (
 from .plan_policy import self_service_plans
 from .refusals import PERMANENT_AI_REFUSALS, log_refusal, refusal_response
 from .serializers import (
+    FEATURE_CHOICES_TEXT,
+    FEATURE_MESSAGE,
     RANGE_CHOICES_TEXT,
     RANGE_MESSAGE,
+    WINDOW_CHOICES_TEXT,
+    WINDOW_MESSAGE,
     AcquisitionGrowthQuerySerializer,
     AcquisitionGrowthResponseSerializer,
     BetaCohortStatsSerializer,
@@ -102,6 +107,8 @@ from .serializers import (
     OverageStatusSerializer,
     PeakUsageHourSerializer,
     PlanChangeResultSerializer,
+    QueuePressureQuerySerializer,
+    QueuePressureResponseSerializer,
     SelectIndividualPlanSerializer,
     SubscriptionPlanSerializer,
     UsageQuintileResponseSerializer,
@@ -1874,6 +1881,54 @@ CREDIT_USAGE_EXAMPLE = {
 }
 
 
+QUEUE_PRESSURE_DESCRIPTION = """\
+AI Processing Load & Queue Pressure (owner, 2026-12-17): how many AI tasks
+(grading, uploads, feedback, summaries, lesson creation) are running and
+waiting right now, and for each UTC hour or day of the window the most that
+were running and waiting at the same moment (the peak, not a snapshot).
+
+**window**: `24h` (default) is the 24 UTC hours ending with the current one,
+`7d` the 168 hours ending with the current one, `30d` the 30 UTC days ending
+today. Oldest first, every bucket present (0 when none); the last bucket is
+still running. Any other value is a 400.
+
+**feature**: optional; one of the keys in `features` counts that feature's
+tasks only. Any other value is a 400.
+
+**Waiting** (queued): from the moment a task was made until it started (or
+ended without starting). A task retried by hand waits from its retry; once it
+has started, that wait is no longer counted. **Running** (processing): from
+its start until it ended.
+
+A task waiting more than 24 hours, or running more than 2 hours, is stale: it
+stops counting at that point, in the series and in the header numbers. A task
+that ended with no end time recorded ends when it was last written.
+
+`currently_processing` and `currently_queued` are the tasks running and
+waiting at `as_of`.
+"""
+
+QUEUE_PRESSURE_EXAMPLE = {
+    "window": "24h",
+    "bucket": "hour",
+    "start": "2026-12-16T13:00:00Z",
+    "end": "2026-12-17T13:00:00Z",
+    "as_of": "2026-12-17T12:30:00Z",
+    "filters": {"feature": None},
+    "currently_processing": 3,
+    "currently_queued": 12,
+    "series": [
+        {"start": "2026-12-16T13:00:00Z", "peak_queued": 4, "peak_processing": 2},
+        {"start": "2026-12-16T14:00:00Z", "peak_queued": 0, "peak_processing": 0},
+        {"start": "2026-12-17T12:00:00Z", "peak_queued": 15, "peak_processing": 3},
+    ],
+    "features": [
+        {"key": key, "label": feature.label}
+        for key, feature in queue_numbers.FEATURES.items()
+    ],
+}
+
+
 FEATURE_ADOPTION_DESCRIPTION = """\
 Feature adoption over a window of UTC days, for ALL teachers on the platform
 (school admins, super admins and students are left out). Default window: the
@@ -2598,6 +2653,65 @@ class BetaAnaylicChartViewSet(viewsets.ReadOnlyModelViewSet):
         query.is_valid(raise_exception=True)
         body = usage_numbers.usage(query.validated_data["range"])
         return Response(CreditUsageResponseSerializer(body).data)
+
+    @extend_schema(
+        tags=["Beta Analytics Charts"],
+        summary="AI processing load & queue pressure",
+        description=QUEUE_PRESSURE_DESCRIPTION,
+        parameters=[QueuePressureQuerySerializer],
+        responses={
+            200: OpenApiResponse(
+                response=QueuePressureResponseSerializer,
+                examples=[
+                    OpenApiExample(
+                        "Last 24 hours (series shortened)",
+                        value=QUEUE_PRESSURE_EXAMPLE,
+                        response_only=True,
+                    )
+                ],
+            ),
+            400: OpenApiResponse(
+                description="A window or feature that isn't one of its values.",
+                examples=[
+                    OpenApiExample(
+                        "Unknown window",
+                        value={
+                            "success": False,
+                            "message": WINDOW_MESSAGE,
+                            "error": {
+                                "field_errors": {"window": [WINDOW_CHOICES_TEXT]}
+                            },
+                        },
+                        response_only=True,
+                    ),
+                    OpenApiExample(
+                        "Unknown feature",
+                        value={
+                            "success": False,
+                            "message": FEATURE_MESSAGE,
+                            "error": {
+                                "field_errors": {"feature": [FEATURE_CHOICES_TEXT]}
+                            },
+                        },
+                        response_only=True,
+                    ),
+                ],
+            ),
+        },
+    )
+    @action(
+        detail=False,
+        methods=["GET"],
+        url_path="queue-pressure",
+        url_name="queue-pressure",
+    )
+    def queue_pressure(self, request, *args, **kwargs):
+        query = QueuePressureQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        body = queue_numbers.pressure(
+            query.validated_data["window"], query.validated_data.get("feature")
+        )
+        return Response(QueuePressureResponseSerializer(body).data)
 
 
 class BetaAnalyticViewSet(viewsets.ReadOnlyModelViewSet):
