@@ -37,3 +37,10 @@ ADMIN_MAY_NOT_EDIT = (
     "School admins can't edit library assignments. Ask a teacher in the "
     "department to edit it."
 )
+
+# Copy-in of an assignment with no questions yet (for example, still being
+# read). Owner-approved word for word, 2026-12-18 (B, through the SM).
+NOT_READY_TO_COPY = (
+    "This assignment isn't ready to copy yet. Wait until its questions are "
+    "ready, then try again."
+)

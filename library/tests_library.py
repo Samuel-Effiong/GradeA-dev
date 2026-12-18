@@ -110,7 +110,7 @@ class _Library(TestCase):
             assignment=self.a1, student=self.student, answers={"q1": CANARY}
         )
         self.course2 = make_course(self.t2, "Algebra 2")
-        self.a2 = make_assignment(self.course2, "Colleague's quiz")
+        self.a2 = make_assignment(self.course2, "Colleague's quiz", questions=QUESTIONS)
 
     # --- clients and routes -------------------------------------------------
 
@@ -256,10 +256,14 @@ class CopyInTests(_Library):
 
     def test_the_department_limit_applies(self):  # Q18, W15
         self.entry()
+        # Members add by copy-in; the admin's add (authoring on) is held to
+        # the same limit.
+        self.dept.library_admin_may_author = True
+        self.dept.save(update_fields=["library_admin_may_author"])
         with override_settings(LIBRARY_ENTRIES_PER_DEPARTMENT_LIMIT=1):
             result = body(self.copy_in(self.t2, [self.a2.pk]))["results"][0]
-            created = self.api(self.t1).post(
-                self.list_url(), self.new_entry_body(), format="json"
+            created = self.api(self.admin).post(
+                self.admin_list_url(), self.new_entry_body(), format="json"
             )
         self.assertEqual(result["reason_code"], "LIBRARY_LIMIT_REACHED")
         self.assertEqual(created.status_code, 409)

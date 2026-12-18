@@ -1041,6 +1041,15 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         retryable=False,
         params=frozenset({"limit"}),
     ),
+    # Copy-in of an assignment with no questions yet: that item fails, the
+    # rest of the batch goes on (owner B, 2026-12-18).
+    ReasonCode.ASSIGNMENT_NOT_READY_TO_COPY: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        library_wording.NOT_READY_TO_COPY,
+        "",
+        retryable=False,
+    ),
     # Upload quote (plan rev 3 section 3). Wording APPROVED by the owner,
     # 2026-11-20 (docs/evidence/upload-quotes/WORDING.md). None names a file.
     ReasonCode.QUOTE_NOT_READY: ReasonSpec(

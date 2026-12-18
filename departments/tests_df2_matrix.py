@@ -625,7 +625,9 @@ class ConcurrentCopyOutTests(TransactionTestCase):  # row 18
         dept = make_department(school, "Maths")
         add_member(dept, teacher)
         # Hashed, as every assignment the API creates is (the unique rule).
-        source = make_assignment(make_course(teacher), "Race quiz")
+        source = make_assignment(
+            make_course(teacher), "Race quiz", questions=lt.QUESTIONS
+        )
         source.raw_input_hash = "r" * 64
         source.save()
         unit = get_or_create_tag(teacher, TagType.UNIT, "Race")[0]

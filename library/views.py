@@ -1,7 +1,8 @@
 """D/F2 S7: the shared library API (plan §8, §9).
 
 Two prefixes, as F1 and the department tags use:
-- members (teachers): departments/{id}/library (list, add new),
+- members (teachers): departments/{id}/library (list; members add by
+  copy-in only, owner 2026-12-18),
   departments/{id}/library/copy-in, departments/{id}/library/{entry}
   (read, save, remove), and library/copy-out;
 - the school admin: school-admin/departments/{id}/library (list, add while
@@ -127,7 +128,7 @@ def _results(results):
     )
 
 
-class _ListAndAdd(DarkUntilDepartments, GenericAPIView):
+class _List(DarkUntilDepartments, GenericAPIView):
     serializer_class = LibraryEntryListSerializer
 
     def department(self, request, department_id):
@@ -147,24 +148,6 @@ class _ListAndAdd(DarkUntilDepartments, GenericAPIView):
         return Response(
             LibraryEntryListSerializer(rows, many=True, context=context).data
         )
-
-    def post(self, request, department_id):
-        department = self.department(request, department_id)
-        _check_tag_count(request)
-        body = LibraryEntryWriteSerializer(data=request.data)
-        body.is_valid(raise_exception=True)
-        fields = dict(body.validated_data)
-        title = fields.pop("title")
-        tag_ids = fields.pop("tag_ids", None)
-        entry = service.create_entry(
-            request.user,
-            department,
-            title=title,
-            fields=fields,
-            tag_ids=tag_ids,
-            request=request,
-        )
-        return _with_etag(entry, request.user, status.HTTP_201_CREATED)
 
 
 class _Entry(DarkUntilDepartments, APIView):
@@ -215,7 +198,7 @@ _DELETE_DOC: dict[str, Any] = {
 # --- members -------------------------------------------------------------------
 
 
-class MemberLibraryView(_ListAndAdd):
+class MemberLibraryView(_List):
     permission_classes = (IsTeacher,)
 
     def department(self, request, department_id):
@@ -226,29 +209,6 @@ class MemberLibraryView(_ListAndAdd):
     )
     def get(self, request, department_id):
         return super().get(request, department_id)
-
-    @extend_schema(
-        tags=[MEMBER_TAG],
-        summary="Add a new library assignment (member)",
-        description="A new entry from the given content, for members who may "
-        "edit. A title the library already holds with the same content gets "
-        '"(copy)". `tag_ids` (optional) sets its tags: the department\'s own '
-        "Subject, Unit and Lesson tags, up to 50 (TOO_MANY_TAGS); a Lesson tag "
-        "must point at a published lesson of the department; any other id is "
-        "404. No credits.",
-        request=LibraryEntryWriteSerializer,
-        responses={
-            201: LibraryEntrySerializer,
-            400: OpenApiResponse(
-                ERROR_BODY, description="A field is not valid, or TOO_MANY_TAGS."
-            ),
-            403: FORBIDDEN,
-            404: NOT_FOUND,
-            409: OpenApiResponse(ERROR_BODY, description="LIBRARY_LIMIT_REACHED"),
-        },
-    )
-    def post(self, request, department_id):
-        return super().post(request, department_id)
 
 
 class MemberEntryView(_Entry):
@@ -275,7 +235,11 @@ class MemberEntryView(_Entry):
         "Subject, Unit and Lesson tags, up to 50 (TOO_MANY_TAGS). A Lesson "
         "tag being added must point at a published lesson of the department; "
         "a tag already on the entry stays even if it is hidden now. Any other "
-        "id is 404. Members who may edit only.",
+        "id is 404. A save that sends questions, total_points, question_count "
+        "or assignment_type gets the checks of a course assignment save, with "
+        "its messages (400), on the stored values with the body laid over "
+        "them; a save of the title, instructions or tags alone is not checked. "
+        "Members who may edit only.",
         parameters=[IF_MATCH],
         request=LibraryEntryWriteSerializer,
         responses={
@@ -323,8 +287,10 @@ class CopyInView(DarkUntilDepartments, APIView):
         summary="Copy my assignments into the library (member)",
         description="Up to 50 of the teacher's own assignments, each copied "
         "on its own: an assignment the teacher cannot reach fails that item "
-        "as not found. Content only, never submissions or grades. Members "
-        "who may edit. No credits.",
+        "as not found; one with no questions yet (for example, still being "
+        "read) fails that item with ASSIGNMENT_NOT_READY_TO_COPY. The only way "
+        "members add to the library. Content only, never submissions or "
+        "grades. Members who may edit. No credits.",
         request=CopyInSerializer,
         responses={200: RESULTS, 400: ERROR_BODY, 403: FORBIDDEN, 404: NOT_FOUND},
     )
@@ -372,7 +338,7 @@ class CopyOutView(DarkUntilDepartments, APIView):
 # --- the school admin ------------------------------------------------------------
 
 
-class AdminLibraryView(_ListAndAdd):
+class AdminLibraryView(_List):
     permission_classes = (IsSchoolAdmin,)
 
     def department(self, request, department_id):
@@ -391,8 +357,15 @@ class AdminLibraryView(_ListAndAdd):
         summary="Add a new library assignment (school admin)",
         description="Only while the department lets the admin author "
         "(library_admin_may_author, off by default): otherwise 403 "
-        "LIBRARY_ADMIN_MAY_NOT_ADD. `tag_ids` (optional) sets its tags, as "
-        "for a member.",
+        "LIBRARY_ADMIN_MAY_NOT_ADD. The questions get the checks of a course "
+        "assignment save, with its messages (400): at least one question, "
+        "each well formed, no two with one number, total points and question "
+        "count above 0, and every question of the assignment's type unless "
+        "HYBRID. A title the library already holds with the same content gets "
+        '"(copy)". `tag_ids` (optional) sets its tags: the department\'s own '
+        "Subject, Unit and Lesson tags, up to 50 (TOO_MANY_TAGS); a Lesson tag "
+        "must point at a published lesson of the department; any other id is "
+        "404. Members add by copy-in. No credits.",
         request=LibraryEntryWriteSerializer,
         responses={
             201: LibraryEntrySerializer,
@@ -405,7 +378,22 @@ class AdminLibraryView(_ListAndAdd):
         },
     )
     def post(self, request, department_id):
-        return super().post(request, department_id)
+        department = self.department(request, department_id)
+        _check_tag_count(request)
+        body = LibraryEntryWriteSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        fields = dict(body.validated_data)
+        title = fields.pop("title")
+        tag_ids = fields.pop("tag_ids", None)
+        entry = service.create_entry(
+            request.user,
+            department,
+            title=title,
+            fields=fields,
+            tag_ids=tag_ids,
+            request=request,
+        )
+        return _with_etag(entry, request.user, status.HTTP_201_CREATED)
 
 
 class AdminEntryView(_Entry):

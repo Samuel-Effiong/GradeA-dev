@@ -30,6 +30,7 @@ from .models import (  # Rubric
     AssignmentGenerationRole,
     AssignmentGenerationSession,
     AssignmentStatus,
+    AssignmentTypes,
 )
 
 logger = logging.getLogger(__name__)
@@ -116,55 +117,22 @@ class QuestionSerializer(serializers.Serializer):
         return value
 
 
-class AssignmentSerializer(serializers.ModelSerializer):
-    questions = serializers.ListField(
+def question_list_field():
+    """An assignment's questions: each one a QuestionSerializer, at least
+    one."""
+    return serializers.ListField(
         child=QuestionSerializer(),
         min_length=1,
         required=True,
     )
-    submission_count = serializers.SerializerMethodField()
 
-    class Meta:
-        model = Assignment
-        fields = [
-            "id",
-            "course",
-            "title",
-            "instructions",
-            "total_points",
-            "question_count",
-            "assignment_type",
-            "status",
-            "created_at",
-            "due_date",
-            "auto_grade_on_due_date",
-            "teacher",
-            "submission_count",
-            "questions",
-            "raw_input",
-            "potential_issues",
-            "self_assessment",
-            "extraction_confidence",
-            "ai_generated",
-            "ai_raw_payload",
-            "ai_generated_at",
-            "extraction_started_at",
-            "extraction_completed_at",
-        ]
-        # teacher: no production path writes it, and this serializer is fed
-        # AI output, so a writable user FK was a way to point an assignment
-        # at any account (H-18).
-        read_only_fields = ["created_at", "id", "submission_count", "teacher"]
 
-        extra_kwargs = {
-            "title": {"required": False},
-            "ai_generated": {"write_only": True},
-            "ai_raw_payload": {"write_only": True},
-            "ai_generated_at": {"write_only": True},
-            "extraction_started_at": {"write_only": True},
-            "extraction_completed_at": {"write_only": True},
-            "raw_input": {"required": False},
-        }
+class QuestionChecksMixin:
+    """The question checks of an assignment save, in one place: total points
+    and question count above 0, no two questions with one number (H-158),
+    and every question of the assignment's type unless HYBRID. The course
+    save (AssignmentSerializer) and the shared library
+    (AssignmentQuestionChecks) both use these."""
 
     def validate_total_points(self, value: int | float) -> int | float:
         if value <= 0:
@@ -208,6 +176,66 @@ class AssignmentSerializer(serializers.ModelSerializer):
                         f"`{assignment_type}`. Question {i} has question_type `{q_type}`."
                     )
         return data
+
+
+class AssignmentQuestionChecks(QuestionChecksMixin, serializers.Serializer):
+    """The checks alone, on an assignment's question fields (the shared
+    library's add and save, owner 2026-12-18). Leave out a field that has no
+    value, as a course save that does not send it."""
+
+    questions = question_list_field()
+    total_points = serializers.IntegerField(required=False)
+    question_count = serializers.IntegerField(required=False)
+    assignment_type = serializers.ChoiceField(
+        choices=AssignmentTypes.choices, required=False
+    )
+
+
+class AssignmentSerializer(QuestionChecksMixin, serializers.ModelSerializer):
+    questions = question_list_field()
+    submission_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Assignment
+        fields = [
+            "id",
+            "course",
+            "title",
+            "instructions",
+            "total_points",
+            "question_count",
+            "assignment_type",
+            "status",
+            "created_at",
+            "due_date",
+            "auto_grade_on_due_date",
+            "teacher",
+            "submission_count",
+            "questions",
+            "raw_input",
+            "potential_issues",
+            "self_assessment",
+            "extraction_confidence",
+            "ai_generated",
+            "ai_raw_payload",
+            "ai_generated_at",
+            "extraction_started_at",
+            "extraction_completed_at",
+        ]
+        # teacher: no production path writes it, and this serializer is fed
+        # AI output, so a writable user FK was a way to point an assignment
+        # at any account (H-18).
+        read_only_fields = ["created_at", "id", "submission_count", "teacher"]
+
+        extra_kwargs = {
+            "title": {"required": False},
+            "ai_generated": {"write_only": True},
+            "ai_raw_payload": {"write_only": True},
+            "ai_generated_at": {"write_only": True},
+            "extraction_started_at": {"write_only": True},
+            "extraction_completed_at": {"write_only": True},
+            "raw_input": {"required": False},
+        }
 
     def create(self, validated_data):
         request = self.context.get("request")

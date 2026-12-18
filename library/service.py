@@ -24,6 +24,7 @@ from rest_framework.exceptions import ValidationError
 
 from assignments import copy as copying
 from assignments.models import Assignment, AssignmentStatus
+from assignments.serializers import AssignmentQuestionChecks
 from audit.emitter import emit
 from audit.enums import AuditAction
 from AutoGrader.reason_codes import CodedError
@@ -103,6 +104,22 @@ def require_member_edit(actor, department):
         if not access.is_live_member(actor, department):
             raise Http404(access.DEPARTMENT_NOT_FOUND)
         raise CodedError("DEPARTMENT_EDIT_RESTRICTED")
+
+
+#: The fields the question checks read (owner 2026-12-18, 1A/2A): a save
+#: that sends none of them is not checked.
+QUESTION_FIELDS = ("questions", "total_points", "question_count", "assignment_type")
+
+
+def check_questions(values):
+    """The course assignment save's question checks (one implementation,
+    assignments.serializers.QuestionChecksMixin) on `values`, a mapping of
+    QUESTION_FIELDS; a field with no value is left out, as a course save
+    that does not send it. Refuses with the assignment save's messages."""
+    data = {
+        name: values[name] for name in QUESTION_FIELDS if values.get(name) is not None
+    }
+    AssignmentQuestionChecks(data=data).is_valid(raise_exception=True)
 
 
 def require_admin_author(actor, department):
@@ -237,10 +254,12 @@ def _create(actor, department, *, title, content, tags, room_checked=False):
 
 
 def create_entry(actor, department, *, title, fields, tag_ids=None, request=None):
-    """A new entry from the given content (members who may edit; the admin
-    only while `library_admin_may_author` is on). `fields` holds content
-    field values; the hash is derived from `raw_input`. `tag_ids`: the
-    department's own tags to set (see _department_tags)."""
+    """A new entry from the given content: the school admin only, while
+    `library_admin_may_author` is on (members add by copy-in, owner
+    2026-12-18). The question checks run on `fields` after the rights.
+    `fields` holds content field values; the hash is derived from
+    `raw_input`. `tag_ids`: the department's own tags to set (see
+    _department_tags)."""
     ids = _parse_tag_ids(tag_ids) or []
     content = {
         name: fields.get(name)
@@ -249,10 +268,8 @@ def create_entry(actor, department, *, title, fields, tag_ids=None, request=None
     }
     content["raw_input_hash"] = _hash(content.get("raw_input"))
     with transaction.atomic():
-        if access.dept_access.admin_school_id(actor) is not None:
-            require_admin_author(actor, department)
-        else:
-            require_member_edit(actor, department)
+        require_admin_author(actor, department)
+        check_questions(content)
         with zero_credit_scope(ADD):
             # The department row (_check_room), then the tags, then the new
             # entry.
@@ -279,6 +296,9 @@ def create_entry(actor, department, *, title, fields, tag_ids=None, request=None
 
 def _copy_in_one(actor, department, source_id, request):
     source = copying.reachable_source(actor, source_id)  # row 26
+    if not source.questions:
+        # Owner B, 2026-12-18: nothing to share yet (still being read).
+        raise CodedError("ASSIGNMENT_NOT_READY_TO_COPY")
     with transaction.atomic():
         with zero_credit_scope(ADD):
             resolved = [
@@ -404,6 +424,15 @@ def update_entry(entry, actor, *, expected_version, fields, tag_ids=None, reques
             row = LibraryEntry.objects.select_for_update().get(pk=entry.pk)
             if row.version != expected_version:
                 raise _conflict(row)
+            if any(name in fields for name in QUESTION_FIELDS):
+                # A save is partial: check the stored values with the body
+                # laid over them.
+                check_questions(
+                    {
+                        name: fields[name] if name in fields else getattr(row, name)
+                        for name in QUESTION_FIELDS
+                    }
+                )
             changed = []
             for name in EDITABLE_FIELDS:
                 if name not in fields:
