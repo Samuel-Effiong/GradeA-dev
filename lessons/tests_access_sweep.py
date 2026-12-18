@@ -46,6 +46,10 @@ ALLOWED = {
     # (Q18) and the free "(copy)" title (W14). Neither returns an entry.
     ("library/service.py", "_check_room"): "library limit",
     ("library/service.py", "_free_title"): "unique title in the department",
+    # Library entry tags (2026-12-18): the department's own tags a save may
+    # set, inside a write whose caller is already checked. Reads Tag rows,
+    # never an entry or a lesson.
+    ("library/service.py", "_department_tags"): "the department's own tags",
 }
 
 QUERY_METHODS = {
