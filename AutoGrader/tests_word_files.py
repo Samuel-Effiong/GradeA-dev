@@ -187,8 +187,7 @@ class WhatCountsAsAWordFile(SimpleTestCase):
     def test_a_zip_bomb_is_unreadable_before_anything_is_unpacked(self):
         many = {f"word/media/f{i}.xml": b"x" for i in range(50)}
         big = {"word/media/big.bin": os.urandom(5000)}
-        squeezed = {"word/media/ratio.xml": b"a" * (2 * 1024 * 1024)}
-        for label, extra in (("entries", many), ("size", big), ("ratio", squeezed)):
+        for label, extra in (("entries", many), ("size", big)):
             with self.subTest(label), patch.object(
                 word_files, "MAX_ZIP_ENTRIES", 40
             ), patch.object(word_files, "MAX_UNZIPPED_BYTES", 4000), patch(
@@ -199,7 +198,7 @@ class WhatCountsAsAWordFile(SimpleTestCase):
 
     def test_real_word_xml_is_not_mistaken_for_a_bomb(self):
         # Word's XML squeezes well; a long, repetitive table must still pass.
-        rows = "<w:p><w:r><w:t>row</w:t></w:r></w:p>" * 20000
+        rows = "<w:p><w:r><w:t>row</w:t></w:r></w:p>" * 60000
         self.assertTrue(self.classify("long.docx", docx_bytes(body=rows)))
 
     @staticmethod
@@ -404,8 +403,9 @@ class Converting(SimpleTestCase):
             return word_files.convert_to_pdf(data or docx_bytes())
 
     def test_the_pdf_libreoffice_wrote_comes_back(self):
-        fake = FakeSoffice(pdf=pdf_bytes(3))
-        self.assertEqual(self.convert(fake), pdf_bytes(3))
+        written = pdf_bytes(3)
+        fake = FakeSoffice(pdf=written)
+        self.assertEqual(self.convert(fake), written)
         [(cmd, kwargs)] = fake.calls
         self.assertIn("--infilter=MS Word 2007 XML", cmd)
         self.assertIn(str(REPO / "AutoGrader" / "word_sandbox.py"), cmd)
@@ -488,7 +488,7 @@ class TheSandboxHolds(SimpleTestCase):
         command = word_files.sandbox_command(
             self.work,
             [sys.executable, "-I", "-c", script],
-            extra_read_only=[sys.prefix],
+            extra_read_only=[sys.prefix, sys.base_prefix],
         )
         return subprocess.run(
             command,

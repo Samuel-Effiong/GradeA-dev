@@ -579,7 +579,7 @@ class StudentSubmissionViewSet(
                     "answer": {
                         "type": "string",
                         "format": "binary",
-                        "description": "Answer file (PDF, JPEG, PNG, GIF, or WebP)",
+                        "description": "Answer file (PDF, Word .docx, JPEG, PNG, GIF or WebP)",
                     }
                 },
                 "required": ["answer"],
@@ -724,7 +724,7 @@ class StudentSubmissionViewSet(
                     "answer": {
                         "type": "string",
                         "format": "binary",
-                        "description": "Answer file (PDF, JPEG, PNG, GIF, WebP)",
+                        "description": "Answer file (PDF, Word .docx, JPEG, PNG, GIF or WebP)",
                     }
                 },
                 "required": ["answer"],

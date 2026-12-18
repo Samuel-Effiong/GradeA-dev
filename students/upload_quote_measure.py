@@ -54,6 +54,7 @@ from assignments.services import AssignmentProcessingService
 from assignments.upload_prompts import BATCH_UPLOAD_PROMPT
 from audit import metrics as audit_metrics
 from AutoGrader.reason_codes import reason_of
+from AutoGrader.word_files import WordConversionBusy
 from students import kept_files
 from students.models import UploadQuote, UploadQuoteFile
 from students.upload_quotes import restart_clock
@@ -262,6 +263,11 @@ def _work(row):
             uploaded, BATCH_UPLOAD_PROMPT
         )
         tokens = page_tokens_of(prepared)
+    except WordConversionBusy:
+        # No Word conversion slot came free: not the file's fault. The row
+        # goes back to STORED and the task tries again (students.tasks).
+        _give_up(row.pk, State.STORED)
+        raise
     except Exception as exc:  # noqa: BLE001 - any failure is "cannot say"
         reason = reason_of(exc)
         logger.info(

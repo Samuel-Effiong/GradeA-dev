@@ -64,7 +64,19 @@ ENVELOPE_KEYS = (
     "code",
 )
 
-ACCEPTED_FILE_TYPES = "PDF, JPEG, PNG, GIF, WebP"
+#: The accepted upload types, as the owner approved them with Word uploads
+#: (2026-12-17). Before Word, and while WORD_UPLOADS_ENABLED is off, the list
+#: is ACCEPTED_FILE_TYPES_WITHOUT_WORD.
+ACCEPTED_FILE_TYPES = "PDF, Word (.docx), JPEG, PNG, GIF, WebP"
+ACCEPTED_FILE_TYPES_WITHOUT_WORD = "PDF, JPEG, PNG, GIF, WebP"
+
+
+def accepted_file_types() -> str:
+    """The list FILE_TYPE_UNSUPPORTED shows, read when the message is made,
+    so the Word switch takes effect without a restart."""
+    if getattr(settings, "WORD_UPLOADS_ENABLED", True):
+        return ACCEPTED_FILE_TYPES
+    return ACCEPTED_FILE_TYPES_WITHOUT_WORD
 
 
 @dataclass(frozen=True)
@@ -104,8 +116,13 @@ class ReasonSpec:
         }
 
     def render(self, params, display=None, variant=None):
+        # A default may be a function, read now (accepted_file_types).
+        defaults = {
+            name: value() if callable(value) else value
+            for name, value in self.defaults.items()
+        }
         return self.template(variant).format(
-            **{**self.defaults, **params, **(display or {})}
+            **{**defaults, **params, **(display or {})}
         )
 
 
@@ -221,7 +238,7 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         "Save or export the file as a PDF or an image, and upload it again.",
         retryable=False,
         params=_FILE | {"detected_type", "accepted_types"},
-        defaults={"accepted_types": ACCEPTED_FILE_TYPES},
+        defaults={"accepted_types": accepted_file_types},
         # D/F2 S2: a lesson upload takes PDF and Word, not images. W3
         # (owner-approved 2026-11-28) says it whole, so the raiser passes
         # remediation=NO_REMEDIATION with this variant.

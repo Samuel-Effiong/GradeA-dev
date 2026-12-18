@@ -1961,6 +1961,31 @@ KEPT_UPLOADS_BACKEND = env.str(
 # On by default (owner ruling 2026-11-20); it reaches staging only as the
 # finished build.
 UPLOAD_QUOTES_ENABLED = env.bool("UPLOAD_QUOTES_ENABLED", default=True)
+
+# Word (.docx) uploads (owner 2026-12-17, docs/evidence/word-uploads/PLAN.md):
+# a .docx is converted to a PDF by LibreOffice (installed in the image at
+# /opt/libreoffice26.8, see the Dockerfile) inside a Landlock sandbox. On by
+# default (owner 4A); off, Word files get today's refusal and the accepted
+# types drop "Word (.docx)". Without Landlock, Word is refused (fail closed).
+WORD_UPLOADS_ENABLED = env.bool("WORD_UPLOADS_ENABLED", default=True)
+WORD_SOFFICE_PATH = env.str(
+    "WORD_SOFFICE_PATH", default="/opt/libreoffice26.8/program/soffice"
+)
+WORD_CONVERT_TIMEOUT_SECONDS = env.int("WORD_CONVERT_TIMEOUT_SECONDS", default=60)
+# Conversions at once per container (owner 2026-12-17: web 1, worker 2), and
+# how long one waits for a slot: a request then answers with today's system
+# failure (under gunicorn's 100 s), a task is sent again (below).
+WORD_CONVERT_SLOTS_WEB = env.int("WORD_CONVERT_SLOTS_WEB", default=1)
+WORD_CONVERT_SLOTS_WORKER = env.int("WORD_CONVERT_SLOTS_WORKER", default=2)
+WORD_CONVERT_SLOT_WAIT_WEB_SECONDS = env.int(
+    "WORD_CONVERT_SLOT_WAIT_WEB_SECONDS", default=20
+)
+WORD_CONVERT_SLOT_WAIT_WORKER_SECONDS = env.int(
+    "WORD_CONVERT_SLOT_WAIT_WORKER_SECONDS", default=120
+)
+# A task with no slot is sent again 30-60 s later, up to this many times
+# (about 40 min), counted apart from its failure retries (max_retries=3).
+WORD_CONVERT_MAX_SLOT_WAITS = env.int("WORD_CONVERT_MAX_SLOT_WAITS", default=20)
 # How long a READY quote waits for the teacher (owner Q5, 2026-11-20): the
 # clock starts at create and restarts when the quote becomes ready. A quote
 # still measuring never expires; an unready one is purged after the ceiling.

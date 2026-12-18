@@ -98,7 +98,14 @@ class PreparingAWordFile(SimpleTestCase):
                 word_upload("old.doc", OLE_MAGIC + b"\0" * 600, "application/msword"),
                 "DOC",
             ),
-            (word_upload("macro.docm", docx_bytes(main_type=MACRO_MAIN)), "DOCM"),
+            (
+                word_upload(
+                    "macro.docm",
+                    docx_bytes(main_type=MACRO_MAIN),
+                    "application/vnd.ms-word.document.macroEnabled.12",
+                ),
+                "DOCM",
+            ),
         ):
             with self.subTest(detected), never_converts(), self.assertRaises(
                 FileTypeUnsupportedError
@@ -292,7 +299,7 @@ class TheAnswerTaskConverts(AnswerTaskWorld):
         with converts_to(2) as convert, patch(
             "assignments.tasks.upload_answers_engine",
             side_effect=RuntimeError("stop after the content is built"),
-        ) as engine:
+        ) as engine, self.assertRaises(RuntimeError):
             self.run_answer_task()
         convert.assert_called()
         self.assertEqual(len(images_in(engine.call_args_list[0].kwargs["content"])), 2)
@@ -304,10 +311,14 @@ class TheAnswerTaskConverts(AnswerTaskWorld):
         ), patch(
             "assignments.tasks.upload_answers_engine",
             side_effect=AssertionError("no AI call for a file that didn't convert"),
-        ):
+        ), patch(
+            "assignments.tasks.mark_processing_task_failure",
+            wraps=upload_tasks.mark_processing_task_failure,
+        ) as mark_failure:
             result = self.run_answer_task()
         self.assertEqual(result["status"], "FAILURE")
-        self.assertEqual(result["reason_code"], ReasonCode.FILE_UNREADABLE.value)
+        [call] = mark_failure.call_args_list
+        self.assertEqual(call.args[1].reason_code, ReasonCode.FILE_UNREADABLE)
         self.assertFalse(CreditUsageLog.objects.exists())
 
 
@@ -317,17 +328,16 @@ class WaitingForASlot(AnswerTaskWorld):
     those waits are not failures and don't use max_retries=3."""
 
     def test_a_busy_converter_retries_and_then_succeeds(self):
-        outcomes = [
-            word_files.WordConversionBusy(),
-            word_files.WordConversionBusy(),
-            pdf_bytes(1),
-        ]
+        outcomes = [word_files.WordConversionBusy(), word_files.WordConversionBusy()]
+        outcomes += [pdf_bytes(1)] * 10
         with patch(
             "AutoGrader.word_files.convert_to_pdf", side_effect=outcomes
         ) as convert, patch(
             "assignments.tasks.upload_answers_engine",
             side_effect=RuntimeError("stop after the content is built"),
-        ) as engine:
+        ) as engine, self.assertRaises(
+            RuntimeError
+        ):
             self.run_answer_task()
         self.assertGreaterEqual(convert.call_count, 3)
         self.assertGreaterEqual(engine.call_count, 1)

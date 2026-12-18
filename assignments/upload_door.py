@@ -35,6 +35,7 @@ Said plainly, as limits:
     task; the cost is measured in the evidence.
 """
 
+import functools
 import logging
 import uuid
 from functools import partial
@@ -45,9 +46,12 @@ from django.db import connection, transaction
 from ai_processor.call_estimates import (
     EXTRACT_ANSWER,
     EXTRACT_ASSIGNMENT,
+    estimate_from_page_tokens,
+    page_tokens_of,
     upload_item_estimate,
 )
 from assignments.services import AssignmentProcessingService
+from AutoGrader import word_files
 from AutoGrader.reason_codes import reason_of
 from AutoGrader.safe_logging import describe_error_for_log
 from AutoGrader.uploads import validate_upload_size
@@ -104,25 +108,71 @@ def _estimate_for(uploaded_file, prompt, assignment=None):
     function its gate asks, chunk for chunk
     (ai_processor.call_estimates.upload_item_estimate): an answer file when
     the route names an assignment, an assignment file when it does not (the
-    assignment upload route)."""
+    assignment upload route).
+
+    A Word file is never converted here (owner 5A): the page count Word saved
+    in it is estimated like a PDF of that many pages, else None."""
+    task_type = EXTRACT_ANSWER if assignment is not None else EXTRACT_ASSIGNMENT
     try:
         validate_upload_size(uploaded_file)
+        if uploaded_file.content_type not in (
+            *AssignmentProcessingService.IMAGE_FORMATS,
+            AssignmentProcessingService.PDF_FORMAT,
+        ):
+            figure = _word_page_figure(uploaded_file)
+            if figure is not None:
+                return estimate_from_page_tokens(
+                    task_type,
+                    [_pdf_page_tokens()] * figure,
+                    [{"type": "text", "text": prompt}],
+                    assignment,
+                )
         content = AssignmentProcessingService.prepare_ai_content(uploaded_file, prompt)
-        return upload_item_estimate(
-            EXTRACT_ANSWER if assignment is not None else EXTRACT_ASSIGNMENT,
-            content,
-            assignment=assignment,
-        )
+        return upload_item_estimate(task_type, content, assignment=assignment)
     except Exception as exc:  # noqa: BLE001 - any failure means "cannot say"
-        logger.warning(
-            "Upload door could not estimate %s: %s",
-            uploaded_file.name,
-            type(exc).__name__,
-        )
+        # No file name (owner 6A, BE-A-04): it can be a student's name.
+        logger.warning("Upload door could not estimate a file: %s", type(exc).__name__)
         return None
     finally:
         # The caller reads the same file again to build the task's payload.
         uploaded_file.seek(0)
+
+
+class _NoFigure(Exception):
+    """A Word file with no usable saved page count: the task decides."""
+
+
+def _word_page_figure(uploaded_file):
+    """Word's saved page count when the file is a clean .docx, else None
+    (not Word: the usual path refuses it). Raises _NoFigure for a Word file
+    without one, and WordUnreadable for a broken one."""
+    uploaded_file.seek(0)
+    data = uploaded_file.read()
+    uploaded_file.seek(0)
+    name = getattr(uploaded_file, "name", "") or ""
+    if not word_files.classify(name, uploaded_file.content_type, data):
+        return None
+    figure = word_files.page_figure(data)
+    if figure is None:
+        raise _NoFigure()
+    return figure
+
+
+@functools.lru_cache(maxsize=1)
+def _pdf_page_tokens():
+    """The image tokens of one rendered PDF page (PyMuPDF's default page
+    size), the figure each of a Word file's saved pages is counted at: the
+    same as a PDF of that many pages."""
+    import fitz
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    document = fitz.open()
+    document.new_page()
+    data = document.tobytes()
+    document.close()
+    page = SimpleUploadedFile("page.pdf", data, content_type="application/pdf")
+    [tokens] = page_tokens_of(AssignmentProcessingService.prepare_ai_content(page, ""))
+    return tokens
 
 
 def upload_refusal_if_unaffordable(

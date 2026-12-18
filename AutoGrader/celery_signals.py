@@ -33,8 +33,14 @@ from __future__ import annotations
 import logging
 from contextvars import Token
 
-from celery.signals import before_task_publish, task_postrun, task_prerun
+from celery.signals import (
+    before_task_publish,
+    task_postrun,
+    task_prerun,
+    worker_process_init,
+)
 
+from .process_hardening import make_non_dumpable
 from .request_context import (
     CELERY_HEADER_KEY,
     get_request_id,
@@ -119,3 +125,11 @@ def _clear_request_id_on_postrun(sender=None, task_id=None, **kwargs):
                 "(token from a different context)",
                 task_id,
             )
+
+
+@worker_process_init.connect(weak=False)
+def make_worker_process_non_dumpable(**kwargs):
+    """A prefork child (scripts/start-worker.sh) is not dumpable (Word
+    uploads, PLAN §4.1 layer 4). Fork keeps the flag from the parent anyway;
+    this holds for a pool that starts its children another way."""
+    make_non_dumpable()

@@ -3,7 +3,12 @@ import os
 
 from celery import Celery
 
+from AutoGrader.process_hardening import make_non_dumpable
 from AutoGrader.safe_logging import CeleryTraceFilter
+
+# Word uploads (PLAN §4.1 layer 4): every `celery -A AutoGrader` process
+# (worker, beat), whatever Railway's start command, is not dumpable.
+make_non_dumpable()
 
 # Set the default Django settings module for the 'celery' program.
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "AutoGrader.settings")
