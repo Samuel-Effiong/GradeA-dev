@@ -21,6 +21,11 @@ APPROVED = {
         "School admins can't edit library assignments. Ask a teacher in the "
         "department to edit it."
     ),
+    # Copy-in of an assignment with no questions yet (owner B, 2026-12-18).
+    "NOT_READY_TO_COPY": (
+        "This assignment isn't ready to copy yet. Wait until its questions are "
+        "ready, then try again."
+    ),
 }
 
 
@@ -29,3 +34,10 @@ class LibraryWordingPinTests(SimpleTestCase):
         for name, text in APPROVED.items():
             with self.subTest(name=name):
                 self.assertEqual(getattr(wording, name), text)
+
+    def test_the_not_ready_code_carries_the_approved_text(self):
+        from audit.enums import ReasonCode
+        from AutoGrader.reason_codes import REASON_CODES
+
+        spec = REASON_CODES[ReasonCode("ASSIGNMENT_NOT_READY_TO_COPY")]
+        self.assertEqual(spec.message, APPROVED["NOT_READY_TO_COPY"])

@@ -14,7 +14,12 @@
    sends none of those fields (title, tags, instructions) is not checked,
    so an old entry with bad content can still be renamed or tagged.
 
-The messages are the assignment save's own; nothing new is worded here.
+3. Copy-in refuses an assignment with no questions yet (null or an empty
+   list, for example still being read): that item fails with
+   ASSIGNMENT_NOT_READY_TO_COPY, the rest of the batch goes on.
+
+The messages are the assignment save's own; the one new text is item 3's,
+approved by the owner word for word (B, 2026-12-18).
 """
 
 import copy
@@ -22,7 +27,9 @@ import importlib
 
 from django.test import override_settings
 
+from assignments.models import Assignment
 from audit.models import AuditEvent
+from classrooms.tests_e2_fixtures import make_assignment
 
 from .tests_library import QUESTIONS, _Library, body, error
 
@@ -68,6 +75,30 @@ class MemberAddIsGoneTests(_Library):
         entry = self.entry()
         self.assertEqual(entry.questions, QUESTIONS)
         self.assertEqual(entry.title, "Fractions quiz")
+
+
+@flags_on
+class CopyInNotReadyTests(_Library):
+    NOT_READY = (
+        "This assignment isn't ready to copy yet. Wait until its questions are "
+        "ready, then try again."
+    )
+
+    def test_an_assignment_with_no_questions_fails_that_item_only(self):
+        empty = make_assignment(self.course1, "Still reading", questions=[])
+        unread = make_assignment(self.course1, "Not read yet")
+        Assignment.objects.filter(pk=unread.pk).update(questions=None)
+        response = self.copy_in(self.t1, [empty.pk, self.a1.pk, unread.pk])
+        self.assertEqual(response.status_code, 200, response.content[:400])
+        results = body(response)["results"]
+        self.assertEqual([r["ok"] for r in results], [False, True, False])
+        for result in (results[0], results[2]):
+            self.assertEqual(result["reason_code"], "ASSIGNMENT_NOT_READY_TO_COPY")
+            self.assertEqual(result["error"], self.NOT_READY)
+        self.assertEqual(
+            list(models.LibraryEntry.objects.values_list("title", flat=True)),
+            ["Fractions quiz"],
+        )
 
 
 @flags_on
