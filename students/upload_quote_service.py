@@ -149,7 +149,10 @@ def _refusal_of(uploaded_file):
 
 def _may_be_word(uploaded_file):
     """A .docx by its bytes, or a file that says it is one (a broken one is
-    refused by the measure, FILE_UNREADABLE)."""
+    refused by the measure, FILE_UNREADABLE). Never while Word uploads are
+    off or have no sandbox."""
+    if not word_files.available():
+        return False
     data = _bytes_of_upload(uploaded_file)
     name = getattr(uploaded_file, "name", "") or ""
     try:

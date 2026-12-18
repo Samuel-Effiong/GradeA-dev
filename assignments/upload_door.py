@@ -146,6 +146,8 @@ def _word_page_figure(uploaded_file):
     """Word's saved page count when the file is a clean .docx, else None
     (not Word: the usual path refuses it). Raises _NoFigure for a Word file
     without one, and WordUnreadable for a broken one."""
+    if not word_files.available():
+        return None
     uploaded_file.seek(0)
     data = uploaded_file.read()
     uploaded_file.seek(0)

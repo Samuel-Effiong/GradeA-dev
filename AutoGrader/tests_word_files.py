@@ -28,7 +28,7 @@ from django.conf import settings
 from django.test import SimpleTestCase, override_settings
 
 from audit.enums import ReasonCode
-from AutoGrader import word_files
+from AutoGrader import word_files, word_sandbox
 from AutoGrader.reason_codes import ACCEPTED_FILE_TYPES, CodedError
 
 REPO = Path(__file__).resolve().parent.parent
@@ -279,7 +279,136 @@ class ExternalLinksAreCutBeforeLibreOfficeReadsTheFile(SimpleTestCase):
         self.assertEqual(word_files.without_external_links(original), original)
 
 
+def damaged(data, name, kind):
+    """`data` with the entry `name` damaged: "deflate" (corrupt compressed
+    bytes), "encrypted" (the flag is set) or "method" (an unknown one)."""
+    broken = bytearray(data)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        info, at = archive.getinfo(name), archive.start_dir
+    start = info.header_offset + 30 + len(name)
+    if kind == "deflate":
+        size = min(40, info.compress_size)
+        broken[start : start + size] = b"\xff" * size
+    while broken[at : at + 4] == b"PK\x01\x02":
+        lengths = [
+            int.from_bytes(broken[at + i : at + i + 2], "little") for i in (28, 30, 32)
+        ]
+        if broken[at + 46 : at + 46 + lengths[0]] == name.encode():
+            if kind == "encrypted":
+                broken[at + 8] |= 1
+                broken[info.header_offset + 6] |= 1
+            if kind == "method":
+                broken[at + 10] = broken[info.header_offset + 8] = 99
+        at += 46 + sum(lengths)
+    return bytes(broken)
+
+
+class ADamagedZipIsACodedRefusal(SimpleTestCase):
+    """Reading a zip entry can raise zlib.error, RuntimeError (encrypted) or
+    NotImplementedError (unknown method), not only BadZipFile."""
+
+    KINDS = ("deflate", "encrypted", "method")
+
+    def test_classify(self):
+        for kind in self.KINDS:
+            data = damaged(docx_bytes(), "[Content_Types].xml", kind)
+            with self.subTest(kind):
+                with self.assertRaises(word_files.WordUnreadable):
+                    word_files.classify("a.docx", DOCX_MIME, data)
+                self.assertIsNone(
+                    word_files.classify("a", "application/octet-stream", data)
+                )
+
+    def test_has_content(self):
+        for kind in self.KINDS:
+            data = damaged(docx_bytes(), "word/document.xml", kind)
+            with self.subTest(kind), self.assertRaises(word_files.WordUnreadable):
+                word_files.has_content(data)
+
+    def test_page_figure(self):
+        for kind in self.KINDS:
+            data = damaged(docx_bytes(pages=4), "docProps/app.xml", kind)
+            with self.subTest(kind):
+                self.assertIsNone(word_files.page_figure(data))
+
+    def test_without_external_links(self):
+        for kind in self.KINDS:
+            data = damaged(docx_bytes(), "word/_rels/document.xml.rels", kind)
+            with self.subTest(kind), self.assertRaises(word_files.WordUnreadable):
+                word_files.without_external_links(data)
+
+
+class TheSandboxCheck(SimpleTestCase):
+    """Ready only when the converter can't reach the network; the check never
+    raises, and a check that could not run is tried again later."""
+
+    def setUp(self):
+        state = patch.dict(word_files._sandbox, clear=True)
+        state.start()
+        self.addCleanup(state.stop)
+
+    def ready(self, **probe):
+        with patch.object(word_files.subprocess, "run", **probe) as run:
+            return word_files.sandbox_ready(), run
+
+    def test_the_probe_decides_and_is_run_once(self):
+        for answer, expected in (("yes", True), ("no", False)):
+            word_files._sandbox.clear()
+            done = subprocess.CompletedProcess(
+                [], 0, f"abi=3 netns=no ready={answer}\n"
+            )
+            with self.subTest(answer):
+                self.assertIs(self.ready(return_value=done)[0], expected)
+                again, run = self.ready(side_effect=AssertionError("cached"))
+                self.assertIs(again, expected)
+                run.assert_not_called()
+
+    def test_a_probe_that_cannot_run_is_not_ready_and_is_tried_again(self):
+        good = subprocess.CompletedProcess([], 0, "abi=8 netns=yes ready=yes\n")
+        for error in (subprocess.TimeoutExpired("probe", 1), OSError("no fork")):
+            word_files._sandbox.clear()
+            with self.subTest(type(error).__name__):
+                self.assertFalse(self.ready(side_effect=error)[0])
+                self.assertFalse(self.ready(return_value=good)[0])  # not every call
+                word_files._sandbox["until"] = 0
+                self.assertTrue(self.ready(return_value=good)[0])
+
+    def test_the_network_rule(self):
+        for netns, abi, expected in (
+            (False, 0, False),
+            (True, 0, False),
+            (False, 1, False),
+            (False, 3, False),
+            (True, 1, True),
+            (False, 4, True),
+        ):
+            with self.subTest(netns=netns, abi=abi):
+                self.assertIs(word_sandbox.contained(netns, abi), expected)
+
+    def test_the_wrapper_enforces_the_rule_itself(self):
+        argv = ["--work", "/tmp/x", "--", "/bin/true"]
+        with patch.object(
+            word_sandbox, "private_network", return_value=False
+        ), patch.object(word_sandbox, "abi_version", return_value=3), patch.object(
+            word_sandbox, "lock_down"
+        ) as lock_down, patch.object(
+            word_sandbox.os, "execv"
+        ) as execv:
+            self.assertEqual(word_sandbox.main(argv), word_files.SANDBOX_FAILED)
+        lock_down.assert_not_called()
+        execv.assert_not_called()
+
+
 class TheAcceptedTypesFollowTheSwitch(SimpleTestCase):
+    def setUp(self):
+        ready = patch.object(word_files, "sandbox_ready", return_value=True)
+        self.ready = ready.start()
+        self.addCleanup(ready.stop)
+
+    def test_without_the_sandbox_the_message_lists_todays_types(self):
+        self.ready.return_value = False
+        self.assertNotIn("Word", self.render())
+
     def test_the_approved_list_names_word(self):
         self.assertEqual(ACCEPTED_FILE_TYPES, "PDF, Word (.docx), JPEG, PNG, GIF, WebP")
 
@@ -571,6 +700,47 @@ class TheSandboxHolds(SimpleTestCase):
             )
         )
         self.assertIn("no connection", done.stdout, done.stderr)
+
+    def test_only_unix_sockets_can_be_made(self):
+        # UDP and DNS too, whether or not the platform gives a private network.
+        done = self.run_inside(
+            textwrap.dedent(
+                """
+                import socket
+                for family in ("AF_INET", "AF_INET6", "AF_UNIX"):
+                    for kind in ("SOCK_STREAM", "SOCK_DGRAM"):
+                        try:
+                            socket.socket(
+                                getattr(socket, family), getattr(socket, kind)
+                            ).close()
+                            print(family, kind, "made")
+                        except PermissionError:
+                            print(family, kind, "refused")
+                """
+            )
+        )
+        self.assertEqual(
+            done.stdout.split("\n")[:-1],
+            [
+                "AF_INET SOCK_STREAM refused",
+                "AF_INET SOCK_DGRAM refused",
+                "AF_INET6 SOCK_STREAM refused",
+                "AF_INET6 SOCK_DGRAM refused",
+                "AF_UNIX SOCK_STREAM made",
+                "AF_UNIX SOCK_DGRAM made",
+            ],
+            done.stderr,
+        )
+
+    def test_a_command_that_cannot_start_is_a_sandbox_failure(self):
+        # LibreOffice missing is ours, not a damaged file.
+        done = subprocess.run(
+            word_files.sandbox_command(self.work, ["/nonexistent/soffice"]),
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(done.returncode, word_files.SANDBOX_FAILED)
 
 
 SOFFICE = Path(getattr(settings, "WORD_SOFFICE_PATH", "") or "/nonexistent")

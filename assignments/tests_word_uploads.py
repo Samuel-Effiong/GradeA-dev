@@ -5,7 +5,9 @@ The converter is stubbed here (AutoGrader.word_files.convert_to_pdf returns a
 PDF); its own checks and sandbox are in AutoGrader/tests_word_files.py.
 """
 
+import contextlib
 import logging
+from unittest import addModuleCleanup
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -34,6 +36,7 @@ from AutoGrader.tests_word_files import (
     DOCX_MIME,
     MACRO_MAIN,
     OLE_MAGIC,
+    damaged,
     docx_bytes,
     pdf_bytes,
 )
@@ -47,6 +50,23 @@ from students.models import (
 from users.models import CustomUser, UserTypes
 
 TODAYS_TYPES = "PDF, JPEG, PNG, GIF, WebP"
+
+
+def setUpModule():
+    # These tests are about the routes; the sandbox has its own
+    # (AutoGrader.tests_word_files), so a kernel without one changes nothing.
+    ready = patch("AutoGrader.word_files.sandbox_ready", return_value=True)
+    ready.start()
+    addModuleCleanup(ready.stop)
+
+
+@contextlib.contextmanager
+def word_off(reason):
+    """Word unavailable: the switch is off, or the sandbox is missing."""
+    with patch(
+        "AutoGrader.word_files.sandbox_ready", return_value=reason != "sandbox"
+    ), override_settings(WORD_UPLOADS_ENABLED=reason != "switch"):
+        yield
 
 
 def word_upload(name="answers.docx", data=None, content_type=DOCX_MIME):
@@ -141,16 +161,31 @@ class PreparingAWordFile(SimpleTestCase):
         self.assertEqual(caught.exception.params["dimension"], "pages")
 
     def test_switched_off_or_without_the_sandbox_word_gets_todays_refusal(self):
+        # "Off" is today's behavior for every Word-looking file, broken or
+        # empty ones too, and the list never names Word.
+        files = {
+            "clean": ("answers.docx", docx_bytes(), DOCX_MIME),
+            "broken": ("answers.docx", b"not a zip", DOCX_MIME),
+            "empty": ("answers.docx", b"", DOCX_MIME),
+            "old": ("old.doc", OLE_MAGIC + b"\0" * 600, "application/msword"),
+        }
         for reason in ("switch", "sandbox"):
-            with self.subTest(reason), patch(
-                "AutoGrader.word_files.convert_to_pdf",
-                side_effect=word_files.WordUploadsOff(),
-            ), override_settings(WORD_UPLOADS_ENABLED=reason != "switch"):
-                with self.assertRaises(FileTypeUnsupportedError) as caught:
-                    self.prepare(word_upload())
-                message = str(caught.exception)
-                self.assertIn(f"Accepted types: {TODAYS_TYPES}.", message)
-                self.assertNotIn("Word", message)
+            for label, (name, data, kind) in files.items():
+                with self.subTest(reason=reason, file=label), word_off(
+                    reason
+                ), never_converts():
+                    with self.assertRaises(FileTypeUnsupportedError) as caught:
+                        self.prepare(word_upload(name, data, kind))
+                    message = str(caught.exception)
+                    self.assertIn(f"Accepted types: {TODAYS_TYPES}.", message)
+                    self.assertNotIn("Word", message)
+
+    def test_a_damaged_zip_is_unreadable(self):
+        for part in ("[Content_Types].xml", "word/document.xml"):
+            with self.subTest(part), never_converts(), self.assertRaises(
+                FileUnreadableError
+            ):
+                self.prepare(word_upload(data=damaged(docx_bytes(), part, "deflate")))
 
     def test_a_busy_converter_is_not_the_users_fault(self):
         with patch(
@@ -231,6 +266,17 @@ class TheDoorReadsWordsPageCount(TestCase):
             word, upload_door._estimate_for(pdf, "prompt", self.world.assignment_a)
         )
         self.assertIsNotNone(word)
+
+    def test_word_off_means_no_figure(self):
+        for reason in ("switch", "sandbox"):
+            with self.subTest(reason), word_off(reason), never_converts():
+                self.assertIsNone(
+                    upload_door._estimate_for(
+                        word_upload(data=docx_bytes(pages=12)),
+                        "prompt",
+                        self.world.assignment_a,
+                    )
+                )
 
     def test_no_saved_page_count_leaves_it_to_the_task(self):
         with never_converts():
@@ -424,3 +470,16 @@ class TheUploadQuoteTakesWord(SimpleTestCase):
             ),
             "FILE_TYPE_UNSUPPORTED",
         )
+
+    def test_word_off_is_todays_refusal_at_the_quote_door(self):
+        from students.upload_quote_service import _refusal_of
+
+        for reason in ("switch", "sandbox"):
+            with self.subTest(reason), word_off(reason):
+                self.assertEqual(_refusal_of(word_upload()), "FILE_TYPE_UNSUPPORTED")
+
+    def test_a_damaged_docx_does_not_break_the_quote_door(self):
+        from students.upload_quote_service import _refusal_of
+
+        data = damaged(docx_bytes(), "[Content_Types].xml", "encrypted")
+        self.assertIsNone(_refusal_of(word_upload(data=data)))

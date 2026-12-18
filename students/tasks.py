@@ -41,7 +41,8 @@ def measure_quote_file(self, file_id):
         upload_quote_measure.run(file_id)
     except (kept_files.KeptFileUnavailable, WordConversionBusy):
         # A Word file waiting for a conversion slot is retried like a
-        # storage fault: the row is back in STORED, nothing is lost.
+        # storage fault: the row is back in STORED, nothing is lost (at most
+        # MAX_ATTEMPTS times: upload_quote_measure._work).
         raise self.retry(
             countdown=upload_quote_measure.STORAGE_RETRY_COUNTDOWN
         ) from None

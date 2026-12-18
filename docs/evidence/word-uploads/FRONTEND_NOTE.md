@@ -31,7 +31,7 @@ For example, a picker that today has
 
 ## 2. What the user sees differently
 
-- **A Word file takes a few seconds longer.** The conversion takes about 3–7 s per file. On the two one-file routes (`/assignments/upload` and `/submissions/{id}/upload`) that time is added to the request, so keep the usual spinner up. A large batch of Word files can wait in line for a converter (see the batch timing below).
+- **A Word file takes a few seconds longer.** The conversion takes about 1–7 s per file, depending on the file and the server's load. On the two one-file routes (`/assignments/upload` and `/submissions/{id}/upload`) that time is added to the request, so keep the usual spinner up. A large batch of Word files can wait in line for a converter (see the batch timing below).
 - **Page counts are the converted PDF's.** The upload door's early check (affordability, parked files) uses the page count Word saved in the file. The credit estimate measures the converted PDF, so its page count is exact.
 - **No preview of the converted PDF is returned.** The stored file is the original `.docx`.
 
@@ -62,7 +62,7 @@ Nothing changes in how you poll a background task. A Word file in a large batch 
 
 Measured on the build machine (2 converters, 30 Word files at once):
 
-- On a quiet machine one conversion took about 4 s, so the last of the 30 starts converting after about a minute.
-- On a heavily loaded machine conversions took 15–25 s. The longest wait for a converter was 108 s, and 18 of the 30 files were sent again for a later turn (not a failure). The whole batch then takes several minutes.
+- On a quiet machine one conversion took about 1 s, and the longest wait for a converter was 17.5 s.
+- On a heavily loaded machine conversions took 15–25 s. The longest wait was 108 s, and 18 of the 30 files were sent again for a later turn (not a failure).
 
 So a large Word batch can show "processing" for a few minutes. Keep polling as today.

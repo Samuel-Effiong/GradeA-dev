@@ -10,23 +10,25 @@ LibreOffice runs one file per process, inside a Landlock sandbox
 (AutoGrader/word_sandbox.py) and a private network namespace where the
 platform allows one, with a scrubbed environment, a few at a time per
 container (flock slot files), and is killed with its whole process group
-on a timeout. Without Landlock, Word uploads are refused (owner: fail
-closed). Nothing here logs a file name or any of a file's content (BE-A-04).
+on a timeout. Without the sandbox (Landlock, and no way to the network),
+Word uploads are refused (owner: fail closed). Nothing here logs a file name or any of a file's content (BE-A-04).
 """
 
 import contextlib
 import ctypes
-import functools
 import io
 import logging
+import lzma
 import os
 import shutil
 import signal
+import struct
 import subprocess  # nosec B404 - a fixed argv, no shell; see _convert
 import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 from django.conf import settings
@@ -65,6 +67,22 @@ SOCKET_DIR = "/tmp"  # nosec B108 - only "make a socket" and "remove" (sandbox)
 SLOT_POLL_SECONDS = 0.25
 
 
+#: What reading an entry of a damaged zip can raise: corrupt data (zlib, lzma,
+#: OSError from bz2, EOFError), an encrypted entry (RuntimeError), an unknown
+#: method (NotImplementedError, a RuntimeError), a cut-off header (struct).
+DAMAGED_ZIP = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    struct.error,
+    RuntimeError,
+    EOFError,
+    OSError,
+    KeyError,
+    ValueError,
+)
+
+
 class WordFileError(Exception):
     """Base of this module's errors. They carry no file name or content."""
 
@@ -99,6 +117,14 @@ def _local(tag) -> str:
 # ---------------------------------------------------------------------------
 
 
+def available() -> bool:
+    """Word uploads work here: switched on, and the sandbox is ready. False
+    means today's behavior everywhere: the type check, the quote's door, the
+    page figure and the accepted list. Cheap (the probe is kept) and never
+    raises."""
+    return bool(settings.WORD_UPLOADS_ENABLED) and sandbox_ready()
+
+
 def claims_word(name, content_type) -> bool:
     """The file says it is a .docx: by its name or its declared type."""
     return (name or "").lower().endswith(".docx") or content_type == DOCX_MIME
@@ -128,7 +154,7 @@ def classify(name, content_type, data: bytes):
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 return _classify_zip(archive, claims)
-        except (zipfile.BadZipFile, KeyError, etree.XMLSyntaxError, ValueError):
+        except (*DAMAGED_ZIP, etree.XMLSyntaxError):
             if claims:
                 raise WordUnreadable() from None
             return None
@@ -164,12 +190,15 @@ _CONTENT_TAGS = {"drawing", "pict", "object", "oMath", "oMathPara"}
 
 def has_content(data: bytes) -> bool:
     """False for a document with no text and no picture, object or
-    equation: a blank page, refused as an empty file without converting."""
+    equation: a blank page, refused as an empty file without converting.
+    WordUnreadable when the zip is damaged."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             root = etree.fromstring(archive.read(DOCX_BODY), _parser())
-    except (zipfile.BadZipFile, KeyError, etree.XMLSyntaxError, ValueError):
+    except etree.XMLSyntaxError:
         return True  # LibreOffice decides
+    except DAMAGED_ZIP:
+        raise WordUnreadable() from None
     for element in root.iter():
         name = _local(element.tag)
         if name in _CONTENT_TAGS:
@@ -187,7 +216,7 @@ def page_figure(data: bytes):
             if archive.getinfo(APP_PROPERTIES).file_size > MAX_SMALL_PART_BYTES:
                 return None
             root = etree.fromstring(archive.read(APP_PROPERTIES), _parser())
-    except (zipfile.BadZipFile, KeyError, etree.XMLSyntaxError, ValueError):
+    except (*DAMAGED_ZIP, etree.XMLSyntaxError):
         return None
     for element in root.iter():
         if _local(element.tag) == "Pages":
@@ -203,7 +232,15 @@ def without_external_links(data: bytes) -> bytes:
     pictures, templates, sub-documents, altChunks, OLE links, hyperlinks), so
     LibreOffice has nothing outside the file to fetch (PLAN §5.5). The ids
     stay, so the document still parses. Unchanged when there are none, or
-    when the bytes are not a zip (LibreOffice's Word filter refuses them)."""
+    when the bytes are not a zip (LibreOffice's Word filter refuses them).
+    WordUnreadable when an entry is damaged."""
+    try:
+        return _cut_links(data)
+    except DAMAGED_ZIP:
+        raise WordUnreadable() from None
+
+
+def _cut_links(data: bytes) -> bytes:
     try:
         source = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -331,32 +368,47 @@ def sandbox_command(workdir, command, *, extra_read_only=()):
     ]
 
 
-@functools.lru_cache(maxsize=1)
+#: This process's answer from the probe: {"ready": bool, "until": monotonic}.
+_sandbox: dict = {}
+PROBE_TIMEOUT_SECONDS = 10
+#: A probe that could not run (a busy machine) is asked again after this.
+PROBE_AGAIN_SECONDS = 60
+
+
 def sandbox_ready() -> bool:
-    """Landlock is available (checked once per process, with one log line).
-    Without it Word uploads are refused (owner 2026-12-17: fail closed)."""
+    """The sandbox can be applied here in full, and the converter can't reach
+    the network (word_sandbox.contained). Asked once per process, with one log
+    line. Without it Word uploads are refused (owner 2026-12-17: fail
+    closed). Never raises: a probe that can't run is "not ready", and is tried
+    again a minute later."""
+    if time.monotonic() < _sandbox.get("until", 0):
+        return _sandbox["ready"]
     from AutoGrader.process_hardening import dumpable, pid_one_name
 
-    abi = landlock_abi()
-    netns = "no"
-    if abi:
-        probe = subprocess.run(  # nosec B603 - fixed argv
+    keep = float("inf")
+    try:
+        answer = subprocess.run(  # nosec B603 - fixed argv
             [sys.executable, "-I", str(SANDBOX_SCRIPT), "--probe"],
             env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=PROBE_TIMEOUT_SECONDS,
             check=False,
-        )
-        netns = "yes" if "netns=yes" in probe.stdout else "no"
-    logger.info(
-        "word sandbox: landlock abi=%s netns=%s dumpable=%s pid1=%s",
-        abi,
-        netns,
+        ).stdout.strip()
+    except (subprocess.SubprocessError, OSError) as exc:
+        answer = f"probe failed ({type(exc).__name__})"
+        keep = time.monotonic() + PROBE_AGAIN_SECONDS
+    ready = "ready=yes" in answer.split()
+    logger.log(
+        logging.INFO if ready else logging.ERROR,
+        "word sandbox: %s dumpable=%s pid1=%s%s",
+        answer or "no answer",
         dumpable(),
         pid_one_name(),
+        "" if ready else " - Word uploads refused (fail closed)",
     )
-    return abi >= 1
+    _sandbox.update(ready=ready, until=keep)
+    return ready
 
 
 # ---------------------------------------------------------------------------

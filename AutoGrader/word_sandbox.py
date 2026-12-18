@@ -11,8 +11,12 @@ Before it execs CMD it:
      the socket dir (LibreOffice's IPC pipe), no TCP connect or bind (ABI 4+),
      no abstract-socket or signal reach outside (ABI 6+). A Landlock-restricted
      process can't ptrace-read processes outside its domain, so
-     /proc/<pid>/environ of our processes is closed to it.
-Exit status 70 when Landlock can't be applied (the caller fails closed).
+     /proc/<pid>/environ of our processes is closed to it;
+  3. sets a seccomp filter: no socket but a local (AF_UNIX) one, so no TCP,
+     UDP or DNS even where a private network is not allowed.
+The converter must not reach the network (owner): without a private network,
+Landlock must be ABI 4+ (`contained`). Exit status 70 when any of this can't
+be applied, or CMD can't be started (the caller fails closed).
 
 Standard library only, run with -I: it must not import the app.
 """
@@ -43,6 +47,17 @@ READ_ONLY = EXECUTE | READ_FILE | READ_DIR
 TCP_BIND_AND_CONNECT = 0b11
 SCOPE_ABSTRACT_SOCKET_AND_SIGNAL = 0b11
 
+PR_SET_SECCOMP = 22
+SECCOMP_MODE_FILTER = 2
+SECCOMP_RET_ALLOW = 0x7FFF0000
+SECCOMP_RET_EACCES = 0x00050000 | 13
+SYS_IO_URING_SETUP = 425
+AF_UNIX = 1
+#: machine -> (audit architecture, the socket() call's number)
+ARCHITECTURES = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}
+#: classic BPF: load a word, jump if equal, jump if greater or equal, return
+LOAD, JUMP_EQUAL, JUMP_AT_LEAST, RETURN = 0x20, 0x15, 0x35, 0x06
+
 libc = ctypes.CDLL(None, use_errno=True)
 libc.syscall.restype = ctypes.c_long
 
@@ -59,6 +74,56 @@ class PathBeneathAttr(ctypes.Structure):
     _pack_ = 1
     _layout_ = "ms"
     _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+
+
+class BpfInstruction(ctypes.Structure):
+    _fields_ = [
+        ("code", ctypes.c_uint16),
+        ("jump_true", ctypes.c_uint8),
+        ("jump_false", ctypes.c_uint8),
+        ("k", ctypes.c_uint32),
+    ]
+
+
+class BpfProgram(ctypes.Structure):
+    _fields_ = [
+        ("length", ctypes.c_uint16),
+        ("filter", ctypes.POINTER(BpfInstruction)),
+    ]
+
+
+def contained(netns, abi):
+    """The network is closed: Landlock is there, and either the network is
+    private or Landlock blocks TCP (ABI 4+)."""
+    return abi >= 1 and (bool(netns) or abi >= 4)
+
+
+def only_unix_sockets():
+    """A seccomp filter (kept across exec; needs no_new_privs): socket() makes
+    AF_UNIX sockets only. io_uring (it can open sockets) and other system call
+    tables (32-bit, x32) are refused, so they are no way round."""
+    architecture = ARCHITECTURES.get(os.uname().machine)
+    if architecture is None:
+        return False
+    audit_arch, sys_socket = architecture
+    code = [
+        (LOAD, 0, 0, 4),  # 0: the architecture
+        (JUMP_EQUAL, 0, 6, audit_arch),  # 1: another one: refuse
+        (LOAD, 0, 0, 0),  # 2: the system call number
+        (JUMP_AT_LEAST, 4, 0, 0x40000000),  # 3: x32: refuse
+        (JUMP_EQUAL, 3, 0, SYS_IO_URING_SETUP),  # 4: refuse
+        (JUMP_EQUAL, 0, 3, sys_socket),  # 5: not socket(): allow
+        (LOAD, 0, 0, 16),  # 6: its first argument, the family
+        (JUMP_EQUAL, 1, 0, AF_UNIX),  # 7: allow
+        (RETURN, 0, 0, SECCOMP_RET_EACCES),  # 8
+        (RETURN, 0, 0, SECCOMP_RET_ALLOW),  # 9
+    ]
+    instructions = (BpfInstruction * len(code))(*(BpfInstruction(*row) for row in code))
+    program = BpfProgram(len(code), instructions)
+    return (
+        libc.prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, ctypes.byref(program), 0, 0)
+        == 0
+    )
 
 
 def abi_version():
@@ -139,14 +204,26 @@ def lock_down(work, read_only, socket_dir):
     return libc.syscall(SYS_RESTRICT_SELF, ruleset, 0) == 0
 
 
+def confine(work, read_only, socket_dir):
+    """Lock this process down; (private network, all of it applied)."""
+    netns = private_network()
+    locked = (
+        contained(netns, abi_version())
+        and lock_down(work, read_only, socket_dir)
+        and only_unix_sockets()
+    )
+    return netns, locked
+
+
 def probe():
-    """Prints the Landlock ABI and whether a private network is allowed."""
-    pid = os.fork()
-    if pid == 0:
-        os._exit(0 if private_network() else 1)
-    _, status = os.waitpid(pid, 0)
-    netns = "yes" if os.waitstatus_to_exitcode(status) == 0 else "no"
-    print(f"abi={abi_version()} netns={netns}")
+    """Really locks itself down (this process ends right after) and prints
+    the Landlock ABI, whether the network is private, and whether a command
+    would be run."""
+    abi = abi_version()
+    netns, ready = confine("/tmp", [], None)  # nosec B108 - nothing is written
+    print(
+        f"abi={abi} netns={'yes' if netns else 'no'} ready={'yes' if ready else 'no'}"
+    )
     return 0
 
 
@@ -165,10 +242,12 @@ def main(argv):
     read_only = [
         path for path in options.get("--read-only", "").split(os.pathsep) if path
     ]
-    private_network()
-    if not lock_down(work, read_only, options.get("--socket-dir")):
-        return SANDBOX_FAILED
-    os.execv(command[0], command)  # nosec B606 - the caller's fixed argv
+    try:
+        _, locked = confine(work, read_only, options.get("--socket-dir"))
+        if locked:
+            os.execv(command[0], command)  # nosec B606 - the caller's fixed argv
+    except OSError:
+        pass  # not locked down, or LibreOffice isn't there: never the file's fault
     return SANDBOX_FAILED
 
 

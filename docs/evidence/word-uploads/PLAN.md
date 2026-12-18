@@ -456,3 +456,11 @@ Tests go in new modules `AutoGrader/tests_word_files.py` and `assignments/tests_
 3. CVE watch: **none**. No announce-list subscription, no per-batch check, no scheduled workflow. The bump runbook `docs/ops/libreoffice.md` is kept as reference only, and so is the kill switch (§11).
 
 No open questions.
+
+## Built differently from the plan (2026-12-18, SM review)
+
+- **Network, fail closed.** Landlock alone is not enough: Word needs a private network namespace or Landlock ABI 4+, checked by the wrapper itself on every conversion as well as by the probe. A seccomp filter (needs no root) lets the converter make Unix sockets only, so UDP and DNS are closed too where the platform gives no private network.
+- **"Off" is today's behavior everywhere.** One check (`word_files.available()`: the switch and the sandbox) decides the conversion, the quote's door, the page figure and the accepted list.
+- **A file that says it is a .docx but isn't a clean one** is `FILE_UNREADABLE`, not `FILE_TYPE_UNSUPPORTED`: the latter would tell the user that Word (.docx) is accepted.
+- **No compression-ratio check** (25:1 in the plan): ordinary Word XML can exceed any useful ratio. The total size and entry caps stay.
+- **An upload quote's Word file** waits for a converter at most 3 times; then it is left out of the figure, like any file we can't estimate.

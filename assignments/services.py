@@ -765,9 +765,6 @@ class AssignmentProcessingService:
         switched off or without its sandbox gets today's refusal and list;
         a blank document is an empty submission; no free slot raises
         WordConversionBusy (not the user's fault)."""
-        uploaded_file.seek(0)
-        data = uploaded_file.read()
-        uploaded_file.seek(0)
         declared = uploaded_file.content_type
         unsupported = FileTypeUnsupportedError(
             params={
@@ -775,17 +772,18 @@ class AssignmentProcessingService:
                 "detected_type": _declared_type(uploaded_file),
             }
         )
+        if not word_files.available():
+            raise unsupported
+        uploaded_file.seek(0)
+        data = uploaded_file.read()
+        uploaded_file.seek(0)
         if not data and word_files.claims_word(file_name, declared):
             raise SubmissionEmptyError(params={"file_name": file_name})
         try:
-            is_word = word_files.classify(file_name, declared, data)
-        except word_files.WordUnreadable as exc:
-            raise FileUnreadableError(params={"file_name": file_name}) from exc
-        if not is_word:
-            raise unsupported
-        if not word_files.has_content(data):
-            raise SubmissionEmptyError(params={"file_name": file_name})
-        try:
+            if not word_files.classify(file_name, declared, data):
+                raise unsupported
+            if not word_files.has_content(data):
+                raise SubmissionEmptyError(params={"file_name": file_name})
             pdf = word_files.convert_to_pdf(data)
         except word_files.WordUnreadable as exc:
             raise FileUnreadableError(params={"file_name": file_name}) from exc

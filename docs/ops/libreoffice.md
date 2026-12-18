@@ -35,10 +35,14 @@ Plan: `docs/evidence/word-uploads/PLAN.md` (§4.1 converter, §5 sandbox, §11 r
 ## Start-up check (each process logs it once, at its first Word file)
 
 ```
-word sandbox: landlock abi=<N> netns=<yes|no> dumpable=<0|1> pid1=<name>
+word sandbox: abi=<N> netns=<yes|no> ready=<yes|no> dumpable=<0|1> pid1=<name>
 ```
 
-- `abi` must be 1 or more, or Word uploads are refused (fail closed) and `word sandbox unavailable: Word uploads refused (fail closed)` is logged. TCP is blocked from ABI 4, and signals and abstract sockets are scoped from ABI 6.
+- `ready` must be `yes`, or Word uploads are refused as if switched off, and the line is logged as an error ending `Word uploads refused (fail closed)`. It needs all of:
+  - Landlock (`abi` 1 or more);
+  - a closed network: a private one (`netns=yes`), or `abi` 4 or more (Landlock then blocks TCP);
+  - a seccomp filter that lets the converter make local (Unix) sockets only, so no TCP, UDP or DNS. It works on x86-64 and arm64.
+- `probe failed (...)` means the check could not run (a busy machine). It is tried again a minute later.
 - `dumpable=0` is expected (web, worker and gunicorn master).
 - `pid1` should be `gunicorn` on web. If the worker shows a shell (`sh`, `bash`), change Railway's worker start command to `exec celery ...` (owner, dashboard).
 

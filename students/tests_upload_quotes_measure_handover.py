@@ -21,6 +21,7 @@ from django.utils import timezone
 
 from ai_processor.tests_page_tokens import fixtures
 from assignments.services import AssignmentProcessingService
+from AutoGrader.word_files import WordConversionBusy
 from billing.tests.test_holds_entry import classroom
 from students.models import UploadQuoteFile
 from students.tests_upload_quotes_measure import Base, State, kept_files, mod
@@ -154,6 +155,42 @@ class Handover(Base):
         with patch.object(measure, "enqueue") as enqueue:
             self.task().run(str(row.pk))
         enqueue.assert_not_called()
+
+    def busy_run(self, row):
+        """One task run whose Word conversion finds no slot."""
+        task, measure = self.task(), self.measure_module()
+        with patch.object(
+            AssignmentProcessingService,
+            "prepare_ai_content",
+            side_effect=WordConversionBusy(),
+        ), patch.object(
+            task, "retry", side_effect=RuntimeError("retry")
+        ) as retry, patch.object(
+            measure, "enqueue"
+        ) as enqueue:
+            try:
+                task.run(str(row.pk))
+            except RuntimeError:
+                pass
+        row.refresh_from_db()
+        return retry, enqueue
+
+    def test_a_busy_word_converter_backs_off_and_hands_nothing_on(self):
+        row = self.stored(self.quote(), small())
+        retry, enqueue = self.busy_run(row)
+        retry.assert_called_once()
+        enqueue.assert_not_called()  # the retry alone, not a second task
+        self.assertEqual(row.state, State.STORED)
+
+    def test_a_file_never_waits_for_a_word_converter_forever(self):
+        # Past MAX_ATTEMPTS it is settled as a file we cannot estimate, so
+        # the teacher's quote is ready without it.
+        row = self.stored(self.quote(), small())
+        for _ in range(self.measure_module().MAX_ATTEMPTS):
+            retry, _enqueue = self.busy_run(row)
+        retry.assert_not_called()
+        self.assertEqual(row.state, State.MEASURED)
+        self.assertIsNone(row.readable)
 
     def test_a_storage_outage_backs_off_and_hands_nothing_on(self):
         rows = self.three_waiting()
