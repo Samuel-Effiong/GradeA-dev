@@ -41,6 +41,7 @@ word sandbox: abi=<N> netns=<yes|no> ready=<yes|no> dumpable=<0|1> pid1=<name>
 - `ready` must be `yes`, or Word uploads are refused as if switched off, and the line is logged as an error ending `Word uploads refused (fail closed)`. It needs all of:
   - Landlock (`abi` 1 or more);
   - a closed network: a private one (`netns=yes`), or `abi` 4 or more (Landlock then blocks TCP);
+    `netns=no` is normal where the host forbids unprivileged user namespaces (Ubuntu's AppArmor rule, e.g. GitHub's ubuntu-26.04 runners). The namespace is tried in a throwaway child first, and is never used half-made;
   - a seccomp filter that lets the converter make local (Unix) sockets only, so no TCP, UDP or DNS. It works on x86-64 and arm64.
 - `probe failed (...)` means the check could not run (a busy machine). It is tried again a minute later.
 - `dumpable=0` is expected (web, worker and gunicorn master).

@@ -5,7 +5,8 @@
 
 Before it execs CMD it:
   1. tries a private user + network namespace (no network at all: no TCP,
-     no UDP or DNS); skipped where the platform forbids it;
+     no UDP or DNS); tried in a child first and skipped where the platform
+     forbids it (Ubuntu's AppArmor userns rule); a half-made one is a failure;
   2. sets no_new_privs and a Landlock ruleset: read-only for the given
      paths, read-write for DIR only, "make a socket" and "remove a file" in
      the socket dir (LibreOffice's IPC pipe), no TCP connect or bind (ABI 4+),
@@ -143,20 +144,62 @@ def fs_rights(abi):
     return rights
 
 
-def private_network():
-    """A user + network namespace with a one-to-one uid map; False when the
-    platform forbids unprivileged namespaces."""
-    uid, gid = os.getuid(), os.getgid()
-    try:
-        os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
-    except (OSError, AttributeError):
-        return False
+class HalfMadeNamespace(OSError):
+    """The namespace was entered but its uid map could not be written."""
+
+
+def enter_namespace(uid, gid):
+    os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
+    enter_namespace_maps(uid, gid)
+
+
+def enter_namespace_maps(uid, gid):
     with open("/proc/self/setgroups", "w") as handle:
         handle.write("deny")
     with open("/proc/self/uid_map", "w") as handle:
         handle.write(f"{uid} {uid} 1")
     with open("/proc/self/gid_map", "w") as handle:
         handle.write(f"{gid} {gid} 1")
+
+
+def namespace_works(uid, gid):
+    """Tried in a throwaway child first: Ubuntu's AppArmor lets unshare()
+    succeed and then refuses the setgroups/uid_map write (CI, 2026-12-18)."""
+    try:
+        child = os.fork()
+    except OSError:
+        return False
+    if child == 0:
+        try:
+            enter_namespace(uid, gid)
+        except BaseException:  # noqa: B036 - the child only reports
+            os._exit(1)
+        os._exit(0)
+    try:
+        _, status = os.waitpid(child, 0)
+    except OSError:
+        return False
+    return os.waitstatus_to_exitcode(status) == 0
+
+
+def private_network():
+    """A user + network namespace with a one-to-one uid map; False when the
+    platform forbids it (then Landlock 4+ and seccomp keep the network out).
+    Raises HalfMadeNamespace if it fails here after working in the trial:
+    this process is then never used."""
+    if not (hasattr(os, "unshare") and hasattr(os, "fork")):
+        return False
+    uid, gid = os.getuid(), os.getgid()
+    if not namespace_works(uid, gid):
+        return False
+    try:
+        os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNET)
+    except OSError:
+        return False
+    try:
+        enter_namespace_maps(uid, gid)
+    except OSError as exc:
+        raise HalfMadeNamespace(*exc.args) from exc
     return True
 
 
@@ -206,7 +249,10 @@ def lock_down(work, read_only, socket_dir):
 
 def confine(work, read_only, socket_dir):
     """Lock this process down; (private network, all of it applied)."""
-    netns = private_network()
+    try:
+        netns = private_network()
+    except HalfMadeNamespace:
+        return False, False
     locked = (
         contained(netns, abi_version())
         and lock_down(work, read_only, socket_dir)

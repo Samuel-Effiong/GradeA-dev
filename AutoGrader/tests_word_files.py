@@ -20,7 +20,7 @@ import time
 import weakref
 import zipfile
 from pathlib import Path
-from unittest import skipUnless
+from unittest import skipIf, skipUnless
 from unittest.mock import patch
 
 import fitz
@@ -609,11 +609,24 @@ class Converting(SimpleTestCase):
 LANDLOCK = word_files.landlock_abi() if sys.platform == "linux" else 0
 
 
-@skipUnless(LANDLOCK >= 1, "needs Linux with Landlock")
-class TheSandboxHolds(SimpleTestCase):
-    """The wrapper itself, on this kernel: everything outside the allow-list
-    is closed to the converted file's code."""
+def _probe_here():
+    """What the wrapper decides on this host (Ubuntu's AppArmor may forbid the
+    private network; then Landlock 4+ decides)."""
+    if LANDLOCK < 1:
+        return ""
+    return subprocess.run(  # nosec B603 - fixed argv
+        [sys.executable, "-I", str(word_files.SANDBOX_SCRIPT), "--probe"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    ).stdout
 
+
+SANDBOX_READY = "ready=yes" in _probe_here().split()
+
+
+class _InsideTheSandbox(SimpleTestCase):
     def setUp(self):
         self.work = Path(tempfile.mkdtemp(prefix="word-sandbox-test-"))
         self.addCleanup(shutil.rmtree, self.work, True)
@@ -635,6 +648,12 @@ class TheSandboxHolds(SimpleTestCase):
             timeout=30,
             check=False,
         )
+
+
+@skipUnless(SANDBOX_READY, "the sandbox can't be applied here (Word fails closed)")
+class TheSandboxHolds(_InsideTheSandbox):
+    """The wrapper itself, on this kernel: everything outside the allow-list
+    is closed to the converted file's code."""
 
     def test_its_work_dir_is_writable(self):
         done = self.run_inside(
@@ -743,10 +762,97 @@ class TheSandboxHolds(SimpleTestCase):
         self.assertEqual(done.returncode, word_files.SANDBOX_FAILED)
 
 
+@skipIf(SANDBOX_READY, "the sandbox can be applied here")
+class TheSandboxFailsClosed(_InsideTheSandbox):
+    def test_nothing_runs_and_it_is_a_sandbox_failure(self):
+        done = self.run_inside("print('ran')")
+        self.assertEqual(done.returncode, word_files.SANDBOX_FAILED, done.stderr)
+        self.assertNotIn("ran", done.stdout)
+
+
+#: Ubuntu's AppArmor userns rule, simulated whatever this host allows:
+#: unshare() works (a no-op here), then the setgroups/uid_map/gid_map write is
+#: refused - everywhere, or only after the trial child got through ("parent").
+REFUSED_MAP = textwrap.dedent(
+    """
+    import builtins, io, os, sys
+    sys.path.insert(0, sys.argv.pop(1))
+    import word_sandbox
+    PARENT, WHERE = os.getpid(), sys.argv.pop(1)
+    MAPS = ("/proc/self/setgroups", "/proc/self/uid_map", "/proc/self/gid_map")
+    real_open = builtins.open
+    def refusing_open(path, *args, **kwargs):
+        if str(path) not in MAPS:
+            return real_open(path, *args, **kwargs)
+        if WHERE == "everywhere" or os.getpid() == PARENT:
+            raise PermissionError(13, "Permission denied", str(path))
+        return io.StringIO()
+    os.unshare = lambda flags: None
+    builtins.open = refusing_open
+    sys.exit(word_sandbox.main(sys.argv[1:]))
+    """
+)
+
+
+@skipUnless(LANDLOCK >= 1, "needs Linux with Landlock")
+class ARefusedNamespaceIsNeverHalfMade(_InsideTheSandbox):
+    """GradeA-dev CI on ubuntu-26.04 (2026-12-18): the uid_map write was
+    refused after unshare(); the wrapper crashed and every Word file failed."""
+
+    def wrapper(self, where, *args):
+        script = self.work / "refused_map.py"
+        script.write_text(REFUSED_MAP)
+        return subprocess.run(  # nosec B603 - fixed argv
+            [
+                sys.executable,
+                "-I",
+                str(script),
+                str(word_files.SANDBOX_SCRIPT.parent),
+                where,
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    def inside(self, where):
+        command = word_files.sandbox_command(
+            self.outside,
+            [sys.executable, "-I", "-c", "print('inside')"],
+            extra_read_only=[sys.prefix, sys.base_prefix],
+        )
+        return self.wrapper(where, *command[3:])
+
+    def test_the_probe_answers_without_a_private_network(self):
+        allowed = "yes" if word_sandbox.contained(False, LANDLOCK) else "no"
+        done = self.wrapper("everywhere", "--probe")
+        self.assertEqual(
+            done.stdout.strip(), f"abi={LANDLOCK} netns=no ready={allowed}", done.stderr
+        )
+
+    def test_the_command_runs_under_landlock_and_seccomp_where_the_rule_allows(self):
+        done = self.inside("everywhere")
+        if word_sandbox.contained(False, LANDLOCK):
+            self.assertEqual(done.stdout.strip(), "inside", done.stderr)
+        else:
+            self.assertEqual(done.returncode, word_files.SANDBOX_FAILED, done.stderr)
+
+    def test_a_namespace_that_breaks_after_its_trial_is_never_used(self):
+        done = self.wrapper("parent", "--probe")
+        self.assertEqual(
+            done.stdout.strip(), f"abi={LANDLOCK} netns=no ready=no", done.stderr
+        )
+        done = self.inside("parent")
+        self.assertEqual(done.returncode, word_files.SANDBOX_FAILED, done.stderr)
+        self.assertEqual(done.stdout, "")
+
+
 SOFFICE = Path(getattr(settings, "WORD_SOFFICE_PATH", "") or "/nonexistent")
 
 
-@skipUnless(LANDLOCK >= 1 and SOFFICE.exists(), "needs LibreOffice and Landlock")
+@skipUnless(SANDBOX_READY and SOFFICE.exists(), "needs LibreOffice and the sandbox")
 @override_settings(WORD_UPLOADS_ENABLED=True)
 class RealLibreOffice(SimpleTestCase):
     """The real converter in its sandbox (runs in the built image, and here
