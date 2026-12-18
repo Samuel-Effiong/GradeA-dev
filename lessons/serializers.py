@@ -78,6 +78,13 @@ class LessonSearchQuerySerializer(serializers.Serializer):
     )
 
 
+class AdminLessonSearchQuerySerializer(LessonSearchQuerySerializer):
+    """The school admin's department search: the path gives the department."""
+
+    scope = None  # type: ignore[assignment]  # DRF: None removes the field
+    department_id = None  # type: ignore[assignment]
+
+
 class LessonDownloadQuerySerializer(serializers.Serializer):
     file_type = serializers.ChoiceField(
         choices=("pdf", "docx"), required=False, default="pdf"

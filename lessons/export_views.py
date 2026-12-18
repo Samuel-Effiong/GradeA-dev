@@ -129,16 +129,19 @@ def _pdf(lesson):
     return payload
 
 
-class LessonDownloadView(DarkUntilEnabled, APIView):
-    permission_classes = (IsTeacher,)
+_DOWNLOAD_DESCRIPTION = (
+    "The lesson as a PDF or Word (.docx) file, made from its saved content. "
+    "No credits. Pictures are not included in the Word file. 503 with a "
+    "Retry-After header when the PDF service is busy: try again then."
+)
 
-    @extend_schema(
-        tags=[docs.TEACHER_TAG],
-        summary="Download a lesson as PDF or Word (teacher)",
-        description="The lesson as a PDF or Word (.docx) file, made from its "
-        "saved content. No credits. Pictures are not included in the Word "
-        "file. 503 with a Retry-After header when the PDF service is busy: "
-        "try again then.",
+
+def download_doc(tag, summary, not_found=""):
+    """The download's schema; `not_found` adds who gets the 404."""
+    return extend_schema(
+        tags=[tag],
+        summary=summary,
+        description=_DOWNLOAD_DESCRIPTION + not_found,
         parameters=[LessonDownloadQuerySerializer],
         responses={
             (200, PDF_TYPE): FILE_REPLY,
@@ -151,9 +154,20 @@ class LessonDownloadView(DarkUntilEnabled, APIView):
             ),
         },
     )
-    def get(self, request, pk=None):
+
+
+class LessonDownloadView(DarkUntilEnabled, APIView):
+    permission_classes = (IsTeacher,)
+
+    def lesson(self, request, **kwargs):
+        """The lesson the caller may download, else the house 404 (the
+        admin's route finds it as its read route does)."""
+        return access.readable_lesson(request.user, kwargs["pk"])
+
+    @download_doc(docs.TEACHER_TAG, "Download a lesson as PDF or Word (teacher)")
+    def get(self, request, **kwargs):
         # The lesson first: a bad file_type never says whether one exists.
-        lesson = access.readable_lesson(request.user, pk)
+        lesson = self.lesson(request, **kwargs)
         # A plain dict: from a QueryDict, DRF reads "" as "not sent" (the PDF).
         query = LessonDownloadQuerySerializer(data=request.query_params.dict())
         query.is_valid(raise_exception=True)

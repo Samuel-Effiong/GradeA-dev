@@ -21,10 +21,17 @@ from classrooms.permissions import IsTeacher
 from departments.views import DepartmentAdminPermission
 
 from . import access, docs, service
-from .serializers import LessonListSerializer, LessonSerializer
+from .export_views import LessonDownloadView, download_doc
+from .search import search_lessons
+from .serializers import (
+    AdminLessonSearchQuerySerializer,
+    LessonListSerializer,
+    LessonSerializer,
+)
 from .upload_views import UPLOAD_REPLY, LessonUploadSerializer, LessonUploadView
 from .views import (
     DarkUntilEnabled,
+    LessonSearchView,
     _VersionDetailBase,
     _VersionListBase,
     _VersionRestoreBase,
@@ -234,11 +241,32 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class AdminDepartmentLessonSearchView(DepartmentLessonsDark, LessonSearchView):
+    """GET /lessons/search's filters, rows and pagination over one
+    department of the admin's own school (lessons.search)."""
+
+    # The admin's permission in place of the base view's IsTeacher.
+    permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
+    query_serializer = AdminLessonSearchQuerySerializer
+
+    def search(self, request, filters):
+        return search_lessons(request.user, department=self.department, **filters)
+
+    @docs.ADMIN_SEARCH
+    def get(self, request, **kwargs):
+        # The department first: a bad filter never says whether one exists.
+        self.department = access.admin_lesson_department(
+            request.user, kwargs["department_id"]
+        )
+        return super().get(request, **kwargs)
+
+
 # --- S9: the admin's version history of a department lesson ---------------------
 
 
 class _AdminVersionMixin:
-    """The admin finds the lesson as on the admin detail route."""
+    """The admin finds the lesson as on the admin detail route (also the
+    admin's download)."""
 
     def lesson(self, request, **kwargs):
         return AdminDepartmentLessonDetailView().lesson(
@@ -283,3 +311,22 @@ class AdminDepartmentLessonVersionRestoreView(
     )
     def post(self, request, **kwargs):
         return super().post(request, **kwargs)
+
+
+class AdminDepartmentLessonDownloadView(
+    _AdminVersionMixin, DepartmentLessonsDark, LessonDownloadView
+):
+    """GET /lessons/{pk}/download for a lesson the admin reaches."""
+
+    # The admin's permission in place of the base view's IsTeacher.
+    permission_classes = (DepartmentAdminPermission,)  # type: ignore[assignment]
+
+    @download_doc(
+        docs.ADMIN_TAG,
+        "Download a department lesson as PDF or Word (school admin)",
+        not_found=" Another author's draft, a personal lesson, a lesson of "
+        "another department or school, or an unknown id: 404, the same body "
+        "for each.",
+    )
+    def get(self, request, **kwargs):
+        return super().get(request, **kwargs)

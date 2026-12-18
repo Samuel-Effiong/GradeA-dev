@@ -361,6 +361,10 @@ DEPARTMENT_READ_ROUTES = frozenset(
         # D/F2 S9: the admin's version history of a department lesson.
         "admin-department-lesson-version-list",
         "admin-department-lesson-version-detail",
+        # The admin's search and download of a department's lessons
+        # (owner 2026-12-18).
+        "admin-department-lesson-search",
+        "admin-department-lesson-download",
         # D/F2 S7: the shared library (membership decides what it shows).
         "department-library-list",
         "department-library-detail",
