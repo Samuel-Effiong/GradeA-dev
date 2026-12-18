@@ -1,5 +1,7 @@
-"""POST /api/v1/qa/set-credits (testers only, owner 2026-12-12): lowers an
-account's spendable credits to a chosen amount.
+"""POST /api/v1/qa/set-credits (owner 2026-12-12): lowers an account's
+spendable credits to a chosen amount. Super admins only, with no other check
+(owner 2026-12-18): it answers with the time-travel switch off and with a live
+Stripe key; the time-travel endpoint keeps both.
 
 `credits` is what the account is LEFT able to spend, in AI credits. Held
 credits are not touched. The removal is an EXPIRE ledger entry per bucket
@@ -103,19 +105,45 @@ class AccessTests(SetCreditsBase):
         super().setUp()
         self.wallet = funded_wallet("access@example.com", raw(50))
 
-    def test_the_switch_off_is_a_404(self):
+    def test_it_works_with_the_time_travel_switch_off(self):
         with guards_open(flag=False):
             response = self.set_credits(self.wallet, 10)
-        self.assertEqual(response.status_code, 404)
-        self.assert_untouched(self.wallet, raw(50))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(spendable_credits(fresh(self.wallet)), raw(10))
 
-    def test_a_live_stripe_key_is_a_404(self):
+    def test_it_works_with_a_live_stripe_key(self):
         with guards_open(key=LIVE_KEY):
             response = self.set_credits(self.wallet, 10)
-        self.assertEqual(response.status_code, 404)
-        self.assert_untouched(self.wallet, raw(50))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(spendable_credits(fresh(self.wallet)), raw(10))
+
+    def test_it_works_with_neither_switch_nor_test_key(self):
+        """As on production: no switch, a live key, no key at all."""
+        for key in (LIVE_KEY, "", None):
+            with self.subTest(key=key), guards_open(flag=False, key=key):
+                response = self.set_credits(self.wallet, 40)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(response.json()["after"], 40.0)
+                self.wallet = funded_wallet(f"again-{key}@example.com", raw(50))
+
+    def test_time_travel_still_needs_its_switch_and_a_test_key(self):
+        """A guard that the shared gate (qa_time_travel._time_travel_enabled)
+        was not opened with it."""
+        for flag, key in ((False, TEST_KEY), (True, LIVE_KEY), (False, LIVE_KEY)):
+            with self.subTest(flag=flag, key=key), guards_open(flag=flag, key=key):
+                response = self.client.post("/api/v1/qa/time-travel", {}, format="json")
+                self.assertEqual(response.status_code, 404)
 
     def test_only_a_super_admin_may_use_it(self):
+        """Unchanged: 403 for any other signed-in account, 401 signed out;
+        with the switch off and a live key too."""
+        with guards_open(flag=False, key=LIVE_KEY):
+            self.assert_refused_unless_super_admin()
+
+    def test_only_a_super_admin_may_use_it_with_the_switch_on(self):
+        self.assert_refused_unless_super_admin()
+
+    def assert_refused_unless_super_admin(self):
         for user_type in (UserTypes.TEACHER, UserTypes.SCHOOL_ADMIN):
             with self.subTest(user_type=user_type):
                 self.client.force_authenticate(
