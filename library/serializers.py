@@ -2,6 +2,8 @@
 email, a course, a student or anything from grading never reaches a
 response (P0 row 16)."""
 
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from assignments.models import AssignmentTypes
@@ -76,6 +78,12 @@ class LibrarySearchQuerySerializer(serializers.Serializer):
     edited_to = serializers.DateField(required=False)
 
 
+@extend_schema_field(OpenApiTypes.UUID)
+class _TagId(serializers.CharField):
+    """A tag id. Parsed by the service, so a malformed id is the house 404,
+    as an unknown one (no field error names it)."""
+
+
 class LibraryEntryWriteSerializer(serializers.Serializer):
     """POST (add new) and PATCH (save). Department, version, the adder and
     the hash are not here, so a body naming them changes nothing (row 27)."""
@@ -102,6 +110,14 @@ class LibraryEntryWriteSerializer(serializers.Serializer):
         required=False, allow_blank=True, allow_null=True
     )
     ai_generated = serializers.BooleanField(required=False)
+    tag_ids = serializers.ListField(
+        child=_TagId(),
+        required=False,
+        help_text="The entry's full new set of tags ([] clears; leave it out "
+        "to keep them): the department's own Subject, Unit and Lesson tags, "
+        "up to 50. A Lesson tag must point at a published lesson of the "
+        "department. Any other id is 404.",
+    )
 
     def validate_questions(self, value):
         if value is not None and not isinstance(value, list):

@@ -37,6 +37,8 @@ ALLOWED_KEYS = frozenset(
         # C3: links removed with a lesson's LESSON tags; tags a copy dropped
         "tag_links_removed",
         "lesson_tags_dropped",
+        # Library entry tags (2026-12-18): how many tags a save or an add set
+        "tag_count",
         # A course's subject added by the app, not by the teacher (true)
         "automatic",
         "succeeded_count",
@@ -477,9 +479,9 @@ METADATA_ALLOWLIST = {
     AuditAction.DEPARTMENT_MEMBER_REMOVE: frozenset({"teacher_id", "source"}),
     # D/F2 S7: ids, the version and changed field names; never a title or text.
     AuditAction.LIBRARY_ADD: frozenset(
-        {"assignment_id", "version", "lesson_tags_dropped"}
+        {"assignment_id", "version", "lesson_tags_dropped", "tag_count"}
     ),
-    AuditAction.LIBRARY_EDIT: frozenset({"version", "fields"}),
+    AuditAction.LIBRARY_EDIT: frozenset({"version", "fields", "tag_count"}),
     AuditAction.LIBRARY_COPY: frozenset(
         {"direction", "assignment_id", "course_id", "lesson_tags_dropped"}
     ),
