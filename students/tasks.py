@@ -33,12 +33,16 @@ def measure_quote_file(self, file_id):
     """Zero-credit measure of upload quote files, on the `quote_measure`
     queue, at most UPLOAD_QUOTE_MEASURE_CONCURRENCY at once; a run with a slot
     takes the waiting files oldest first (students.upload_quote_measure)."""
+    from AutoGrader.word_files import WordConversionBusy
     from students import kept_files, upload_quote_measure
 
     try:
         # No slot: ends at once; the run holding one takes this file.
         upload_quote_measure.run(file_id)
-    except kept_files.KeptFileUnavailable:
+    except (kept_files.KeptFileUnavailable, WordConversionBusy):
+        # A Word file waiting for a conversion slot is retried like a
+        # storage fault: the row is back in STORED, nothing is lost (at most
+        # MAX_ATTEMPTS times: upload_quote_measure._work).
         raise self.retry(
             countdown=upload_quote_measure.STORAGE_RETRY_COUNTDOWN
         ) from None

@@ -45,7 +45,9 @@ from assignments.prosemirror_converter import (
     strip_control_chars,
     strip_raw_text_elements,
 )
+from AutoGrader import word_files
 from AutoGrader.image_formats import _ALLOWED_PILLOW_NAMES
+from AutoGrader.reason_codes import ACCEPTED_FILE_TYPES_WITHOUT_WORD
 from AutoGrader.uploads import file_name_of, human_size
 from billing.holds import metered_unit
 from students.task_tracking import (
@@ -682,12 +684,12 @@ class AssignmentProcessingService:
         file_name = file_name_of(uploaded_file)
 
         if uploaded_file.content_type not in (*cls.IMAGE_FORMATS, cls.PDF_FORMAT):
-            raise FileTypeUnsupportedError(
-                params={
-                    "file_name": file_name,
-                    "detected_type": _declared_type(uploaded_file),
-                }
-            )
+            # Word (.docx) is decided by its bytes, whatever the declared
+            # type (owner 2026-12-17, PLAN §3); anything else that isn't an
+            # image or a PDF keeps today's refusal.
+            pdf_file = cls._word_as_pdf(uploaded_file, file_name)
+            cls._append_pdf_pages(content, pdf_file, file_name)
+            return content
 
         if not uploaded_file.size:
             raise SubmissionEmptyError(params={"file_name": file_name})
@@ -703,50 +705,97 @@ class AssignmentProcessingService:
                 }
             )
         elif uploaded_file.content_type == cls.PDF_FORMAT:
-            # A FRESH PDFService per upload, never the module-level
-            # `pdf_service` singleton. That singleton carries the file it is
-            # working on as instance state, and both callers of this method
-            # are synchronous DRF views running under
-            # `gunicorn --worker-class gthread --threads 4` - so two uploads
-            # on one worker could interleave as set(A) / set(B) / extract(),
-            # and a student would be graded on another student's paper while
-            # that paper's contents were stored against this submission.
-            # See ai_processor/tests_pdf_service_concurrency.py.
-            try:
-                images = PDFService(uploaded_file).extract()
-            except PDFEmptyError as exc:
-                raise SubmissionEmptyError(params={"file_name": file_name}) from exc
-            except PDFTooManyPagesError as exc:
-                raise FileTooLargeError(
-                    params={
-                        "file_name": file_name,
-                        "actual": int(exc.page_count),
-                        "limit": int(exc.limit),
-                        "dimension": "pages",
-                    },
-                    display={
-                        "actual": f"{exc.page_count} pages",
-                        "limit": f"{exc.limit} pages",
-                    },
-                ) from exc
-            except ImageCompressionError as exc:
-                raise _too_large_after_compression(file_name, exc) from exc
-            except PDFNotAPdfError as exc:
-                # Catalogue C (S7d): say it is a photo, not that it's damaged.
-                raise FileNotAPdfError(params={"file_name": file_name}) from exc
-            except (PDFUnreadableError, ValueError) as exc:
-                raise FileUnreadableError(params={"file_name": file_name}) from exc
-
-            for image in images:
-                content.append(
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{image}"},
-                        "bytes": image,
-                    }
-                )
+            cls._append_pdf_pages(content, uploaded_file, file_name)
 
         return content
+
+    @classmethod
+    def _append_pdf_pages(cls, content, uploaded_file, file_name):
+        """Each page of the PDF `uploaded_file` as an image item of
+        `content`, or the PDF's coded refusal (today's PDF branch)."""
+        # A FRESH PDFService per upload, never the module-level
+        # `pdf_service` singleton. That singleton carries the file it is
+        # working on as instance state, and both callers of this method
+        # are synchronous DRF views running under
+        # `gunicorn --worker-class gthread --threads 4` - so two uploads
+        # on one worker could interleave as set(A) / set(B) / extract(),
+        # and a student would be graded on another student's paper while
+        # that paper's contents were stored against this submission.
+        # See ai_processor/tests_pdf_service_concurrency.py.
+        try:
+            images = PDFService(uploaded_file).extract()
+        except PDFEmptyError as exc:
+            raise SubmissionEmptyError(params={"file_name": file_name}) from exc
+        except PDFTooManyPagesError as exc:
+            raise FileTooLargeError(
+                params={
+                    "file_name": file_name,
+                    "actual": int(exc.page_count),
+                    "limit": int(exc.limit),
+                    "dimension": "pages",
+                },
+                display={
+                    "actual": f"{exc.page_count} pages",
+                    "limit": f"{exc.limit} pages",
+                },
+            ) from exc
+        except ImageCompressionError as exc:
+            raise _too_large_after_compression(file_name, exc) from exc
+        except PDFNotAPdfError as exc:
+            # Catalogue C (S7d): say it is a photo, not that it's damaged.
+            raise FileNotAPdfError(params={"file_name": file_name}) from exc
+        except (PDFUnreadableError, ValueError) as exc:
+            raise FileUnreadableError(params={"file_name": file_name}) from exc
+
+        for image in images:
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{image}"},
+                    "bytes": image,
+                }
+            )
+
+    @classmethod
+    def _word_as_pdf(cls, uploaded_file, file_name):
+        """The PDF LibreOffice makes of a Word upload, as an uploaded PDF
+        (the original name kept for messages). A file that isn't Word keeps
+        today's refusal. PLAN §6: a Word-looking file that isn't a clean
+        .docx, or that LibreOffice can't convert, is FILE_UNREADABLE; Word
+        switched off or without its sandbox gets today's refusal and list;
+        a blank document is an empty submission; no free slot raises
+        WordConversionBusy (not the user's fault)."""
+        declared = uploaded_file.content_type
+        unsupported = FileTypeUnsupportedError(
+            params={
+                "file_name": file_name,
+                "detected_type": _declared_type(uploaded_file),
+            }
+        )
+        if not word_files.available():
+            raise unsupported
+        uploaded_file.seek(0)
+        data = uploaded_file.read()
+        uploaded_file.seek(0)
+        if not data and word_files.claims_word(file_name, declared):
+            raise SubmissionEmptyError(params={"file_name": file_name})
+        try:
+            if not word_files.classify(file_name, declared, data):
+                raise unsupported
+            if not word_files.has_content(data):
+                raise SubmissionEmptyError(params={"file_name": file_name})
+            pdf = word_files.convert_to_pdf(data)
+        except word_files.WordUnreadable as exc:
+            raise FileUnreadableError(params={"file_name": file_name}) from exc
+        except word_files.WordUploadsOff as exc:
+            raise FileTypeUnsupportedError(
+                params={
+                    "file_name": file_name,
+                    "detected_type": _declared_type(uploaded_file),
+                    "accepted_types": ACCEPTED_FILE_TYPES_WITHOUT_WORD,
+                }
+            ) from exc
+        return SimpleUploadedFile(file_name, pdf, content_type=cls.PDF_FORMAT)
 
     @classmethod
     def clean_xml_text(cls, value):

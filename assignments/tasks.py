@@ -37,6 +37,7 @@ from AutoGrader.reason_codes import (
 )
 from AutoGrader.safe_logging import describe_error_for_log
 from AutoGrader.tasks import send_email_task
+from AutoGrader.word_files import WordConversionBusy
 from billing.errors import InsufficientCreditsError
 from billing.holds import holds_for_new_work, metered_unit, note_saved_after_failure
 from billing.refusals import PERMANENT_AI_REFUSALS, log_refusal
@@ -1259,6 +1260,7 @@ def upload_answers_engine_async(
     session_id=None,
     file_name=None,
     processing_task_id=None,
+    word_waits=0,
 ):
     if already_succeeded(processing_task_id):
         return {"status": states.SUCCESS}
@@ -1405,6 +1407,11 @@ def upload_answers_engine_async(
             )
         return {"status": states.FAILURE, "message": ANSWER_UPLOAD_FALLBACK}
     except Exception as exc:
+        if isinstance(exc, WordConversionBusy):
+            # No Word conversion slot (PLAN §4.1): not a failure, sent again
+            # later; past the cap, a failure like any other (uncharged: no
+            # AI call has run).
+            _wait_for_a_word_slot(self, exc, word_waits)
         if saved and (not processing_task_id or already_succeeded(processing_task_id)):
             # The answers are saved and the task finished: what went wrong
             # after that is ours to look at. It isn't a failed upload, and a
@@ -1415,7 +1422,12 @@ def upload_answers_engine_async(
                 describe_error_for_log(exc),
             )
             raise
-        if self.request.retries < self.max_retries:
+        # Slot waits are counted apart from failure retries (max_retries).
+        failure_retries = self.request.retries - word_waits
+        if (
+            not isinstance(exc, WordConversionBusy)
+            and failure_retries < self.max_retries
+        ):
             # Not a failure yet. Marking FAILURE here (as this used to)
             # made the tracked row terminal, so the retry's own success
             # could never be recorded - the UI showed a failed upload for
@@ -1423,13 +1435,13 @@ def upload_answers_engine_async(
             update_processing_task(
                 processing_task_id,
                 meta={
-                    "step": (
-                        f"Retrying ({self.request.retries + 1}/{self.max_retries})"
-                    ),
+                    "step": (f"Retrying ({failure_retries + 1}/{self.max_retries})"),
                     "last_error": describe_background_task_error(exc),
                 },
             )
-            raise self.retry(exc=exc, countdown=3) from exc
+            raise self.retry(
+                exc=exc, countdown=3, max_retries=self.max_retries + word_waits
+            ) from exc
 
         task = mark_processing_task_failure(
             processing_task_id,
@@ -1444,6 +1456,24 @@ def upload_answers_engine_async(
                 file_name, "FAILED", error=task.error if task else None
             )
         raise exc
+
+
+def _wait_for_a_word_slot(task, exc, word_waits):
+    """Send an upload task again 30-60 s later when no Word conversion slot
+    came free (200 greenlets, 2 slots: PLAN §4.1), up to
+    WORD_CONVERT_MAX_SLOT_WAITS times. Counted in its own `word_waits`
+    kwarg, not against max_retries. Returns past the cap (the caller fails
+    the item)."""
+    if word_waits >= settings.WORD_CONVERT_MAX_SLOT_WAITS:
+        return
+    raise task.retry(
+        exc=exc,
+        countdown=random.uniform(30, 60),  # nosec B311 - jitter only
+        # Celery reads max_retries=None as "the task's own limit", so the
+        # wait is allowed explicitly: one more than the tries so far.
+        max_retries=task.request.retries + 1,
+        kwargs={**task.request.kwargs, "word_waits": word_waits + 1},
+    ) from exc
 
 
 #: How a formatting task ends when the result it worded is no longer the
@@ -1640,6 +1670,7 @@ def upload_assignment_async(
     file_name=None,
     processing_task_id=None,
     category_id=None,
+    word_waits=0,
 ):
     if already_succeeded(processing_task_id):
         return {"status": states.SUCCESS}
@@ -1710,6 +1741,8 @@ def upload_assignment_async(
         session.update_result(file_name, "CANCELLED", error=str(exc))
         raise
     except Exception as e:
+        if isinstance(e, WordConversionBusy):
+            _wait_for_a_word_slot(self, e, word_waits)
         if already_succeeded(processing_task_id):
             # The assignment is saved and the upload finished: what went wrong
             # after that is ours to look at, not a failed upload.

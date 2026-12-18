@@ -848,7 +848,8 @@ class CodedErrorTests(SimpleTestCase):
             ReasonCode.FILE_TYPE_UNSUPPORTED,
             params={"file_name": "notes.txt", "detected_type": "text"},
         )
-        self.assertIn("PDF, JPEG, PNG, GIF, WebP", str(error))
+        # Word uploads (owner 2026-12-17): the approved list names Word.
+        self.assertIn("PDF, Word (.docx), JPEG, PNG, GIF, WebP", str(error))
 
     def test_display_shapes_the_message_but_never_the_params(self):
         # S6b N1: params are numbers; the message shows them formatted.

@@ -35,7 +35,7 @@ from assignments.upload_prompts import BATCH_UPLOAD_PROMPT
 from audit import metrics as audit_metrics
 from audit.emitter import emit
 from audit.enums import AuditAction, AuditOutcome
-from AutoGrader import uploads
+from AutoGrader import uploads, word_files
 from AutoGrader.reason_codes import CodedError
 from billing import estimates
 from students import kept_files, quote_store_pool
@@ -129,8 +129,12 @@ def create_quote(user, *, kind, assignment=None, course=None, relaunch=None, key
 
 def _refusal_of(uploaded_file):
     """The reason code the door would refuse this file with, from what is
-    cheap to read (no rasterizing), else None."""
-    if uploaded_file.content_type not in ALLOWED_TYPES:
+    cheap to read (no rasterizing), else None. A Word file goes through:
+    the measure task converts it in the worker (owner 2026-12-17), and
+    refuses it there if it isn't a clean one."""
+    if uploaded_file.content_type not in ALLOWED_TYPES and not _may_be_word(
+        uploaded_file
+    ):
         return "FILE_TYPE_UNSUPPORTED"
     try:
         uploads.validate_upload_size(
@@ -141,6 +145,20 @@ def _refusal_of(uploaded_file):
     except uploads.PayloadTooLarge:
         return "FILE_TOO_LARGE"
     return None
+
+
+def _may_be_word(uploaded_file):
+    """A .docx by its bytes, or a file that says it is one (a broken one is
+    refused by the measure, FILE_UNREADABLE). Never while Word uploads are
+    off or have no sandbox."""
+    if not word_files.available():
+        return False
+    data = _bytes_of_upload(uploaded_file)
+    name = getattr(uploaded_file, "name", "") or ""
+    try:
+        return bool(word_files.classify(name, uploaded_file.content_type, data))
+    except word_files.WordUnreadable:
+        return True
 
 
 def kept_size(files):

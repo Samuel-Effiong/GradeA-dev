@@ -8,7 +8,43 @@ RUN apt-get update --yes --quiet && \
         libjpeg62-turbo-dev \
         zlib1g-dev \
         libwebp-dev \
+        curl \
+        ca-certificates \
+        gnupg \
     && rm -rf /var/lib/apt/lists/*
+
+# LibreOffice for Word (.docx) uploads (docs/ops/libreoffice.md): upstream
+# TDF build, pinned. Bumping it changes these three lines (and LO_SERIES and
+# the /opt path below when the series moves on). Only the Writer set is
+# unpacked: no Calc/Impress/Base, no Java or Python script providers.
+ARG LO_VERSION=26.8.3.1
+ARG LO_SERIES=26.8
+ARG LO_SHA256=e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf
+ARG LO_KEY=C2839ECAD9408FBE9531C3E9F434A1EFAFEEAEA3
+COPY docker/libreoffice-build-key.asc /tmp/lo-key.asc
+RUN set -eu; \
+    cd /tmp; \
+    url="https://downloadarchive.documentfoundation.org/libreoffice/old/${LO_VERSION}/deb/x86_64/LibreOffice_${LO_VERSION}_Linux_x86-64_deb.tar.gz"; \
+    curl -fsSL --retry 3 -o lo.tar.gz "$url"; \
+    curl -fsSL --retry 3 -o lo.tar.gz.asc "$url.asc"; \
+    echo "${LO_SHA256}  lo.tar.gz" | sha256sum -c -; \
+    export GNUPGHOME="$(mktemp -d)"; \
+    gpg --batch --quiet --import lo-key.asc; \
+    gpg --batch --with-colons --list-keys | grep -q "^fpr:::::::::${LO_KEY}:"; \
+    gpg --batch --verify lo.tar.gz.asc lo.tar.gz; \
+    tar -xzf lo.tar.gz; \
+    mkdir /lo-root; \
+    for pkg in \
+        "libreoffice${LO_SERIES}" "libreoffice${LO_SERIES}-ure" \
+        "libobasis${LO_SERIES}-core" "libobasis${LO_SERIES}-writer" \
+        "libobasis${LO_SERIES}-math" "libobasis${LO_SERIES}-graphicfilter" \
+        "libobasis${LO_SERIES}-ooofonts" "libobasis${LO_SERIES}-en-us" \
+        "libreoffice${LO_SERIES}-en-us" "libreoffice${LO_SERIES}-writer" \
+        "libreoffice${LO_SERIES}-math"; do \
+        dpkg-deb -x LibreOffice_${LO_VERSION}_Linux_x86-64_deb/DEBS/${pkg}_${LO_VERSION}-1_amd64.deb /lo-root; \
+    done; \
+    test -x "/lo-root/opt/libreoffice${LO_SERIES}/program/soffice.bin"; \
+    rm -rf "$GNUPGHOME" lo.tar.gz lo.tar.gz.asc LibreOffice_* lo-key.asc
 
 # Install the application server and project requirements.
 COPY requirements.txt /
@@ -41,6 +77,20 @@ RUN apt-get update --yes --quiet && \
         poppler-utils \
         libpango-1.0-0 \
         libpangoft2-1.0-0 \
+        libnss3 \
+        libnspr4 \
+        libcups2 \
+        libdbus-1-3 \
+        libcairo2 \
+        libx11-6 \
+        libxext6 \
+        libxrender1 \
+        libxinerama1 \
+        libxrandr2 \
+        libsm6 \
+        libice6 \
+        libfontconfig1 \
+        libfreetype6 \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the installed Python environment from the build stage.
@@ -58,15 +108,29 @@ COPY --from=build /usr/local/bin/ /usr/local/bin/
 RUN playwright install --with-deps chromium && \
     chmod -R o+rX /usr/local/share/ms-playwright
 
+# LibreOffice (Word uploads), root-owned and read-only. The build fails if a
+# library it needs is missing, if it isn't the pinned version, or if a .docx
+# doesn't convert.
+COPY --from=build /lo-root/opt/libreoffice26.8 /opt/libreoffice26.8
+COPY docker/libreoffice_smoke.py /tmp/libreoffice_smoke.py
+RUN set -eu; \
+    if ldd /opt/libreoffice26.8/program/soffice.bin /opt/libreoffice26.8/program/libmergedlo.so | grep "not found"; then exit 1; fi; \
+    /opt/libreoffice26.8/program/soffice --version | grep -F "26.8.3"; \
+    python -I /tmp/libreoffice_smoke.py /opt/libreoffice26.8/program/soffice; \
+    rm -f /tmp/libreoffice_smoke.py
+
 # Use /app folder as a directory where the source code is stored.
 WORKDIR /app
 
-# Set this directory to be owned by the "appuser" user, which writes here
-# (media uploads, static collection) at runtime.
-RUN chown appuser:appuser /app
-
-# Copy the source code of the project into the container.
-COPY --chown=appuser:appuser . .
+# Copy the source code of the project into the container. The code stays
+# owned by root, so the app user can't change it (Word uploads plan §5.6);
+# it is compiled here because the app user can't write __pycache__ later.
+# Only the folders written at runtime belong to "appuser": the
+# collectstatic target, media uploads and tiktoken's cache.
+COPY . .
+RUN python -m compileall -q -j0 -x '/(\.git|node_modules)/' /app && \
+    mkdir -p /app/staticfiles /app/media && \
+    chown -R appuser:appuser /app/staticfiles /app/media /app/ai_processor/tiktoken_cache
 
 # Use user "appuser" to run the build commands below and the server itself.
 USER appuser
@@ -76,7 +140,9 @@ USER appuser
 #   1. Collect static files (H-271). Not at build time: settings.py needs
 #      SECRET_KEY, Stripe, Cloudinary and Redis values at import, and those
 #      are not passed into the image build. set -e stops the start if it fails.
-#   2. Start the application server.
+#   2. Start the application server with exec, so gunicorn is PID 1 and no
+#      shell is left holding the environment (Word uploads plan §5.5).
+#      gunicorn reads ./gunicorn.conf.py (it makes the master non-dumpable).
 # WARNING:
 #   Migrating database at the same time as starting the server IS NOT THE BEST
 #   PRACTICE. The database should be migrated manually or using the release
@@ -90,4 +156,4 @@ USER appuser
 # duplicate non-refundable Stripe side effects).
 # WEB_CONCURRENCY and GUNICORN_THREADS override the worker and thread counts
 # without a rebuild; unset, they default to 9 and 4.
-CMD set -xe; python manage.py collectstatic --noinput; gunicorn AutoGrader.wsgi:application --bind 0.0.0.0:${PORT} --timeout 100 --workers ${WEB_CONCURRENCY:-9} --threads ${GUNICORN_THREADS:-4} --max-requests 1000 --worker-class gthread --keep-alive 5 --max-requests-jitter 200
+CMD set -xe; python manage.py collectstatic --noinput; exec gunicorn AutoGrader.wsgi:application --bind 0.0.0.0:${PORT} --timeout 100 --workers ${WEB_CONCURRENCY:-9} --threads ${GUNICORN_THREADS:-4} --max-requests 1000 --worker-class gthread --keep-alive 5 --max-requests-jitter 200

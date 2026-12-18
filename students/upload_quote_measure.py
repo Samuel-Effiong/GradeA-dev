@@ -54,6 +54,7 @@ from assignments.services import AssignmentProcessingService
 from assignments.upload_prompts import BATCH_UPLOAD_PROMPT
 from audit import metrics as audit_metrics
 from AutoGrader.reason_codes import reason_of
+from AutoGrader.word_files import WordConversionBusy
 from students import kept_files
 from students.models import UploadQuote, UploadQuoteFile
 from students.upload_quotes import restart_clock
@@ -123,8 +124,9 @@ def run(file_id):
     """The measure task's body. With a slot: the file itself if a dead run
     left it stale, then the waiting files oldest first. Without one: nothing
     (a run holding a slot takes the file). Raises KeptFileUnavailable when the
-    storage did not answer; the task retries later and hands nothing on, so an
-    outage is not met with a burst of tasks."""
+    storage did not answer, and WordConversionBusy when no Word converter came
+    free; the task retries later and hands nothing on, so neither is met with
+    a burst of tasks."""
     if not acquire():
         return
     started = time.monotonic()
@@ -136,7 +138,7 @@ def run(file_id):
             if time.monotonic() - started >= RUN_SECONDS:
                 break
             row = _claim(_waiting())
-    except kept_files.KeptFileUnavailable:
+    except (kept_files.KeptFileUnavailable, WordConversionBusy):
         hand_over = False
         raise
     finally:
@@ -262,6 +264,23 @@ def _work(row):
             uploaded, BATCH_UPLOAD_PROMPT
         )
         tokens = page_tokens_of(prepared)
+    except WordConversionBusy:
+        # No Word conversion slot came free: not the file's fault. The row
+        # goes back to STORED and the task tries again (students.tasks), up to
+        # MAX_ATTEMPTS; then the file is left out of the figure, as
+        # requeue_stuck does, so the teacher's quote never waits forever.
+        if row.measure_attempts < MAX_ATTEMPTS:
+            _give_up(row.pk, State.STORED)
+            raise
+        audit_metrics.count("upload_quote_measure_gave_up")
+        _give_up(
+            row.pk,
+            State.MEASURED,
+            readable=None,
+            reason_code="",
+            measured_at=timezone.now(),
+        )
+        return True
     except Exception as exc:  # noqa: BLE001 - any failure is "cannot say"
         reason = reason_of(exc)
         logger.info(

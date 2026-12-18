@@ -47,6 +47,7 @@ import mammoth
 from lxml import etree
 
 from assignments.prosemirror_converter import html_to_prosemirror_json
+from AutoGrader import word_files
 from AutoGrader.reason_codes import LESSON_VARIANT, NO_REMEDIATION, CodedError
 from AutoGrader.uploads import max_upload_size_bytes
 
@@ -57,9 +58,10 @@ logger = logging.getLogger(__name__)
 #: Same page limit as the assignment PDF reader (ai_processor PDFService).
 MAX_PDF_PAGES = 300
 #: A .docx is a zip. Its unpacked size and entry count are checked from the
-#: zip directory before anything is unpacked (zip bomb guard).
-MAX_UNZIPPED_BYTES = 100 * 1024 * 1024
-MAX_ZIP_ENTRIES = 5000
+#: zip directory before anything is unpacked (zip bomb guard). One copy,
+#: shared with Word uploads for assignments and answers.
+MAX_UNZIPPED_BYTES = word_files.MAX_UNZIPPED_BYTES
+MAX_ZIP_ENTRIES = word_files.MAX_ZIP_ENTRIES
 
 _PDF_MAGIC = b"%PDF-"
 _ZIP_MAGIC = b"PK\x03\x04"
