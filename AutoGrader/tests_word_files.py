@@ -47,6 +47,14 @@ OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 TEXT_BODY = '<w:p><w:r><w:t xml:space="preserve">Question 1: 42</w:t></w:r></w:p>'
 
 
+def _entry(name):
+    """A zip entry with a fixed date, so the same arguments give the same
+    bytes (a test can compare a file it built twice)."""
+    entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+    entry.compress_type = zipfile.ZIP_DEFLATED
+    return entry
+
+
 def docx_bytes(
     *,
     body=TEXT_BODY,
@@ -62,7 +70,7 @@ def docx_bytes(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(
-            "[Content_Types].xml",
+            _entry("[Content_Types].xml"),
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-'
@@ -72,37 +80,37 @@ def docx_bytes(
             "</Types>",
         )
         archive.writestr(
-            "_rels/.rels",
+            _entry("_rels/.rels"),
             f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns={PKG_RELS!r}>'
             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
             'officeDocument/2006/relationships/officeDocument" '
             'Target="word/document.xml"/></Relationships>',
         )
         archive.writestr(
-            "word/document.xml",
+            _entry("word/document.xml"),
             f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w={W_NS!r} '
             f"xmlns:r={R_NS!r}><w:body>{body}</w:body></w:document>",
         )
         archive.writestr(
-            "word/_rels/document.xml.rels",
+            _entry("word/_rels/document.xml.rels"),
             f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns={PKG_RELS!r}>'
             f"{document_rels}</Relationships>",
         )
         if settings_rels is not None:
             archive.writestr(
-                "word/_rels/settings.xml.rels",
+                _entry("word/_rels/settings.xml.rels"),
                 f'<?xml version="1.0" encoding="UTF-8"?>'
                 f"<Relationships xmlns={PKG_RELS!r}>{settings_rels}</Relationships>",
             )
         if pages is not None:
             archive.writestr(
-                "docProps/app.xml",
+                _entry("docProps/app.xml"),
                 '<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://'
                 "schemas.openxmlformats.org/officeDocument/2006/extended-properties"
                 f'"><Pages>{pages}</Pages></Properties>',
             )
         for name, data in (extra or {}).items():
-            archive.writestr(name, data)
+            archive.writestr(_entry(name), data)
     return buffer.getvalue()
 
 
