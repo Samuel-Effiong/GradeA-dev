@@ -123,7 +123,7 @@ class AccessTests(SetCreditsBase):
             with self.subTest(key=key), guards_open(flag=False, key=key):
                 response = self.set_credits(self.wallet, 40)
                 self.assertEqual(response.status_code, 200, response.content)
-                self.assertEqual(response.json()["after"], 40.0)
+                self.assertEqual(response.data["after"], 40.0)
                 self.wallet = funded_wallet(f"again-{key}@example.com", raw(50))
 
     def test_time_travel_still_needs_its_switch_and_a_test_key(self):
