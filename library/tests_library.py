@@ -43,6 +43,7 @@ from departments.tests_factories import (
     make_department,
     make_school_with_license,
 )
+from library.testing import make_entry
 from students.models import StudentSubmission
 from tags.models import AssignmentTag, OwnerType, Tag, TagType
 from tags.services import get_or_create_department_tag, get_or_create_tag
@@ -266,31 +267,6 @@ class CopyInTests(_Library):
             "You've reached the limit of 1 assignments. Delete some, then try again.",
             created.content.decode(),
         )
-
-
-@flags_on
-class AddNewTests(_Library):
-    def test_a_member_adds_a_new_entry(self):
-        response = self.api(self.t2).post(
-            self.list_url(),
-            self.new_entry_body(department_id=str(self.other_dept.pk), version=9),
-            format="json",
-        )
-        self.assertEqual(response.status_code, 201, response.content[:400])
-        entry = models.LibraryEntry.objects.get(pk=body(response)["id"])
-        self.assertEqual(entry.department_id, self.dept.pk)  # row 27
-        self.assertEqual(entry.version, 1)
-        self.assertEqual(response["ETag"], '"1"')
-        self.assertEqual(
-            entry.added_by_name, f"{self.t2.first_name} {self.t2.last_name}".strip()
-        )
-        self.assertTrue(entry.raw_input_hash)
-
-    def test_a_title_is_required(self):
-        response = self.api(self.t2).post(
-            self.list_url(), self.new_entry_body(title=" "), format="json"
-        )
-        self.assertEqual(response.status_code, 400)
 
 
 @flags_on
@@ -590,15 +566,14 @@ class SearchTests(_Library):
     (lessons.search) on the entry's own fields, inside the department."""
 
     def add(self, title, text="Plain.", tags=(), user=None):
-        entry = library_service.create_entry(
-            user or self.t1,
+        return make_entry(
             self.dept,
+            user or self.t1,
             title=title,
-            fields={"instructions": text, "raw_input": f"{title} {text}"},
+            tags=tags,
+            instructions=text,
+            raw_input=f"{title} {text}",
         )
-        for tag in tags:
-            models.LibraryEntryTag.objects.create(entry=entry, tag=tag)
-        return entry
 
     def ids(self, params, user=None, url=None):
         response = self.api(user or self.t2).get(url or self.list_url(), params)

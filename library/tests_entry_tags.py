@@ -1,6 +1,6 @@
 """Tags on shared library assignments (owner go 2026-12-18): members set a
-library entry's tags on save, as lessons do (`tag_ids` on PATCH and on POST
-"add new"; no new route).
+library entry's tags on save, as lessons do (`tag_ids` on PATCH and on the
+add, now the school admin's POST only; no new route).
 
 * `tag_ids` is the full new set; [] clears; leaving it out changes nothing.
   A tags-only save goes through If-Match and bumps the version.
@@ -11,7 +11,8 @@ library entry's tags on save, as lessons do (`tag_ids` on PATCH and on POST
   teacher's, unknown, malformed) is the house 404.
 * The cap is an assignment's (50, TOO_MANY_TAGS).
 * Members who may edit (W10); the admin never edits (Q12 A) but adds with
-  tags while `library_admin_may_author` is on.
+  tags while `library_admin_may_author` is on. Members add by copy-in only
+  (owner 2026-12-18), so the add cases here are the admin's.
 * Zero credit; the audit records ids and counts only.
 """
 
@@ -25,6 +26,8 @@ from audit.models import AuditEvent
 from billing.testing.zero_credit import assert_operation_is_zero_credit
 from classrooms.tests_e2_fixtures import make_course
 from lessons.tests_s6_department import _DeptWorld
+from library.testing import make_entry
+from library.tests_library import QUESTIONS
 from tags.models import AssignmentTag, Tag, TagType
 from tags.services import (
     MAX_TAGS_PER_ASSIGNMENT,
@@ -34,7 +37,6 @@ from tags.services import (
 )
 
 models = importlib.import_module("library.models")
-library_service = importlib.import_module("library.service")
 lesson_service = importlib.import_module("lessons.service")
 
 all_on = override_settings(
@@ -61,11 +63,12 @@ class EntryTagsTests(_DeptWorld):
         self.unit = get_or_create_department_tag(
             self.editor, self.dept, TagType.UNIT, "Fractions"
         )[0]
-        self.entry = library_service.create_entry(
-            self.editor,
+        self.entry = make_entry(
             self.dept,
+            self.editor,
             title="Ratios warm-up",
-            fields={"instructions": "Answer all.", "raw_input": "1. 2:4?"},
+            instructions="Answer all.",
+            raw_input="1. 2:4?",
         )
 
     # --- helpers --------------------------------------------------------------
@@ -80,6 +83,25 @@ class EntryTagsTests(_DeptWorld):
 
     def detail_url(self, entry=None):
         return f"{self.list_url()}/{(entry or self.entry).pk}"
+
+    def admin_add(self, title, tag_ids):
+        """The school admin's add (authoring on) with valid content: members
+        add by copy-in only since 2026-12-18."""
+        if not self.dept.library_admin_may_author:
+            self.dept.library_admin_may_author = True
+            self.dept.save(update_fields=["library_admin_may_author"])
+        return self.api(self.admin).post(
+            self.admin_list_url(),
+            {
+                "title": title,
+                "questions": QUESTIONS,
+                "question_count": 1,
+                "total_points": 10,
+                "assignment_type": "OBJECTIVE",
+                "tag_ids": [str(t) for t in tag_ids],
+            },
+            format="json",
+        )
 
     def admin_list_url(self):
         return f"/api/v1/school-admin/departments/{self.dept.pk}/library"
@@ -135,12 +157,8 @@ class EntryTagsTests(_DeptWorld):
         self.assertEqual(response.status_code, 200, response.content[:400])
         self.assertEqual(self.tag_ids(), {self.subject.pk})
 
-    def test_add_new_takes_tag_ids(self):
-        response = self.api(self.editor2).post(
-            self.list_url(),
-            {"title": "Tagged", "tag_ids": [str(self.subject.pk)]},
-            format="json",
-        )
+    def test_the_admins_add_takes_tag_ids(self):
+        response = self.admin_add("Tagged", [self.subject.pk])
         self.assertEqual(response.status_code, 201, response.content[:400])
         entry = models.LibraryEntry.objects.get(pk=body(response)["id"])
         self.assertEqual(self.tag_ids(entry), {self.subject.pk})
@@ -156,9 +174,7 @@ class EntryTagsTests(_DeptWorld):
         self.assertEqual(self.tag_ids(), set())
         self.entry.refresh_from_db()
         self.assertEqual(self.entry.version, 1)
-        added = self.api(self.editor).post(
-            self.list_url(), {"title": "X", "tag_ids": [str(theirs.pk)]}, format="json"
-        )
+        added = self.admin_add("X", [theirs.pk])
         self.assertEqual(added.status_code, 404, added.content[:400])
         self.assertFalse(models.LibraryEntry.objects.filter(title="X").exists())
 
@@ -212,11 +228,7 @@ class EntryTagsTests(_DeptWorld):
         response = self.patch(self.editor, ids)
         self.assertEqual(response.status_code, 400, response.content[:400])
         self.assertEqual(reason(response), "TOO_MANY_TAGS")
-        added = self.api(self.editor).post(
-            self.list_url(),
-            {"title": "Many", "tag_ids": [str(i) for i in ids]},
-            format="json",
-        )
+        added = self.admin_add("Many", ids)
         self.assertEqual(added.status_code, 400, added.content[:400])
         self.assertEqual(reason(added), "TOO_MANY_TAGS")
 
@@ -236,13 +248,7 @@ class EntryTagsTests(_DeptWorld):
         self.assertEqual(self.tag_ids(), set())
 
     def test_the_admin_adds_with_tags_while_authoring_is_on(self):
-        self.dept.library_admin_may_author = True
-        self.dept.save(update_fields=["library_admin_may_author"])
-        response = self.api(self.admin).post(
-            self.admin_list_url(),
-            {"title": "By the admin", "tag_ids": [str(self.unit.pk)]},
-            format="json",
-        )
+        response = self.admin_add("By the admin", [self.unit.pk])
         self.assertEqual(response.status_code, 201, response.content[:400])
         entry = models.LibraryEntry.objects.get(pk=body(response)["id"])
         self.assertEqual(self.tag_ids(entry), {self.unit.pk})
@@ -290,11 +296,7 @@ class EntryTagsTests(_DeptWorld):
         assert_operation_is_zero_credit(
             self,
             "library.add",
-            lambda: self.api(self.editor).post(
-                self.list_url(),
-                {"title": "Zero", "tag_ids": [str(self.unit.pk)]},
-                format="json",
-            ),
+            lambda: self.admin_add("Zero", [self.unit.pk]),
         )
 
     def test_the_audit_records_ids_and_counts_only(self):
@@ -302,11 +304,7 @@ class EntryTagsTests(_DeptWorld):
         edit = AuditEvent.objects.get(action="LIBRARY_EDIT")
         self.assertEqual(edit.metadata["fields"], ["tags"])
         self.assertEqual(edit.metadata["tag_count"], 2)
-        self.api(self.editor).post(
-            self.list_url(),
-            {"title": "Audited", "tag_ids": [str(self.unit.pk)]},
-            format="json",
-        )
+        self.admin_add("Audited", [self.unit.pk])
         add = AuditEvent.objects.filter(action="LIBRARY_ADD").latest("occurred_at")
         self.assertEqual(add.metadata["tag_count"], 1)
         for event in (edit, add):

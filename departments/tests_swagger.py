@@ -30,7 +30,6 @@ WITH_BODY = {
         )
     ),
     # D/F2 S7: the shared library (the admin's PATCH takes no body).
-    ("post", "/api/v1/departments/{department_id}/library"),
     ("post", "/api/v1/departments/{department_id}/library/copy-in"),
     ("patch", "/api/v1/departments/{department_id}/library/{entry_id}"),
     ("post", "/api/v1/school-admin/departments/{department_id}/library"),
@@ -91,11 +90,12 @@ class DepartmentSwaggerTests(APITestCase):
     def test_there_are_forty_one_department_operations(self):
         # F1's ten, D/F2 C2's six department tag operations per prefix, S6's
         # seven department lesson operations (list and upload on each prefix;
-        # the admin's read, save and delete), and S7's eleven library
-        # operations (copy-out lives under /library), S9's three admin version
-        # operations (list, read, restore), S4's admin lesson generation, and
-        # the admin's lesson search and download (owner 2026-12-18).
-        self.assertEqual(len(list(self.operations())), 46)
+        # the admin's read, save and delete), and S7's library operations,
+        # ten since members add by copy-in only (owner 2026-12-18; copy-out
+        # lives under /library), S9's three admin version operations (list,
+        # read, restore), S4's admin lesson generation, and the admin's
+        # lesson search and download (owner 2026-12-18).
+        self.assertEqual(len(list(self.operations())), 45)
 
     def test_generating_the_schema_reports_nothing_for_department_views(self):
         self.assertEqual(self.problems, [])
