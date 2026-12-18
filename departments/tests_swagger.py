@@ -41,6 +41,10 @@ WITH_BODY = {
 ALWAYS_REFUSED = {
     ("patch", "/api/v1/school-admin/departments/{department_id}/library/{entry_id}"),
 }
+#: Operations whose success is a file (PDF or Word), not JSON.
+FILE_REPLIES = {
+    ("get", "/api/v1/school-admin/departments/{department_id}/lessons/{id}/download"),
+}
 SUCCESS = {"get": "200", "post": None, "patch": "200", "delete": None}
 
 
@@ -89,8 +93,9 @@ class DepartmentSwaggerTests(APITestCase):
         # seven department lesson operations (list and upload on each prefix;
         # the admin's read, save and delete), and S7's eleven library
         # operations (copy-out lives under /library), S9's three admin version
-        # operations (list, read, restore), and S4's admin lesson generation.
-        self.assertEqual(len(list(self.operations())), 44)
+        # operations (list, read, restore), S4's admin lesson generation, and
+        # the admin's lesson search and download (owner 2026-12-18).
+        self.assertEqual(len(list(self.operations())), 46)
 
     def test_generating_the_schema_reports_nothing_for_department_views(self):
         self.assertEqual(self.problems, [])
@@ -110,6 +115,10 @@ class DepartmentSwaggerTests(APITestCase):
                     missing.append(f"{where}: documents a success it never gives")
             elif not ok:
                 missing.append(f"{where}: no success response")
+            elif (method, path) in FILE_REPLIES:
+                content = responses[ok[0]].get("content", {})
+                if not all(c.get("schema") for c in content.values()) or not content:
+                    missing.append(f"{where}: no success schema")
             elif method != "delete" or ok != ["204"]:
                 content = responses[ok[0]].get("content", {})
                 if not content.get("application/json", {}).get("schema"):
