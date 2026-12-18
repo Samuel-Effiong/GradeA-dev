@@ -844,12 +844,15 @@ class CodedErrorTests(SimpleTestCase):
         self.assertEqual(str(error), "p07.pdf is 312 pages and the limit is 300 pages.")
 
     def test_defaults_fill_a_param_the_raiser_left_out(self):
-        error = CodedError(
-            ReasonCode.FILE_TYPE_UNSUPPORTED,
-            params={"file_name": "notes.txt", "detected_type": "text"},
-        )
+        # Word on: whether this host can sandbox it is not this test's point.
+        with patch("AutoGrader.word_files.available", return_value=True):
+            error = CodedError(
+                ReasonCode.FILE_TYPE_UNSUPPORTED,
+                params={"file_name": "notes.txt", "detected_type": "text"},
+            )
+            message = str(error)
         # Word uploads (owner 2026-12-17): the approved list names Word.
-        self.assertIn("PDF, Word (.docx), JPEG, PNG, GIF, WebP", str(error))
+        self.assertIn("PDF, Word (.docx), JPEG, PNG, GIF, WebP", message)
 
     def test_display_shapes_the_message_but_never_the_params(self):
         # S6b N1: params are numbers; the message shows them formatted.

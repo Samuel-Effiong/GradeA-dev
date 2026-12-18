@@ -225,7 +225,9 @@ class StudentUploadAnswersWithItsOwnCode(APITestCase):
     # -- #4 FILE_TYPE_UNSUPPORTED ----------------------------------------------
 
     def test_a_text_file_is_an_unsupported_type_listing_every_accepted_type(self):
-        response = self.post(upload("notes.txt", b"my answers", "text/plain"))
+        # Word on: whether this host can sandbox it is not this test's point.
+        with patch("AutoGrader.word_files.available", return_value=True):
+            response = self.post(upload("notes.txt", b"my answers", "text/plain"))
 
         body = self.assertCoded(
             response,
