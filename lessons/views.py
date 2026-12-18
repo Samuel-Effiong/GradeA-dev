@@ -160,12 +160,18 @@ class LessonSearchView(DarkUntilEnabled, GenericAPIView):
 
     permission_classes = (IsTeacher,)
     serializer_class = LessonSearchRowSerializer
+    query_serializer: type[serializers.Serializer] = LessonSearchQuerySerializer
+
+    def search(self, request, filters):
+        """The rows for the validated `filters` (the admin's route narrows
+        them to one department)."""
+        return search_lessons(request.user, **filters)
 
     @docs.SEARCH
-    def get(self, request):
-        params = LessonSearchQuerySerializer(data=request.query_params)
+    def get(self, request, **kwargs):
+        params = self.query_serializer(data=request.query_params)
         params.is_valid(raise_exception=True)
-        found = search_lessons(request.user, **params.validated_data)
+        found = self.search(request, params.validated_data)
         page = self.paginate_queryset(found)
         rows = page if page is not None else found
         context = {"q": params.validated_data.get("q")}

@@ -12,6 +12,9 @@ from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.db.models import F, FloatField, Q, Value
 from django.db.models.functions import Coalesce, Substr
 
+from tags import services as tag_services
+from tags.models import Tag
+
 from . import access
 
 #: How much of a lesson's text is read to cut an excerpt (bounded reads).
@@ -43,6 +46,16 @@ def text_filter(lessons, query, vector=None):
     )
 
 
+def hides_a_tag(user, tag_ids):
+    """True when a tag in `tag_ids` is one `user` may not see (C3 §3.1): a
+    hidden department LESSON tag matches nothing, as in library search, so
+    its count is never revealed."""
+    if not tag_ids:
+        return False
+    shown = tag_services.visible_to(Tag.objects.filter(pk__in=list(tag_ids)), user)
+    return bool(set(tag_ids) - set(shown.values_list("pk", flat=True)))
+
+
 def search_lessons(
     user,
     *,
@@ -53,10 +66,18 @@ def search_lessons(
     edited_to=None,
     scope="all",
     department_id=None,
+    department=None,
 ):
     """The lessons `user` may read that match every given filter, best
-    first (or most recently edited first without `q`)."""
-    if department_id:
+    first (or most recently edited first without `q`). `department` is one
+    the caller already reached (the school admin's search,
+    `access.admin_lesson_department`); it takes the place of `scope` and
+    `department_id`."""
+    if department is not None:
+        lessons = access.department_lessons(user, department)
+        if hides_a_tag(user, tag_ids):
+            lessons = lessons.none()
+    elif department_id:
         department = access.member_department(user, department_id)
         lessons = access.department_lessons(user, department)
     elif scope == "mine":

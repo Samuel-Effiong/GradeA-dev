@@ -11,6 +11,7 @@ from drf_spectacular.utils import (
 from rest_framework import serializers
 
 from .serializers import (
+    AdminLessonSearchQuerySerializer,
     LessonGenerateEstimateSerializer,
     LessonGenerateSerializer,
     LessonGenerateStartedSerializer,
@@ -160,6 +161,23 @@ SEARCH = extend_schema(
     "carries a plain-text excerpt. A department you are not a member of is "
     "404.",
     parameters=[LessonSearchQuerySerializer],
+    responses={
+        200: LessonSearchRowSerializer(many=True),
+        400: OpenApiResponse(ERROR_BODY, description="A filter is not valid."),
+        403: FORBIDDEN,
+        404: NOT_FOUND,
+    },
+)
+
+ADMIN_SEARCH = extend_schema(
+    tags=[ADMIN_TAG],
+    summary="Search a department's lessons (school admin)",
+    description="The department's published lessons and your own drafts, "
+    "filtered as GET /lessons/search filters (no scope or department_id: the "
+    "path gives the department). q finds words in the title or the lesson "
+    "text (titles rank first) and parts of a title. Each row carries a "
+    "plain-text excerpt. A department outside your school is 404.",
+    parameters=[AdminLessonSearchQuerySerializer],
     responses={
         200: LessonSearchRowSerializer(many=True),
         400: OpenApiResponse(ERROR_BODY, description="A filter is not valid."),

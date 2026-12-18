@@ -185,14 +185,14 @@ class AdminDownloadTests(_AdminWorld):
         with self.render_pdf() as render:
             pdf = api.get(download_url(self.dept, lesson.pk, "pdf"))
             default = api.get(download_url(self.dept, lesson.pk))
-        self.assertEqual(pdf.status_code, 200, pdf.content[:300])
+        self.assertEqual(pdf.status_code, 200)
         self.assertEqual(pdf["Content-Type"], "application/pdf")
         self.assertEqual(b"".join(pdf.streaming_content), FAKE_PDF)
         self.assertIn('filename="Fractions week 3.pdf"', pdf["Content-Disposition"])
         self.assertEqual(default["Content-Type"], "application/pdf")
         self.assertEqual(render.call_count, 1)  # the second came from the cache
         docx = api.get(download_url(self.dept, lesson.pk, "docx"))
-        self.assertEqual(docx.status_code, 200, docx.content[:300])
+        self.assertEqual(docx.status_code, 200)
         self.assertTrue(
             zipfile.is_zipfile(io.BytesIO(b"".join(docx.streaming_content)))
         )
@@ -200,7 +200,7 @@ class AdminDownloadTests(_AdminWorld):
     def test_the_admins_own_draft_downloads(self):
         draft = self.make(actor=self.admin, publish=False)
         response = client(self.admin).get(download_url(self.dept, draft.pk, "docx"))
-        self.assertEqual(response.status_code, 200, response.content[:300])
+        self.assertEqual(response.status_code, 200)
 
     def test_a_lesson_the_admin_cannot_reach_is_404_and_nothing_renders(self):
         theirs = self.make(actor=self.editor2, publish=False)

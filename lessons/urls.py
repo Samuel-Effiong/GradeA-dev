@@ -68,6 +68,12 @@ urlpatterns = [
         department_views.AdminDepartmentLessonUploadView.as_view(),
         name="admin-department-lesson-upload",
     ),
+    # Before the detail route, whose <pk> would otherwise match "search".
+    path(
+        "school-admin/departments/<str:department_id>/lessons/search",
+        department_views.AdminDepartmentLessonSearchView.as_view(),
+        name="admin-department-lesson-search",
+    ),
     # S4: before the detail route, whose <pk> would otherwise match "generate".
     path(
         "school-admin/departments/<str:department_id>/lessons/generate",
@@ -78,6 +84,11 @@ urlpatterns = [
         "school-admin/departments/<str:department_id>/lessons/<str:pk>",
         department_views.AdminDepartmentLessonDetailView.as_view(),
         name="admin-department-lesson-detail",
+    ),
+    path(
+        "school-admin/departments/<str:department_id>/lessons/<str:pk>/download",
+        department_views.AdminDepartmentLessonDownloadView.as_view(),
+        name="admin-department-lesson-download",
     ),
     path(
         "school-admin/departments/<str:department_id>/lessons/<str:pk>/versions",
