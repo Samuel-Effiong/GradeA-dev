@@ -1,10 +1,11 @@
 """
-QA-ONLY: lower an account's spendable AI credits to a chosen amount.
+Lower an account's spendable AI credits to a chosen amount.
 
 Lets a tester reach "low on credits" and "out of credits" without paying for
-AI work. Behind the same three guards as the time-travel endpoint
-(billing/qa_time_travel.py): ENABLE_BILLING_TIME_TRAVEL, a Stripe TEST key,
-and superadmin auth.
+AI work. Super admins only, with no other check (owner 2026-12-18): it works
+with ENABLE_BILLING_TIME_TRAVEL off and with a live Stripe key, so on every
+server, production included. The time-travel endpoint
+(billing/qa_time_travel.py) keeps both of those checks.
 
 Everything lives in this module so it can be deleted whole, with its route in
 billing/urls.py and its label in audit/serializers.py.
@@ -19,7 +20,6 @@ Credits on hold for running work are not touched.
 import logging
 
 from django.db import models, transaction
-from django.http import Http404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
@@ -42,7 +42,6 @@ from .models import (
     CreditLedgerType,
     CreditWallet,
 )
-from .qa_time_travel import _time_travel_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -189,9 +188,7 @@ class QASetCreditsView(APIView):
         tags=["QA"],
         summary="QA: lower an account's credits to a chosen amount",
         description=(
-            "QA-only. Requires ENABLE_BILLING_TIME_TRAVEL=True, a Stripe TEST "
-            "key, and superadmin auth; returns 404 when either setting is "
-            "missing.\n\n"
+            "Super admin only.\n\n"
             "`credits` is the number of AI credits the account is left able to "
             "spend, not the number to remove. It can only lower: more than the "
             "account has now is a 400, and the same amount changes nothing. "
@@ -206,10 +203,6 @@ class QASetCreditsView(APIView):
         responses={200: QASetCreditsResponseSerializer},
     )
     def post(self, request, *args, **kwargs):
-        if not _time_travel_enabled():
-            # 404, not 403: the endpoint is not acknowledged when disabled.
-            raise Http404()
-
         serializer = QASetCreditsRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data["user_id"]
