@@ -30,7 +30,7 @@ from AutoGrader.reason_codes import CodedError
 from billing.zero_credit import register_zero_credit_operations, zero_credit_scope
 from lessons.service import edit_time_display
 from tags import services as tag_services
-from tags.models import AssignmentTag
+from tags.models import AssignmentTag, OwnerType, Tag, TagType
 
 from . import access
 from .models import LibraryEntry, LibraryEntryTag
@@ -137,6 +137,69 @@ def _check_room(department):
         raise CodedError("LIBRARY_LIMIT_REACHED", params={"limit": limit})
 
 
+#: The tag types a member may set on an entry: the department's own Subject,
+#: Unit and Lesson tags.
+SETTABLE_TYPES = (TagType.SUBJECT, TagType.UNIT, TagType.LESSON)
+
+
+def _parse_tag_ids(tag_ids):
+    """`tag_ids` as a list of distinct ids, None when not given. Over the
+    cap is TOO_MANY_TAGS (an assignment's cap, checked before parsing); a
+    malformed id is the house 404, as an unknown one."""
+    if tag_ids is None:
+        return None
+    if isinstance(tag_ids, (str, bytes)) or not hasattr(tag_ids, "__iter__"):
+        raise ValidationError({"tag_ids": ["Expected a list of items."]})
+    tag_ids = list(tag_ids)
+    if len(tag_ids) > tag_services.MAX_TAGS_PER_ASSIGNMENT:
+        raise CodedError("TOO_MANY_TAGS")
+    return tag_services._as_ids(tag_ids)
+
+
+def _department_tags(department, ids, actor, current=frozenset()):
+    """The tags named by `ids`, locked (by pk), in that order: each one of
+    the department's own Subject, Unit or Lesson tags, else the house 404
+    (another owner's tag is never revealed). A Lesson tag being added must
+    point at a published lesson of the department and be visible to
+    `actor`; a link already in `current` is kept even if its tag is hidden
+    now (as set_assignment_tags). Run after the entry row is locked."""
+    found = {
+        tag.pk: tag
+        for tag in Tag.objects.select_for_update()
+        .filter(
+            pk__in=ids,
+            owner_type=OwnerType.DEPARTMENT,
+            department_id=department.pk,
+            tag_type__in=SETTABLE_TYPES,
+        )
+        .order_by("pk")
+    }
+    if len(found) != len(ids):
+        raise Http404(tag_services.NOT_FOUND)
+    adding = [
+        found[tag_id]
+        for tag_id in ids
+        if found[tag_id].tag_type == TagType.LESSON and tag_id not in current
+    ]
+    if adding:
+        _, lessons, _, _ = tag_services._lessons()
+        by_pk = lessons.objects.in_bulk([tag.lesson_id for tag in adding])
+        visible = set(
+            tag_services.visible_to(
+                Tag.objects.filter(pk__in=[tag.pk for tag in adding]), actor
+            ).values_list("pk", flat=True)
+        )
+        for tag in adding:
+            lesson = by_pk.get(tag.lesson_id)
+            if (
+                lesson is None
+                or tag.pk not in visible
+                or not tag_services._department_may_point_at(department, lesson)
+            ):
+                raise Http404(tag_services.NOT_FOUND)
+    return [found[tag_id] for tag_id in ids]
+
+
 def _set_tags(entry, tags):
     wanted = {tag.pk for tag in tags}
     current = set(
@@ -154,8 +217,9 @@ def _set_tags(entry, tags):
 # --- add: new, or copied in from the teacher's own assignment ---------------------
 
 
-def _create(actor, department, *, title, content, tags):
-    _check_room(department)
+def _create(actor, department, *, title, content, tags, room_checked=False):
+    if not room_checked:
+        _check_room(department)
     title = _check_title(title)
     now = timezone.now()
     entry = LibraryEntry.objects.create(
@@ -172,10 +236,12 @@ def _create(actor, department, *, title, content, tags):
     return entry
 
 
-def create_entry(actor, department, *, title, fields, request=None):
+def create_entry(actor, department, *, title, fields, tag_ids=None, request=None):
     """A new entry from the given content (members who may edit; the admin
     only while `library_admin_may_author` is on). `fields` holds content
-    field values; the hash is derived from `raw_input`."""
+    field values; the hash is derived from `raw_input`. `tag_ids`: the
+    department's own tags to set (see _department_tags)."""
+    ids = _parse_tag_ids(tag_ids) or []
     content = {
         name: fields.get(name)
         for name in copying.CONTENT_FIELDS
@@ -188,12 +254,23 @@ def create_entry(actor, department, *, title, fields, request=None):
         else:
             require_member_edit(actor, department)
         with zero_credit_scope(ADD):
-            entry = _create(actor, department, title=title, content=content, tags=())
+            # The department row (_check_room), then the tags, then the new
+            # entry.
+            _check_room(department)
+            tags = _department_tags(department, ids, actor)
+            entry = _create(
+                actor,
+                department,
+                title=title,
+                content=content,
+                tags=tags,
+                room_checked=True,
+            )
         _audit(
             AuditAction.LIBRARY_ADD,
             entry,
             actor,
-            {"version": entry.version},
+            {"version": entry.version, "tag_count": len(tags)},
             department=department,
             request=request,
         )
@@ -313,10 +390,13 @@ def _conflict(row):
     )
 
 
-def update_entry(entry, actor, *, expected_version, fields, request=None):
+def update_entry(entry, actor, *, expected_version, fields, tag_ids=None, request=None):
     """Save the given fields if the entry is still at `expected_version`,
     else refuse with LB1. Members who may edit only (the admin never, Q12
-    A: the view refuses first). Returns the saved row."""
+    A: the view refuses first). `tag_ids`, when given, is the entry's full
+    new set of tags ([] clears; see _department_tags). Returns the saved
+    row."""
+    ids = _parse_tag_ids(tag_ids)
     with transaction.atomic():
         department = entry.department
         require_member_edit(actor, department)
@@ -334,6 +414,16 @@ def update_entry(entry, actor, *, expected_version, fields, request=None):
                 if value != getattr(row, name):
                     setattr(row, name, value)
                     changed.append(name)
+            if ids is not None:
+                # Lock order: the entry row (above), then the tags.
+                current = set(
+                    LibraryEntryTag.objects.filter(entry=row).values_list(
+                        "tag_id", flat=True
+                    )
+                )
+                tags = _department_tags(department, ids, actor, current)
+                if _set_tags(row, tags):
+                    changed.append("tags")
             if "raw_input" in changed:
                 row.raw_input_hash = _hash(row.raw_input)
             row.version += 1
@@ -356,7 +446,8 @@ def update_entry(entry, actor, *, expected_version, fields, request=None):
             AuditAction.LIBRARY_EDIT,
             row,
             actor,
-            {"version": row.version, "fields": sorted(changed)},
+            {"version": row.version, "fields": sorted(changed)}
+            | ({} if ids is None else {"tag_count": len(ids)}),
             department=department,
             request=request,
         )

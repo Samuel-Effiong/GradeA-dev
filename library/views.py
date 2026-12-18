@@ -106,6 +106,16 @@ def _expected_version(request):
         return -1
 
 
+def _check_tag_count(request):
+    """The tag cap before the body is parsed, so 10,000 ids cost nothing."""
+    raw = request.data.get("tag_ids") if hasattr(request.data, "get") else None
+    if (
+        isinstance(raw, list)
+        and len(raw) > service.tag_services.MAX_TAGS_PER_ASSIGNMENT
+    ):
+        raise CodedError("TOO_MANY_TAGS")
+
+
 def _results(results):
     succeeded = sum(1 for item in results if item["ok"])
     return Response(
@@ -140,12 +150,19 @@ class _ListAndAdd(DarkUntilDepartments, GenericAPIView):
 
     def post(self, request, department_id):
         department = self.department(request, department_id)
+        _check_tag_count(request)
         body = LibraryEntryWriteSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         fields = dict(body.validated_data)
         title = fields.pop("title")
+        tag_ids = fields.pop("tag_ids", None)
         entry = service.create_entry(
-            request.user, department, title=title, fields=fields, request=request
+            request.user,
+            department,
+            title=title,
+            fields=fields,
+            tag_ids=tag_ids,
+            request=request,
         )
         return _with_etag(entry, request.user, status.HTTP_201_CREATED)
 
@@ -215,11 +232,16 @@ class MemberLibraryView(_ListAndAdd):
         summary="Add a new library assignment (member)",
         description="A new entry from the given content, for members who may "
         "edit. A title the library already holds with the same content gets "
-        '"(copy)". No credits.',
+        '"(copy)". `tag_ids` (optional) sets its tags: the department\'s own '
+        "Subject, Unit and Lesson tags, up to 50 (TOO_MANY_TAGS); a Lesson tag "
+        "must point at a published lesson of the department; any other id is "
+        "404. No credits.",
         request=LibraryEntryWriteSerializer,
         responses={
             201: LibraryEntrySerializer,
-            400: OpenApiResponse(ERROR_BODY, description="A field is not valid."),
+            400: OpenApiResponse(
+                ERROR_BODY, description="A field is not valid, or TOO_MANY_TAGS."
+            ),
             403: FORBIDDEN,
             404: NOT_FOUND,
             409: OpenApiResponse(ERROR_BODY, description="LIBRARY_LIMIT_REACHED"),
@@ -244,15 +266,23 @@ class MemberEntryView(_Entry):
     @extend_schema(
         tags=[MEMBER_TAG],
         summary="Save a library assignment (member)",
-        description="Change the title or content. If-Match must name the "
-        "version the edit was made from: an older one is 412 "
+        description="Change the title, content or tags. If-Match must name "
+        "the version the edit was made from: an older one is 412 "
         "LIBRARY_EDIT_CONFLICT (who saved last, and when), none is 428 "
-        "LIBRARY_VERSION_REQUIRED. Members who may edit only.",
+        "LIBRARY_VERSION_REQUIRED; every save, a tags-only one too, adds one "
+        "to the version. `tag_ids` (optional) is the full new set of tags "
+        "([] clears; leave it out to keep them): the department's own "
+        "Subject, Unit and Lesson tags, up to 50 (TOO_MANY_TAGS). A Lesson "
+        "tag being added must point at a published lesson of the department; "
+        "a tag already on the entry stays even if it is hidden now. Any other "
+        "id is 404. Members who may edit only.",
         parameters=[IF_MATCH],
         request=LibraryEntryWriteSerializer,
         responses={
             200: LibraryEntrySerializer,
-            400: OpenApiResponse(ERROR_BODY, description="A field is not valid."),
+            400: OpenApiResponse(
+                ERROR_BODY, description="A field is not valid, or TOO_MANY_TAGS."
+            ),
             403: FORBIDDEN,
             404: NOT_FOUND,
             412: OpenApiResponse(ERROR_BODY, description="LIBRARY_EDIT_CONFLICT"),
@@ -262,13 +292,17 @@ class MemberEntryView(_Entry):
     def patch(self, request, department_id, entry_id):
         entry = self.entry(request, department_id, entry_id)
         expected = _expected_version(request)
+        _check_tag_count(request)
         body = LibraryEntryWriteSerializer(data=request.data, partial=True)
         body.is_valid(raise_exception=True)
+        fields = dict(body.validated_data)
+        tag_ids = fields.pop("tag_ids", None)
         saved = service.update_entry(
             entry,
             request.user,
             expected_version=expected,
-            fields=dict(body.validated_data),
+            fields=fields,
+            tag_ids=tag_ids,
             request=request,
         )
         return _with_etag(saved, request.user)
@@ -357,11 +391,14 @@ class AdminLibraryView(_ListAndAdd):
         summary="Add a new library assignment (school admin)",
         description="Only while the department lets the admin author "
         "(library_admin_may_author, off by default): otherwise 403 "
-        "LIBRARY_ADMIN_MAY_NOT_ADD.",
+        "LIBRARY_ADMIN_MAY_NOT_ADD. `tag_ids` (optional) sets its tags, as "
+        "for a member.",
         request=LibraryEntryWriteSerializer,
         responses={
             201: LibraryEntrySerializer,
-            400: OpenApiResponse(ERROR_BODY, description="A field is not valid."),
+            400: OpenApiResponse(
+                ERROR_BODY, description="A field is not valid, or TOO_MANY_TAGS."
+            ),
             403: OpenApiResponse(ERROR_BODY, description="LIBRARY_ADMIN_MAY_NOT_ADD"),
             404: NOT_FOUND,
             409: OpenApiResponse(ERROR_BODY, description="LIBRARY_LIMIT_REACHED"),
