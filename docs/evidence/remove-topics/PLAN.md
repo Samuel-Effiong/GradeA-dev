@@ -103,7 +103,24 @@ gets these through the normal beta-to-main merge.
   `unique_topic_name_per_course` constraint.
 - This is where ruling 1B takes effect: the 15 beta topics are gone.
 
-**Rollback of push 2:**
+**Deploy window (short):** the migrations run before the new release takes over.
+- Until it does, the old release can't delete a course: it still looks for
+  `classrooms_topic`. The delete fails and rolls back; nothing is lost.
+- Assignment saves work on both releases throughout.
+
+**Locks** (measured on a local copy with 200,000 assignments, 110 MB):
+- 0048 holds its exclusive locks for 8-14 ms (both assignment tables and
+  `classrooms_topic`); 0022 holds one on `classrooms_course` for 7-13 ms.
+- Both set `lock_timeout` to 5 s. Behind a long open transaction the migration
+  gives up and the deploy stops with the old release still serving. Deploy again.
+
+**Rollback of push 2: reverse the code and the migrations together.**
+- Old code on the new schema can't delete a course.
+- The push-1 release doesn't have these two migration files, so reverse them
+  first, from the push-2 code: `migrate classrooms 0021`, then
+  `migrate assignments 0047`. Then roll the code back.
+- Don't run push-2 code against a push-1 database that has topic rows: it can't
+  delete a course that owns any.
 - Migrating back recreates the schema empty.
 - The topic rows are lost. Ruling 1B accepts that.
 
@@ -511,6 +528,8 @@ deploy. Ship push 1 and push 2 to main in separate releases (§3).
 
 **R4. Queued work.** Celery messages and kept-upload relaunches from before
 push 1 carry `topic_id`. The task kwarg stays (ignored) until push 2.
+Push 2 removes it: nothing has sent it since push 1, and a retry or a quote
+confirm passes on `category_id` only.
 
 **R5. Caches.**
 - Dashboards: the new key suffixes.
