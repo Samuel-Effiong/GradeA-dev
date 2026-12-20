@@ -7,8 +7,9 @@ same 404, so an answer never says that something exists.
 
 Rights (owner Q7 A, Q11 B, Q12 A):
 - live members read and copy out (a restricted member too, FR-F-07);
-- members who may edit (`can_member_edit(..., "library")`) add, copy in,
-  edit, and remove the entries they added;
+- members who may edit (`can_member_edit(..., "library")`) add by copy-in
+  (their own course assignments; owner 2026-12-18), edit, and remove the
+  entries they added;
 - the school admin of the school reads and removes; adds only while the
   department's `library_admin_may_author` is on (data, BE-F-08, D-09);
   never edits, never copies out (an admin has no courses).

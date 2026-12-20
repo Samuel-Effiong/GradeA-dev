@@ -106,8 +106,9 @@ CONCEALED_ROUTES = frozenset(
         "lesson-generate-estimate",
         "lesson-generate",
         "admin-department-lesson-generate",
-        # D/F2 S7: the shared library is dark until DEPARTMENTS_ENABLED.
-        "department-library-list",
+        # D/F2 S7: the shared library is dark until DEPARTMENTS_ENABLED. The
+        # member list route has no write since members add by copy-in only
+        # (owner 2026-12-18), so it is not listed.
         "department-library-copy-in",
         "department-library-detail",
         "library-copy-out",

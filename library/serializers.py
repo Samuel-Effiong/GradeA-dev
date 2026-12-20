@@ -85,7 +85,7 @@ class _TagId(serializers.CharField):
 
 
 class LibraryEntryWriteSerializer(serializers.Serializer):
-    """POST (add new) and PATCH (save). Department, version, the adder and
+    """The admin's POST (add new) and a member's PATCH (save). Department, version, the adder and
     the hash are not here, so a body naming them changes nothing (row 27)."""
 
     title = serializers.CharField(max_length=255)
@@ -94,12 +94,10 @@ class LibraryEntryWriteSerializer(serializers.Serializer):
     )
     raw_input = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     questions = serializers.JSONField(required=False, allow_null=True)
-    total_points = serializers.IntegerField(
-        required=False, allow_null=True, min_value=0
-    )
-    question_count = serializers.IntegerField(
-        required=False, allow_null=True, min_value=0
-    )
+    # No bounds here: the question checks (library.service.check_questions)
+    # refuse 0 and below with the assignment save's own messages.
+    total_points = serializers.IntegerField(required=False, allow_null=True)
+    question_count = serializers.IntegerField(required=False, allow_null=True)
     assignment_type = serializers.ChoiceField(
         choices=AssignmentTypes.choices, required=False
     )

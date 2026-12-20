@@ -29,6 +29,7 @@ from django.test import TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
 from assignments import copy as copying
+from assignments.models import Assignment
 from audit.enums import AuditAction, ReasonCode
 from audit.models import AuditEvent
 from AutoGrader.reason_codes import REASON_CODES, CodedError
@@ -37,6 +38,7 @@ from billing.testing.zero_credit import assert_operation_is_zero_credit
 from departments import service as department_service
 from departments.models import DepartmentMembership
 from lessons.tests_s6_department import _DeptWorld, doc
+from library.tests_library import QUESTIONS
 from tags._c1_test_fixtures import World, data, envelope
 from tags.models import AssignmentTag, OwnerType, Tag, TagType
 
@@ -70,6 +72,10 @@ class _World(_DeptWorld):
         self.a1 = self.w.assignment(self.course, "Cells")
         self.a2 = self.w.assignment(self.course, "Genetics")
         self.b1 = self.w.assignment(self.course2, "Forces")
+        # Copy-in takes assignments with questions only (owner 2026-12-18).
+        Assignment.objects.filter(pk__in=[self.a1.pk, self.a2.pk, self.b1.pk]).update(
+            questions=QUESTIONS
+        )
 
     def own(self, teacher, title="My fractions"):
         return lesson_service.create_lesson(
@@ -87,6 +93,7 @@ class _World(_DeptWorld):
     def entry_with(self, *tags):
         """A library entry of self.dept carrying `tags` (department tags)."""
         source = self.w.assignment(self.course, "Shared")
+        Assignment.objects.filter(pk=source.pk).update(questions=QUESTIONS)
         entry = library_service.copy_in(self.editor, self.dept, [source.pk])[0]
         entry = library_service.LibraryEntry.objects.get(pk=entry["entry_id"])
         library_service._set_tags(entry, tags)

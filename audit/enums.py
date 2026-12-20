@@ -434,6 +434,10 @@ class ReasonCode(models.TextChoices):
         "School admin may not edit the library",
     )
     LIBRARY_LIMIT_REACHED = "LIBRARY_LIMIT_REACHED", "Library limit reached"
+    ASSIGNMENT_NOT_READY_TO_COPY = (
+        "ASSIGNMENT_NOT_READY_TO_COPY",
+        "Assignment not ready to copy into the library",
+    )
     # Upload quote (plan rev 3 section 3): what an upload will cost, asked
     # before anything is processed. Wording approved by the owner, 2026-11-20
     # (docs/evidence/upload-quotes/WORDING.md).

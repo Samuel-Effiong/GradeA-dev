@@ -473,7 +473,7 @@ class D0DepartmentRoutesColdWarm(TestCase):
             cls.w = build_world()
             # D/F2 row 22: something to show in D1's lesson and library lists.
             from lessons import service as lessons_service
-            from library import service as library_service
+            from library.testing import make_entry
 
             lesson = lessons_service.create_lesson(
                 cls.w.t1,
@@ -485,9 +485,7 @@ class D0DepartmentRoutesColdWarm(TestCase):
             lessons_service.update_lesson(
                 lesson, cls.w.t1, expected_version=1, status="PUBLISHED"
             )
-            library_service.create_entry(
-                cls.w.t1, cls.w.d1, title="Matrix entry", fields={}
-            )
+            make_entry(cls.w.d1, cls.w.t1, title="Matrix entry")
 
     def setUp(self):
         cache.clear()

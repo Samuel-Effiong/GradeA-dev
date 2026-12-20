@@ -32,6 +32,7 @@ from departments.tests_factories import (
     make_school_with_license,
 )
 from lessons.tests_s6_department import _DeptWorld
+from library.testing import make_entry
 from library.tests_library import _Library
 from tags._c1_test_fixtures import World
 from tags.models import AssignmentTag, TagType
@@ -281,9 +282,7 @@ class RouteSweepTests(_DeptWorld):
     def setUp(self):
         super().setUp()
         self.lesson = self.make()
-        self.entry = library_service.create_entry(
-            self.editor, self.dept, title="Shared quiz", fields={"raw_input": "Q1"}
-        )
+        self.entry = make_entry(self.dept, self.editor, raw_input="Q1")
         self.kwargs = {
             "pk": self.lesson.pk,
             "department_id": self.dept.pk,
@@ -463,10 +462,12 @@ class LibraryRowsTests(_Library):
         entry = self.entry(self.t1)
         api = self.api(self.outsider)
         missing_dept = f"/api/v1/departments/{uuid.uuid4()}/library"
+        # Members add by copy-in only (owner 2026-12-18).
+        copy_in = {"assignment_ids": [str(self.a1.pk)]}
         same_body(
             self,
-            api.post(self.list_url(), self.new_entry_body(), format="json"),
-            api.post(missing_dept, self.new_entry_body(), format="json"),
+            api.post(f"{self.list_url()}/copy-in", copy_in, format="json"),
+            api.post(f"{missing_dept}/copy-in", copy_in, format="json"),
         )
         same_body(
             self,
@@ -509,9 +510,7 @@ class LibraryRowsTests(_Library):
             library_service.update_entry(
                 entry, self.t2, expected_version=1, fields={"title": "Halves"}
             )
-            library_service.create_entry(
-                self.t2, self.dept, title="Ratios", fields={"raw_input": "2:4"}
-            )
+            library_service.copy_in(self.t2, self.dept, [self.a2.pk])
             library_service.delete_entry(entry, self.t1)
         self.assertEqual(seen, [("library", True, True)] * 3)
 
@@ -521,9 +520,6 @@ class LibraryRowsTests(_Library):
         writes = {
             "save": lambda: library_service.update_entry(
                 entry, self.t2, expected_version=1, fields={"title": "Z"}
-            ),
-            "add": lambda: library_service.create_entry(
-                self.t2, self.dept, title="Ratios", fields={}
             ),
             "remove": lambda: library_service.delete_entry(entry, self.t1),
             "copy in": lambda: library_service.copy_in(
@@ -586,8 +582,12 @@ class LibraryRowsTests(_Library):
                 self.assertNotIn(tag.name, response.content.decode())
 
     def test_the_body_cannot_add_to_another_department(self):  # row 27
-        created = self.api(self.t1).post(
-            self.list_url(),
+        # Members add by copy-in only (owner 2026-12-18); the admin's add
+        # (authoring on) ignores a department in the body.
+        self.dept.library_admin_may_author = True
+        self.dept.save(update_fields=["library_admin_may_author"])
+        created = self.api(self.admin).post(
+            self.admin_list_url(),
             {**self.new_entry_body(), "department_id": str(self.other_dept.pk)},
             format="json",
         )
@@ -595,7 +595,9 @@ class LibraryRowsTests(_Library):
         entry = library_models.LibraryEntry.objects.get(pk=lt.body(created)["id"])
         self.assertEqual(entry.department_id, self.dept.pk)
         refused = self.api(self.t1).post(
-            self.list_url(self.other_dept), self.new_entry_body(), format="json"
+            f"{self.list_url(self.other_dept)}/copy-in",
+            {"assignment_ids": [str(self.a1.pk)]},
+            format="json",
         )
         self.assertEqual(refused.status_code, 404)
         self.assertFalse(
@@ -623,7 +625,9 @@ class ConcurrentCopyOutTests(TransactionTestCase):  # row 18
         dept = make_department(school, "Maths")
         add_member(dept, teacher)
         # Hashed, as every assignment the API creates is (the unique rule).
-        source = make_assignment(make_course(teacher), "Race quiz")
+        source = make_assignment(
+            make_course(teacher), "Race quiz", questions=lt.QUESTIONS
+        )
         source.raw_input_hash = "r" * 64
         source.save()
         unit = get_or_create_tag(teacher, TagType.UNIT, "Race")[0]
