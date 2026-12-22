@@ -14,7 +14,7 @@ django-browser-reload==1.19.0
 django-stubs==5.2.8
 django-stubs-ext==5.2.8
 djangorestframework-stubs==3.16.6
-docutils==0.22
+docutils==0.23.1
 docutils-stubs==0.0.22
 dparse==0.6.4
 eradicate==2.3.0
