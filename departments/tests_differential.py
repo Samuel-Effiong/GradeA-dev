@@ -224,6 +224,8 @@ PINNED_READ_ROUTES = (
             "student-overview",
             "student-status-summary",
             "student-submission-detail",
+            # Epic E3: the AI feedback and the teacher's edits (course teacher).
+            "student-submission-feedback-edits",
             "student-submission-list",
             "student-submission-teacher-feedback",
             "student-summary",

@@ -103,7 +103,8 @@ from .exceptions import (
     SubmissionLimitReachedError,
     SubmissionProcessingInProgressError,
 )
-from .feedback_edits import hand_over_held_edits
+from .feedback_edit_views import FeedbackEditsMixin, RefreshFeedbackRequestSerializer
+from .feedback_edits import hand_over_held_edits, has_released_edits
 from .feedback_projection import grading_result_for_formatter, read_formatted_grade
 from .grading_gates import ensure_gradable
 from .kept_uploads import DoorFile
@@ -317,7 +318,7 @@ def _assignment_taught_by(assignment_id, teacher):
     ),
 )
 class StudentSubmissionViewSet(
-    UploadRequestCapMixin, UserCacheMixin, viewsets.ModelViewSet
+    FeedbackEditsMixin, UploadRequestCapMixin, UserCacheMixin, viewsets.ModelViewSet
 ):
     queryset = StudentSubmission.objects.all()
     # Owner Q5 A (2026-11-19): at most UPLOAD_REQUEST_MAX_MB a request,
@@ -1483,7 +1484,7 @@ class StudentSubmissionViewSet(
         tags=["07 Student Submissions"],
         summary=REFRESH_FEEDBACK_SUMMARY,
         description=REFRESH_FEEDBACK_DESCRIPTION,
-        request=None,
+        request=RefreshFeedbackRequestSerializer,
         responses=refresh_feedback_responses(
             StudentSubmissionFormattedGradeAsyncSerializer
         ),
@@ -1511,6 +1512,14 @@ class StudentSubmissionViewSet(
             )
         if submission.pending_result is not None:
             return coded_response(CodedError(ReasonCode.REGRADE_AWAITING_APPROVAL))
+        # Epic E3 (owner, 2026-12-22): new feedback replaces the teacher's
+        # edits, so a refresh of edited feedback needs the teacher's
+        # confirmation (W9), whether or not the page asked first.
+        if has_released_edits(submission) and request.data.get("replace_edits") not in (
+            True,
+            "true",
+        ):
+            return coded_response(CodedError(ReasonCode.FEEDBACK_HAS_EDITS))
         try:
             task = self._queue_formatter(submission)
         except Exception as exc:  # noqa: BLE001 - answered in the house format

@@ -122,6 +122,21 @@ RAW_FEEDBACK_READERS = {
     # Epic E3: StudentSubmissionDetailSerializer.get_formatted_grade reads
     # no column now; both branches go through shown_formatted_grade.
     (
+        "students/feedback_edit_views.py",
+        "_target",
+    ): "teacher route (Epic E3, course teacher only): which words the teacher "
+    "edits, the released or the held; returned to the teacher only",
+    (
+        "students/feedback_edit_views.py",
+        "_refusal",
+    ): "teacher route (Epic E3): whether the paper is graded; returns a "
+    "refusal, no feedback",
+    (
+        "students/feedback_edit_views.py",
+        "_labels",
+    ): "internal (Epic E3): reads the level awarded for an edit's training "
+    "label; stored on the edit, sent to no one",
+    (
         "students/feedback_edits.py",
         "_shown",
     ): "internal (Epic E3): the overlay; returns the columns with the "

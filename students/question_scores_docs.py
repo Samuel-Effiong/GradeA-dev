@@ -493,8 +493,12 @@ when `feedback_out_of_date` is true. The scores do not change.
 
 - For the course's teacher only. It **spends AI credits**, so it needs a
   credit balance.
-- The request has no body. The reply is 202 with a `task_id`; follow the task
-  as any other background task.
+- The request body is optional. The reply is 202 with a `task_id`; follow
+  the task as any other background task.
+- New feedback replaces the teacher's edits of the feedback (Epic E3): they
+  are deleted when the new feedback is saved. While the submission has
+  edits, send `{"replace_edits": true}` after warning the teacher; without
+  it the request is refused (409 FEEDBACK_HAS_EDITS) and nothing starts.
 - The current feedback stays in place until the new one is saved. If the task
   fails, the current feedback stays.
 - If the grade changes again while the AI is writing, the new feedback is not
@@ -567,10 +571,22 @@ def refresh_feedback_responses(task_serializer):
             "Not found",
             detail(NOT_FOUND),
         ),
-        409: refused(
-            "A re-grade of this submission is waiting for the teacher's "
-            "approval. Nothing was started.",
-            "Re-grade waiting for approval",
-            coded_refusal_example(ReasonCode.REGRADE_AWAITING_APPROVAL),
+        409: OpenApiResponse(
+            response=ErrorBodySerializer,
+            description="A re-grade of this submission is waiting for the "
+            "teacher's approval, or the feedback has the teacher's edits and "
+            "the request did not confirm replacing them. Nothing was started.",
+            examples=[
+                OpenApiExample(
+                    "Re-grade waiting for approval",
+                    value=coded_refusal_example(ReasonCode.REGRADE_AWAITING_APPROVAL),
+                    response_only=True,
+                ),
+                OpenApiExample(
+                    "Edited feedback, not confirmed",
+                    value=coded_refusal_example(ReasonCode.FEEDBACK_HAS_EDITS),
+                    response_only=True,
+                ),
+            ],
         ),
     }

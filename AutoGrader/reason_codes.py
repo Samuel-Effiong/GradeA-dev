@@ -49,6 +49,7 @@ from billing.errors import (
 from departments import wording as dept_wording
 from lessons import wording as lesson_wording
 from library import wording as library_wording
+from students import feedback_edit_wording as feedback_wording
 from students import grade_edit_wording
 from tags import wording as tag_wording
 
@@ -704,6 +705,8 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         alternative_messages={
             "refresh_feedback": grade_edit_wording.NOT_GRADED,
             "update_grade": grade_edit_wording.NOT_GRADED,
+            # Epic E3, W1 (owner-approved 2026-12-22): no remediation.
+            "feedback_edits": feedback_wording.NOT_GRADED,
         },
         alternative_remediations=("Grade it first, then refresh the feedback.",),
     ),
@@ -945,6 +948,62 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         ErrorClass.VALIDATION,
         status.HTTP_400_BAD_REQUEST,
         tag_wording.MERGE_TYPE_MISMATCH,
+        "",
+        retryable=False,
+    ),
+    # Epic E3: editing the AI feedback (PLAN §4.6). W2-W9 owner-approved
+    # 2026-12-22, word for word (students/feedback_edit_wording.py). No
+    # remediation: each sentence says what to do.
+    ReasonCode.FEEDBACK_NOT_READY: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        feedback_wording.NOT_READY,
+        "",
+        retryable=True,
+    ),
+    ReasonCode.FEEDBACK_BEING_REWRITTEN: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        feedback_wording.BEING_REWRITTEN,
+        "",
+        retryable=True,
+    ),
+    ReasonCode.FEEDBACK_EDIT_CONFLICT: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_412_PRECONDITION_FAILED,
+        feedback_wording.EDIT_CONFLICT,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.FEEDBACK_VERSION_REQUIRED: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_428_PRECONDITION_REQUIRED,
+        feedback_wording.VERSION_REQUIRED,
+        "",
+        retryable=False,
+    ),
+    ReasonCode.FEEDBACK_SECTION_NOT_EDITABLE: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        feedback_wording.SECTION_NOT_EDITABLE,
+        "",
+        retryable=False,
+        params=frozenset({"section"}),
+    ),
+    # W7, and W8 for a list with too many lines (variant "lines").
+    ReasonCode.FEEDBACK_EDIT_TOO_LONG: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        feedback_wording.TOO_LONG,
+        "",
+        retryable=False,
+        params=frozenset({"section", "limit"}),
+        alternative_messages={"lines": feedback_wording.TOO_MANY_LINES},
+    ),
+    ReasonCode.FEEDBACK_HAS_EDITS: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        feedback_wording.HAS_EDITS,
         "",
         retryable=False,
     ),
