@@ -129,8 +129,10 @@ class TagBase(Builder):
             params.setdefault("course_id", self.course_obj.id)
         params = {k: v for k, v in params.items() if v is not None}
         response = self.client.get(reverse(URL), params)  # type: ignore[attr-defined]
-        self.assertEqual(response.status_code, expected, response.data)  # type: ignore[attr-defined]
-        return response.data
+        # The dark route answers as an unknown URL does: plain JSON.
+        data = getattr(response, "data", None) or response.json()
+        self.assertEqual(response.status_code, expected, data)  # type: ignore[attr-defined]
+        return data
 
     def rows(self, **params):
         return [
@@ -305,11 +307,18 @@ class ByTagMixin(_Case):
 
     def test_an_excuse_that_leaves_the_grade_alone_still_refreshes(self):
         tag = self.make_tag("Alpha")
-        assignment = self.tag(self.work(40, 80), tag)
+        ann = self.user(UserTypes.STUDENT)
+        bob = self.user(UserTypes.STUDENT)
+        for student in (ann, bob):
+            self.enrol(student, self.course_obj)
+        assignment = self.tag(self.work(40, 80, students=[ann, bob]), tag)
+        # Ann's other work is also 40, so her final grade stays 40 when the
+        # tagged paper is excused: no enrollment save clears the cache.
+        self.work(40, students=[ann])
         self.assertEqual(self.rows(), [("Alpha", 60.0, 2)])  # now cached
-        excuse_work(
-            assignment, assignment.submissions.get(score=40).student, actor=self.teacher
-        )
+        final = ann.enrollments.get().final_grade
+        excuse_work(assignment, ann, actor=self.teacher)
+        self.assertEqual(ann.enrollments.get().final_grade, final)
         self.assertEqual(self.rows(), [("Alpha", 80.0, 1)])
 
     @override_settings(GRADE_CATEGORIES_ENABLED=True)

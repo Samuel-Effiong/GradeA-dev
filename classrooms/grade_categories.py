@@ -258,6 +258,20 @@ def recalculate_after_move(old_course_id, new_course_id):
 # --- excused work (FR-E-08) --------------------------------------------------
 
 
+def _refresh_reports(assignment, student):
+    """An excuse changes what the tag reports count even when the final
+    grade does not move, and then no enrollment save clears their caches
+    (tag reports, plan §6): clear the course's, its teacher's, its school's
+    and the student's, as an enrollment write would."""
+    from AutoGrader.cache_generation import SCOPE_USER, bump_many
+    from classrooms.signals import _course_owner_scopes
+
+    course = (
+        Course.objects.select_related("teacher").filter(pk=assignment.course_id).first()
+    )
+    bump_many(_course_owner_scopes(course) + [(SCOPE_USER, student.pk)])
+
+
 def _require_enrolled(assignment, student):
     if not StudentCourse.objects.filter(
         course_id=assignment.course_id, student=student
@@ -295,6 +309,7 @@ def excuse_work(assignment, student, *, actor, request=None):
             recalculate_course(
                 assignment.course_id, source="excused", student_ids=[student.pk]
             )
+            _refresh_reports(assignment, student)
     return row, created
 
 
@@ -330,6 +345,7 @@ def remove_excuse(assignment, student, *, actor, request=None):
         recalculate_course(
             assignment.course_id, source="excuse_removed", student_ids=[student.pk]
         )
+        _refresh_reports(assignment, student)
     return True
 
 

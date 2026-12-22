@@ -51,6 +51,7 @@ from AutoGrader.cache_generation import (
     versioned_key,
 )
 from AutoGrader.error_messages import describe_user_error
+from AutoGrader.handlers import json_404
 from AutoGrader.pagination import StandardPageNumberPagination
 from AutoGrader.query_params import boolean_query_param
 from AutoGrader.reason_codes import CodedError, ReasonCode, coded_response
@@ -72,6 +73,7 @@ from classrooms.models import (
 )
 from classrooms.permissions import IsSchoolAdmin, IsStudent, IsSuperAdmin, IsTeacher
 from classrooms.summary_freshness import grades_changed_since
+from dashboard import tag_performance
 from dashboard.models import SchoolAtRiskSnapshot
 from dashboard.query_params import QueryParamError
 from dashboard.question_difficulty import (
@@ -104,6 +106,8 @@ from dashboard.serializers import (
     StudentAssignmentStatusSummarySerializer,
     StudentDashboardOverviewSerializer,
     SuperAdminStudentPerformanceSerializer,
+    TagPerformanceQuerySerializer,
+    TagPerformanceSerializer,
     TeacherAllStudentsRowSerializer,
     TeacherAssignmentAnalyticsSerializer,
     TeacherCourseAnalyticsSerializer,
@@ -127,6 +131,7 @@ from students.confidence import average_confidence_from
 from students.feedback_projection import student_safe_feedback
 from students.models import StudentSubmission
 from students.services import get_grade_details, get_letter_grade_from_gpa
+from tags.assignment_field import tags_enabled
 from users.models import CustomUser, UserTypes
 from users.services import (
     get_peak_concurrent_users,
@@ -3462,8 +3467,11 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             ).annotate(avg_score=grade_service.mean_percentage())
 
             # Remove course Topics (owner 2026-12-16, 2A/1A): by Unit tag.
+            # Tag reports (owner 2026-12-22, answer 2A): the same rows as
+            # the by-Unit report, so the two never disagree.
             avg_grade_by_unit = grade_by_unit(
-                graded_submissions, grade_service.mean_percentage()
+                grade_service.counted_for_averages(submissions),
+                grade_service.mean_percentage(),
             )
 
             # Lowest Mastery Assignment
@@ -4107,6 +4115,104 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
 
             cache.set(cache_key, data, 60 * 15)
 
+        return Response(data)
+
+    @extend_schema(
+        tags=["Teacher Admin"],
+        summary="Performance by Subject, Unit or Lesson",
+        description="""
+        The average grade of the work under each of your tags of one type,
+        for one course or one session, optionally for one student
+        (BE-C-07, FE-C-06). Paged; ordered by name unless `ordering` says
+        otherwise.
+
+        - An assignment with several tags of the type counts once in each,
+          so the rows do not add up to the course average.
+        - `untagged` is the work with no tag of the type, the same on every
+          page; null when there is none.
+        - Counted: graded work by students still in the course. Excused work
+          is left out, and missing work does not count as 0.
+        - LESSON rows keep the lesson's last title; `lesson_id` is null when
+          you cannot open the lesson now.
+        - `tags` keeps only work carrying every one of those tags, as on
+          `GET assignments`.
+
+        Send `course_id` or `session_id`, not both. A course, session or
+        student you cannot reach is a 404. Dark (404) while tags are off.
+        """,
+        parameters=[
+            OpenApiParameter(
+                name="tag_type",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                enum=["SUBJECT", "UNIT", "LESSON"],
+            ),
+            OpenApiParameter(
+                name="course_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+            ),
+            OpenApiParameter(
+                name="session_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+            ),
+            OpenApiParameter(
+                name="student_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+            ),
+            OpenApiParameter(
+                name="tags",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Tag ids, comma-separated or repeated.",
+            ),
+            OpenApiParameter(
+                name="ordering",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=list(tag_performance.ORDERINGS),
+            ),
+            OpenApiParameter(
+                name="page", type=OpenApiTypes.INT, location=OpenApiParameter.QUERY
+            ),
+            OpenApiParameter(
+                name="page_size",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Number of results per page (max 100)",
+            ),
+        ],
+        responses={200: TagPerformanceSerializer},
+    )
+    @action(detail=False, methods=["get"], url_path="dashboard/tag-performance")
+    def tag_performance(self, request, *args, **kwargs):
+        if not tags_enabled():
+            return json_404(request)
+        query = TagPerformanceQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = "&".join(
+            f"{key}={','.join(sorted(values))}"
+            for key, values in sorted(request.query_params.lists())
+        )
+        cache_key = versioned_key(
+            f"teacheradmins:user_id__{request.user.id}:view__tag_performance"
+            f":{params}",
+            [(SCOPE_USER, request.user.id)],
+        )
+        data = cache.get(cache_key)
+        if data is None:
+            data = tag_performance.teacher_report(
+                request, query.validated_data, view=self
+            )
+            cache.set(cache_key, data, 60 * 15)
         return Response(data)
 
     @extend_schema(

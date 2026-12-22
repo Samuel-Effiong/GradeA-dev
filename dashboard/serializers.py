@@ -5,6 +5,8 @@ from rest_framework import serializers
 from ai_processor.models import ChatMessage, ChatSession
 from assignments.models import Assignment
 from classrooms.models import Course
+from dashboard import tag_performance
+from tags.models import TagType
 
 
 class PeakTimeSerializer(serializers.Serializer):
@@ -1073,3 +1075,63 @@ class DashboardChatSessionSerializer(serializers.ModelSerializer):
             "messages",
         ]
         read_only_fields = fields
+
+
+# --- Performance by Subject, Unit and Lesson (tag reports, 2026-12-22) -------
+
+
+class TagPerformanceQuerySerializer(serializers.Serializer):
+    """The teacher report's query (plan §5.1)."""
+
+    tag_type = serializers.ChoiceField(choices=TagType.choices)
+    course_id = serializers.UUIDField(required=False)
+    session_id = serializers.UUIDField(required=False)
+    student_id = serializers.UUIDField(required=False)
+    ordering = serializers.ChoiceField(
+        choices=tag_performance.ORDERINGS, required=False, default="name"
+    )
+
+    def validate(self, attrs):
+        if ("course_id" in attrs) == ("session_id" in attrs):
+            raise serializers.ValidationError(tag_performance.COURSE_OR_SESSION)
+        return attrs
+
+
+class TagFiguresSerializer(serializers.Serializer):
+    """The figures of one group of graded work."""
+
+    average = serializers.FloatField(
+        allow_null=True,
+        help_text="The average grade, 0-100, from the shared grade service.",
+    )
+    assignment_count = serializers.IntegerField()
+    student_count = serializers.IntegerField()
+    graded_count = serializers.IntegerField(
+        help_text="Graded papers counted in the average."
+    )
+
+
+class TagPerformanceRowSerializer(TagFiguresSerializer):
+    """One tag's figures."""
+
+    tag_id = serializers.UUIDField()
+    name = serializers.CharField()
+    lesson_id = serializers.UUIDField(
+        allow_null=True,
+        help_text="LESSON tags: the lesson, when you can open it now; null "
+        "otherwise (the row keeps the lesson's last title).",
+    )
+
+
+class TagPerformanceSerializer(serializers.Serializer):
+    """The teacher report: one page of tags, and the untagged work."""
+
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    results = TagPerformanceRowSerializer(many=True)
+    untagged = TagFiguresSerializer(
+        allow_null=True,
+        help_text="The work with no tag of this type; the same on every "
+        "page. Null when there is none.",
+    )
