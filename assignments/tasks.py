@@ -367,10 +367,6 @@ def update_assignment_background_task(
     assignment_id,
     content,
     raw_input=None,
-    # Course Topics were removed (owner 2026-12-16). A message queued by the
-    # release before still carries `topic_id`: accepted and ignored until
-    # the contract step (remove-topics push 2).
-    topic_id=None,
     processing_task_id=None,
 ):
     """
@@ -1660,10 +1656,6 @@ def upload_assignment_async(
     *,
     user_id,
     course_id,
-    # Course Topics were removed (owner 2026-12-16). A message queued by the
-    # release before still carries `topic_id`: accepted and ignored until
-    # the contract step (remove-topics push 2).
-    topic_id=None,
     session_id=None,
     file_payload=None,
     prompt_text=None,

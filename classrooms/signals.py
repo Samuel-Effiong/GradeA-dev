@@ -1,7 +1,7 @@
 import logging
 
-from django.db import connection, transaction
-from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
+from django.db import transaction
+from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
 from assignments.models import Assignment
@@ -15,7 +15,7 @@ from AutoGrader.cache_generation import (
     related_or_none,
 )
 from classrooms import grade_service
-from classrooms.models import Course, School, Session, StudentCourse, Topic
+from classrooms.models import Course, School, Session, StudentCourse
 from students.models import StudentSubmission
 
 logger = logging.getLogger(__name__)
@@ -166,26 +166,6 @@ def clear_student_course_cache(sender, instance, **kwargs):
         [(SCOPE_USER, instance.student_id), (SCOPE_GLOBAL, None)]
         + _course_owner_scopes(getattr(instance, "course", None))
     )
-
-
-#: The columns that still point at a topic (remove course Topics, push 1).
-TOPIC_POINTERS = ("assignments_assignment", "assignments_pendingassignment")
-
-
-@receiver(pre_delete, sender=Topic)
-def clear_topic_pointers(sender, instance, **kwargs):
-    """Remove course Topics, push 1 (SM review 2026-12-16): with `topic`
-    out of the model state Django no longer nulls these columns when a topic
-    goes (a course delete takes its topics), and work moved to another
-    course could still point at one, so the delete broke the foreign key at
-    commit. Clear them first. Push 2 drops the columns and this with them.
-    """
-    with connection.cursor() as cursor:
-        for table in TOPIC_POINTERS:
-            cursor.execute(
-                f"UPDATE {table} SET topic_id = NULL WHERE topic_id = %s",  # nosec B608
-                [instance.pk],
-            )
 
 
 def _course_id_for_assignment(assignment_id):

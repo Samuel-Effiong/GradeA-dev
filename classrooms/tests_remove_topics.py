@@ -1,12 +1,11 @@
-"""Remove course Topics, push 1 (owner 2026-12-16, rulings 1B 3A; plan
+"""Remove course Topics (owner 2026-12-16, rulings 1B 3A; plan
 docs/evidence/remove-topics/PLAN.md).
 
 The API goes in one release: the topic routes answer the house 404, no
 answer carries `topics`, `topic` or `topic_id`, and a topic field an old
-caller still sends is ignored, not refused. Push 1 removes the model state
-only: the column and the table stay in the database until the contract
-migration (push 2), and the Celery tasks still accept a `topic_id` from a
-message queued before the release.
+caller still sends is ignored, not refused. Push 1 removed the model state
+only; push 2, the contract step, drops the two `topic_id` columns and the
+topics table, and the Celery tasks no longer take a `topic_id`.
 """
 
 import inspect
@@ -14,6 +13,7 @@ import json
 import uuid
 from unittest.mock import MagicMock, patch
 
+from django.apps import apps
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase
@@ -201,11 +201,12 @@ class StaleTopicFieldIsIgnoredTest(CourseOwnershipFixture):
         self.assertNotIn("topic_id", launch.call_args.kwargs)
 
 
-class OldMessagesStillRunTest(TestCase):
-    def test_the_tasks_still_accept_a_topic_id_until_push_2(self):
+class TasksTakeNoTopicTest(TestCase):
+    def test_the_tasks_no_longer_take_a_topic_id(self):
+        """Push 1 sent none for a release; push 2 drops the ignored kwarg."""
         for task in (update_assignment_background_task, upload_assignment_async):
             with self.subTest(task=task.name):
-                self.assertIn("topic_id", inspect.signature(task.run).parameters)
+                self.assertNotIn("topic_id", inspect.signature(task.run).parameters)
 
 
 class TaskContextTest(CourseOwnershipFixture):
@@ -251,15 +252,14 @@ class GenerationCourseContextTest(CourseOwnershipFixture):
         )
 
 
-class PushOneKeepsTheDatabaseTest(TestCase):
-    """Push 1 keeps the schema: the columns (emptied) and the table stay
-    until push 2, so a worker on the previous release keeps working through
-    the deploy, and a rollback finds them."""
+class PushTwoDropsTheDatabaseTest(TestCase):
+    """Push 2 is the contract step: the topic columns, the topics table and
+    the Topic model are gone."""
 
-    def test_the_topic_column_and_table_are_still_in_the_database(self):
+    def test_the_topic_columns_and_table_are_gone(self):
         with connection.cursor() as cursor:
             tables = connection.introspection.table_names(cursor)
-            self.assertIn("classrooms_topic", tables)
+            self.assertNotIn("classrooms_topic", tables)
             for table in ("assignments_assignment", "assignments_pendingassignment"):
                 columns = [
                     c.name
@@ -268,86 +268,12 @@ class PushOneKeepsTheDatabaseTest(TestCase):
                     )
                 ]
                 with self.subTest(table=table):
-                    self.assertIn("topic_id", columns)
+                    self.assertNotIn("topic_id", columns)
 
-    def test_no_model_points_at_a_topic(self):
-        """Only the dormant Topic model itself is left, so a course delete
-        still removes its old topic rows; push 2 deletes it."""
+    def test_no_topic_model_is_left(self):
         for model in (Assignment, PendingAssignment):
             with self.subTest(model=model.__name__):
                 self.assertNotIn("topic", [f.name for f in model._meta.get_fields()])
-        from classrooms.models import Topic
-
-        self.assertEqual(
-            [f.name for f in Topic._meta.get_fields() if f.is_relation],
-            ["course"],
-        )
-
-    def test_deleting_a_course_with_old_topics_still_works(self):
-        from classrooms.models import Session, Topic
-        from users.models import CustomUser, UserTypes
-
-        teacher = CustomUser.objects.create_user(
-            email="dormant-topic@example.com",
-            password="dormant-pass-123",  # pragma: allowlist secret
-            user_type=UserTypes.TEACHER,
-        )
-        course = Course.objects.create(
-            name="Old",
-            teacher=teacher,
-            session=Session.objects.create(name="T", teacher=teacher),
-        )
-        Topic.objects.create(name="Old topic", course=course)
-        course.delete()
-        self.assertFalse(Topic.objects.exists())
-
-    def test_a_course_delete_frees_work_elsewhere_still_on_its_topics(self):
-        """SM review 2026-12-16: an assignment (or a pending one) moved to
-        course B still pointing at a topic of course A. With `topic` out of
-        the model state Django no longer nulls that pointer, so deleting
-        course A (its topics go with it) broke the foreign key at commit.
-        The pointer is cleared instead and the work in course B stays."""
-        from classrooms.models import Session, Topic
-        from users.models import CustomUser, UserTypes
-
-        teacher = CustomUser.objects.create_user(
-            email="moved-topic@example.com",
-            password="moved-pass-123",  # pragma: allowlist secret
-            user_type=UserTypes.TEACHER,
-        )
-        session = Session.objects.create(name="T", teacher=teacher)
-        course_a = Course.objects.create(name="A", teacher=teacher, session=session)
-        course_b = Course.objects.create(name="B", teacher=teacher, session=session)
-        topic = Topic.objects.create(name="Old topic", course=course_a)
-        moved = Assignment.objects.create(
-            course=course_b, title="Moved", raw_input="text"
-        )
-        pending = PendingAssignment.objects.create(
-            processing_task=BackgroundProcessingTask.objects.create(
-                requested_by=teacher,
-                task_type=BackgroundTaskType.ASSIGNMENT_EXTRACTION,
-            ),
-            course=course_b,
-            raw_input="text",
-            raw_input_hash="h",
-        )
-        tables = ("assignments_assignment", "assignments_pendingassignment")
-        with connection.cursor() as cursor:
-            for table, row in zip(tables, (moved, pending), strict=True):
-                cursor.execute(
-                    f"UPDATE {table} SET topic_id = %s WHERE id = %s",  # nosec B608
-                    [topic.pk, row.pk],
-                )
-
-        course_a.delete()
-        connection.check_constraints()  # the foreign keys, as at commit
-
-        with connection.cursor() as cursor:
-            for table, row in zip(tables, (moved, pending), strict=True):
-                with self.subTest(table=table):
-                    cursor.execute(
-                        f"SELECT topic_id FROM {table} WHERE id = %s",  # nosec B608
-                        [row.pk],
-                    )
-                    self.assertEqual(cursor.fetchall(), [(None,)])
-        self.assertFalse(Topic.objects.exists())
+        with self.assertRaises(LookupError):
+            apps.get_model("classrooms", "Topic")
+        self.assertNotIn("topics", [f.name for f in Course._meta.get_fields()])

@@ -51,7 +51,6 @@ class UploadAssignmentAsyncPreparesContentInTaskTest(TestCase):
             kwargs={
                 "user_id": str(self.teacher.id),
                 "course_id": str(self.course.id),
-                "topic_id": None,
                 "session_id": None,
                 "file_payload": self.file_payload,
                 "prompt_text": "Analyze the assignment",
