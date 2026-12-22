@@ -6,7 +6,8 @@ so a page reads Q1 (answer, strengths, areas for improvement), then Q2
 (2A). A line about no single question of the paper goes in
 `general_feedback`. Since 2026-12-21 the formatter writes that block itself:
 patterns that repeat over two or more named questions, at most
-MAX_GENERAL_ITEMS per list (kept here too).
+MAX_GENERAL_ITEMS per list (kept here too). An item that names fewer than
+two distinct questions is dropped before the cap (SM ruling A, 2026-12-22).
 
 The old top-level `strengths` / `areas_for_improvement` lists, one
 "Question N: ..." line each, are still sent until the frontend has switched
@@ -28,6 +29,35 @@ LISTS = ("strengths", "areas_for_improvement")
 #: The most lines kept in each list of the AI's general_feedback block
 #: (SM, 2026-12-21). The prompt asks for at most 3; this holds it to that.
 MAX_GENERAL_ITEMS = 3
+
+#: "Question 2", "Questions 1, 3 and 5", "Questions 1, 3, 4, and 5", "Q2 and
+#: Q5", "q1, q3": a run of question numbers anywhere in a line.
+_NAMED = re.compile(
+    r"\bq(?:uestions?)?\s*(\d+(?:\s*(?:,\s*(?:and\s+)?|and\s+|&\s*|or\s+"
+    r"|to\s+|[-–—/]\s*)(?:q(?:uestions?)?\s*)?\d+)*)",
+    re.IGNORECASE,
+)
+
+
+def questions_named(line):
+    """The distinct question numbers a general_feedback item names."""
+    if not isinstance(line, str):
+        return set()
+    return {
+        number_key(number)
+        for run in _NAMED.findall(line)
+        for number in re.findall(r"\d+", run)
+    }
+
+
+def _general_items(lines):
+    """The AI's own list: items over two or more questions, then at most
+    MAX_GENERAL_ITEMS of them; [] for anything that is not a list."""
+    if not isinstance(lines, list):
+        return []
+    kept = [line for line in lines if len(questions_named(line)) >= 2]
+    return kept[:MAX_GENERAL_ITEMS]
+
 
 #: "Questions 1, 2", "Q1–Q3", "Question 1 and 2", "Questions 1-10": a line
 #: about several questions. It goes to the general block.
@@ -106,16 +136,9 @@ def with_question_feedback(formatted):
         general = formatted.get(GENERAL)
         if not isinstance(general, dict):
             general = {}
-        # The AI's own block: at most MAX_GENERAL_ITEMS lines per list,
-        # whatever count it sends (SM, 2026-12-21).
-        general = {
-            name: (
-                general[name][:MAX_GENERAL_ITEMS]
-                if isinstance(general.get(name), list)
-                else []
-            )
-            for name in LISTS
-        }
+        # The AI's own block: only items over two or more questions, at
+        # most MAX_GENERAL_ITEMS per list (SM, 2026-12-21 and 2026-12-22).
+        general = {name: _general_items(general.get(name)) for name in LISTS}
     else:
         general = _split(formatted, entries)
     formatted[GENERAL] = general
