@@ -4,7 +4,9 @@ The formatter (ai_processor/GRADE_FORMATTER_3.txt) writes `strengths` and
 `areas_for_improvement` inside each question_by_question_breakdown entry,
 so a page reads Q1 (answer, strengths, areas for improvement), then Q2
 (2A). A line about no single question of the paper goes in
-`general_feedback`.
+`general_feedback`. Since 2026-12-21 the formatter writes that block itself:
+patterns that repeat over two or more named questions, at most
+MAX_GENERAL_ITEMS per list (kept here too).
 
 The old top-level `strengths` / `areas_for_improvement` lists, one
 "Question N: ..." line each, are still sent until the frontend has switched
@@ -23,6 +25,9 @@ import re
 BREAKDOWN = "question_by_question_breakdown"
 GENERAL = "general_feedback"
 LISTS = ("strengths", "areas_for_improvement")
+#: The most lines kept in each list of the AI's general_feedback block
+#: (SM, 2026-12-21). The prompt asks for at most 3; this holds it to that.
+MAX_GENERAL_ITEMS = 3
 
 #: "Questions 1, 2", "Q1–Q3", "Question 1 and 2", "Questions 1-10": a line
 #: about several questions. It goes to the general block.
@@ -101,8 +106,14 @@ def with_question_feedback(formatted):
         general = formatted.get(GENERAL)
         if not isinstance(general, dict):
             general = {}
+        # The AI's own block: at most MAX_GENERAL_ITEMS lines per list,
+        # whatever count it sends (SM, 2026-12-21).
         general = {
-            name: general[name] if isinstance(general.get(name), list) else []
+            name: (
+                general[name][:MAX_GENERAL_ITEMS]
+                if isinstance(general.get(name), list)
+                else []
+            )
             for name in LISTS
         }
     else:

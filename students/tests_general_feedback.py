@@ -81,7 +81,10 @@ class ThePromptAsksForGeneralFeedbackTest(SimpleTestCase):
         )
 
     def test_the_reminder_keeps_it_apart_from_the_rest(self):
-        reminders = self.prompt[self.prompt.index("CRITICAL REMINDERS") :]
+        # Whitespace collapsed: the prompt wraps its lines anywhere.
+        reminders = " ".join(
+            self.prompt[self.prompt.index("CRITICAL REMINDERS") :].split()
+        )
         self.assertIn(
             "general_feedback is only for patterns that repeat across two or more "
             "questions",
