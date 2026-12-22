@@ -229,6 +229,20 @@ def _overlay_grading_result(feedback, words, questions, live):
     return feedback
 
 
+def _rebuild_top_level_lists(words):
+    """The old top-level `strengths` / `areas_for_improvement` lists, from
+    the per-question lists and the general block as shown, so they cannot
+    show an edited original. Their form is with_question_feedback's."""
+    entries = _entries(words)
+    general = words.get(GENERAL) if isinstance(words.get(GENERAL), dict) else {}
+    for name in LIST_FIELDS:
+        words[name] = [
+            f"Question {entry.get('question_number')}: {line}"
+            for entry in entries
+            for line in _lines(entry.get(name))
+        ] + _lines(general.get(name))
+
+
 def overlay(feedback, formatted_grade, edits):
     """(grading result, formatted grade) as shown: `edits` laid over both.
     With no edit that applies, both are returned exactly as given."""
@@ -250,9 +264,16 @@ def overlay(feedback, formatted_grade, edits):
         entry = _entry(words, number)
         if entry is not None and "weaknesses" in entry:
             entry["weaknesses"] = _emptied(entry["weaknesses"])
-    # The old top-level lists are rebuilt from the per-question ones, so
-    # they cannot show what was edited.
     words = with_question_feedback(words)
+    # The teacher's general lines are shown as written. Put back after
+    # with_question_feedback, which may tidy the AI's own general block
+    # (task/general-feedback keeps only items over two or more questions,
+    # at most 3), and must never drop a line the teacher wrote.
+    for name in LIST_FIELDS:
+        section = f"general:{name}"
+        if section in live:
+            words[GENERAL][name] = copy.deepcopy(live[section])
+    _rebuild_top_level_lists(words)
     return (
         _overlay_grading_result(feedback, words, questions, live),
         str(words),

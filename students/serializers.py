@@ -14,7 +14,7 @@ from classrooms.models import enrollment_list_key, grade_basis_enrollments
 from dashboard.risk import RiskInputs, StudentRiskEvaluator
 from users.models import CustomUser
 
-from .feedback_edits import shown_feedback, shown_formatted_grade
+from .feedback_edits import has_released_edits, shown_feedback, shown_formatted_grade
 from .feedback_projection import (
     flagged_for_review,
     student_safe_feedback,
@@ -459,6 +459,7 @@ class StudentSubmissionDetailSerializer(
     question_breakdown = serializers.SerializerMethodField()
     manual_override = serializers.SerializerMethodField()
     feedback_out_of_date = serializers.SerializerMethodField()
+    feedback_edited = serializers.SerializerMethodField()
     review_reasons = TeacherReviewReasonsField()
     pending_result = TeacherPendingResultField()
 
@@ -493,6 +494,7 @@ class StudentSubmissionDetailSerializer(
             "question_breakdown",
             "manual_override",
             "feedback_out_of_date",
+            "feedback_edited",
             "scheduled_grading_at",
             "grading_task_name",
             "is_grading_scheduled",
@@ -560,6 +562,11 @@ class StudentSubmissionDetailSerializer(
         worded the feedback. Its numbers are up to date; its words may be
         about the old score until POST refresh-feedback words it again."""
         return feedback_out_of_date(obj)
+
+    def get_feedback_edited(self, obj) -> bool:
+        """Staff only (Epic E3): the student is shown the teacher's edits of
+        the AI feedback. A refresh or a re-grade replaces them."""
+        return has_released_edits(obj)
 
     def get_email(self, obj):
         if "student.local" in obj.student.email:

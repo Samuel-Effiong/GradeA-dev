@@ -29,7 +29,9 @@ from students.feedback_edits import (
     shown_formatted_grade,
     words_of,
 )
+from students.feedback_projection import read_formatted_grade
 from students.models import FeedbackEdit, FeedbackWording, StudentSubmission
+from students.question_feedback import with_question_feedback
 from students.tests_h279_regrade_pending_approval import HeldBase
 
 AI = "AI-ORIGINAL"
@@ -241,6 +243,28 @@ class TheStudentNeverReceivesAnOriginal(EditsBase):
         self.assertEqual(
             analysis["score_breakdown"], "Student scored 7 out of 10 points"
         )
+
+    def test_a_teachers_general_lines_are_shown_as_written(self):
+        """However with_question_feedback tidies the AI's own general block
+        (task/general-feedback drops items over fewer than two questions and
+        keeps 3), the teacher's lines are never dropped. Simulated here by
+        a tidy that empties the block."""
+        lines = [f"Teacher line {n}, about no question" for n in range(5)]
+
+        def tidy(formatted):
+            tidied = with_question_feedback(formatted)
+            tidied["general_feedback"] = {
+                "strengths": [],
+                "areas_for_improvement": [],
+            }
+            return tidied
+
+        with patch("students.feedback_edits.with_question_feedback", side_effect=tidy):
+            self.edit("general:strengths", lines)
+            shown = read_formatted_grade(shown_formatted_grade(self.row()))
+
+        self.assertEqual(shown["general_feedback"]["strengths"], lines)
+        self.assertEqual(shown["strengths"][-5:], lines)
 
     def test_with_no_edit_both_columns_are_shown_exactly_as_stored(self):
         row = self.row()

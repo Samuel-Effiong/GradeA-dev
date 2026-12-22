@@ -151,6 +151,16 @@ class ReadAndSave(RoutesBase):
         self.assertEqual(after.was_regraded, before.was_regraded)
         self.assertEqual(after.score, before.score)
 
+    def test_the_teachers_detail_says_whether_the_feedback_is_edited(self):
+        self.assertFalse(self.teacher_reads()["feedback_edited"])
+
+        self.save([{"section": "question:1:narrative", "text": "Edited."}])
+
+        detail = self.teacher_reads()
+        self.assertTrue(detail["feedback_edited"])
+        # The teacher reads the words as the student is shown them.
+        self.assertIn("Edited.", str(detail["formatted_grade"]))
+
     def test_the_audit_event_holds_no_text(self):
         self.save([{"section": "question:1:narrative", "text": "Secret words."}])
 
