@@ -48,6 +48,10 @@ ALLOWED_KEYS = frozenset(
         "page_count",
         "attempt",
         "count",
+        # Epic E3: edits saved and reverted in one save, and the words
+        # they were made on ("released" or "held").
+        "reverted_count",
+        "wording",
         # how big / how long
         "file_size_bytes",
         "duration_ms",
@@ -537,6 +541,17 @@ METADATA_ALLOWLIST = {
     ),
     AuditAction.GRADE_CHANGE: frozenset(
         {"assignment_id", "student_id", "changed_fields", "source", "course_id"}
+    ),
+    # Epic E3: ids, section names (changed_fields), counts and why, never
+    # the text of an edit.
+    AuditAction.FEEDBACK_EDIT: frozenset(
+        {"assignment_id", "changed_fields", "count", "reverted_count", "wording"}
+    ),
+    AuditAction.FEEDBACK_REVERT: frozenset(
+        {"assignment_id", "changed_fields", "count", "wording"}
+    ),
+    AuditAction.FEEDBACK_EDITS_REPLACED: frozenset(
+        {"assignment_id", "count", "reason", "wording"}
     ),
     # Epic E2 (A1-A4): ids and counts only; category and template names
     # never reach the trail.

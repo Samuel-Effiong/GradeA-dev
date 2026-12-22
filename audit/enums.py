@@ -119,6 +119,16 @@ class AuditAction(models.TextChoices):
     # grade - update-grade, publish, publish-all, mark-reviewed, an admin
     # edit, a delete. AI grading is recorded on GRADING_COMPLETED instead.
     GRADE_CHANGE = "GRADE_CHANGE", "Grade changed"
+    # Epic E3 (BE-E-08): a teacher saved or reverted edits of the AI
+    # feedback, and new AI words (a re-grade, a refresh, an approval)
+    # replaced the edits made on the old ones. Ids, section names and
+    # counts only, never the text.
+    FEEDBACK_EDIT = "FEEDBACK_EDIT", "Feedback edited"
+    FEEDBACK_REVERT = "FEEDBACK_REVERT", "Feedback edit reverted"
+    FEEDBACK_EDITS_REPLACED = (
+        "FEEDBACK_EDITS_REPLACED",
+        "Feedback edits replaced by new AI feedback",
+    )
     # Epic A completion S4: a plan, status, period or seat change on a
     # subscription or a school licence.
     SUBSCRIPTION_CHANGE = "SUBSCRIPTION_CHANGE", "Subscription changed"
@@ -152,6 +162,9 @@ STUDENT_RECORD_ACTIONS = frozenset(
         AuditAction.ROSTER_CHANGE,
         AuditAction.SUBMISSION_UPLOAD,
         AuditAction.GRADE_CHANGE,
+        AuditAction.FEEDBACK_EDIT,
+        AuditAction.FEEDBACK_REVERT,
+        AuditAction.FEEDBACK_EDITS_REPLACED,
     }
 )
 
@@ -400,6 +413,26 @@ class ReasonCode(models.TextChoices):
     TAG_MERGE_SAME = "TAG_MERGE_SAME", "Tag merge: same tag"
     TAG_MERGE_TYPE_MISMATCH = "TAG_MERGE_TYPE_MISMATCH", "Tag merge: types differ"
     # D/F2 S1: the lesson core (Q9 A, Q18).
+    # Epic E3: editing the AI feedback (PLAN §4.6).
+    FEEDBACK_NOT_READY = "FEEDBACK_NOT_READY", "Feedback not ready to edit"
+    FEEDBACK_BEING_REWRITTEN = (
+        "FEEDBACK_BEING_REWRITTEN",
+        "Feedback edit while new feedback is written",
+    )
+    FEEDBACK_VERSION_REQUIRED = (
+        "FEEDBACK_VERSION_REQUIRED",
+        "Feedback edit without a version",
+    )
+    FEEDBACK_EDIT_CONFLICT = (
+        "FEEDBACK_EDIT_CONFLICT",
+        "Feedback edited from an old version",
+    )
+    FEEDBACK_SECTION_NOT_EDITABLE = (
+        "FEEDBACK_SECTION_NOT_EDITABLE",
+        "Feedback section not editable",
+    )
+    FEEDBACK_EDIT_TOO_LONG = "FEEDBACK_EDIT_TOO_LONG", "Feedback edit too long"
+    FEEDBACK_HAS_EDITS = "FEEDBACK_HAS_EDITS", "Refresh of edited feedback"
     LESSON_EDIT_CONFLICT = "LESSON_EDIT_CONFLICT", "Lesson saved from an old version"
     LESSON_VERSION_REQUIRED = (
         "LESSON_VERSION_REQUIRED",

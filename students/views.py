@@ -103,6 +103,7 @@ from .exceptions import (
     SubmissionLimitReachedError,
     SubmissionProcessingInProgressError,
 )
+from .feedback_edits import hand_over_held_edits
 from .feedback_projection import grading_result_for_formatter, read_formatted_grade
 from .grading_gates import ensure_gradable
 from .kept_uploads import DoorFile
@@ -1465,6 +1466,9 @@ class StudentSubmissionViewSet(
                 # The released result's other columns (its grading time, label,
                 # review tier...) and the emptied hold.
                 fields += [name for name in PROMOTION_FIELDS if name not in fields]
+                # Epic E3 (owner Q6, Q7): an approval. Here, after every
+                # refusal above, so a refused edit changes no feedback edit.
+                hand_over_held_edits(submission)
             submission.save(update_fields=fields)
             # The teacher's AI summary is not refreshed either: it is shown
             # as out of date (classrooms/summary_freshness.py).

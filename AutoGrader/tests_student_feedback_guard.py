@@ -22,7 +22,7 @@ key; the `grading_confidence` COLUMN on the submissions list is still the
 review queue's and a student is still sent None for it (rule 2 below). The routes are fixed and tested in
 students/tests_student_feedback_routes.py; this guard is for the next one.
 
-Three rules, each over every production .py file (not test modules, not
+Four rules, each over every production .py file (not test modules, not
 migrations, not docs/ or scripts/):
 
 1. READS. Every read of `.feedback`, `.ai_feedback` or `.formatted_grade`
@@ -34,6 +34,11 @@ migrations, not docs/ or scripts/):
    are checked for the code that hides the columns.
 3. FILTERS. On the submissions list, every review-queue filter and
    ordering is one a student is refused.
+4. EDITS (Epic E3, BE-E-08). Every call of student_safe_feedback or
+   student_safe_formatted_grade is handed the column through
+   students/feedback_edits.py (shown_feedback, shown_formatted_grade), so a
+   student is shown the teacher's edits and never the AI original they
+   replaced (QA-E-06). A new student route that skips it fails here.
 
 A new read, serializer or filter fails here until someone decides who it
 serves and writes that down.
@@ -114,11 +119,24 @@ RAW_FEEDBACK_READERS = {
         "StudentSubmissionDetailSerializer.get_manual_override",
     ): "teacher: who changed the grade by hand and whether it is reconciled; "
     "this serializer is never built for a student",
+    # Epic E3: StudentSubmissionDetailSerializer.get_formatted_grade reads
+    # no column now; both branches go through shown_formatted_grade.
     (
-        "students/serializers.py",
-        "StudentSubmissionDetailSerializer.get_formatted_grade",
-    ): "teacher branch only; a student caller gets "
-    "student_safe_formatted_grade or nothing",
+        "students/feedback_edits.py",
+        "_shown",
+    ): "internal (Epic E3): the overlay; returns the columns with the "
+    "teacher's edits laid over them, and every student caller passes them "
+    "to a projection (rule 4)",
+    (
+        "students/feedback_edits.py",
+        "shown_feedback",
+    ): "internal (Epic E3): the overlay's grading result, passed to "
+    "student_safe_feedback by every student caller (rule 4)",
+    (
+        "students/feedback_edits.py",
+        "shown_formatted_grade",
+    ): "internal (Epic E3): the overlay's formatted grade, passed to "
+    "student_safe_formatted_grade by every student caller (rule 4)",
     (
         "students/views.py",
         "StudentSubmissionViewSet.teacher_feedback",
@@ -281,6 +299,35 @@ def raw_feedback_reads(source):
     return found
 
 
+#: Rule 4: what the student projections must be handed.
+STUDENT_PROJECTIONS = {
+    "student_safe_feedback": "shown_feedback",
+    "student_safe_formatted_grade": "shown_formatted_grade",
+}
+
+
+def projections_without_edits(source):
+    """(enclosing function, line) of every call to a student projection
+    whose argument is not the overlay's (rule 4)."""
+    found = []
+
+    def visit(node, stack):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            stack = stack + [node.name]
+        if isinstance(node, ast.Call) and call_name(node) in STUDENT_PROJECTIONS:
+            argument = node.args[0] if node.args else None
+            if not (
+                isinstance(argument, ast.Call)
+                and call_name(argument) == STUDENT_PROJECTIONS[call_name(node)]
+            ):
+                found.append((".".join(stack) or "<module>", node.lineno))
+        for child in ast.iter_child_nodes(node):
+            visit(child, stack)
+
+    visit(ast.parse(source), [])
+    return found
+
+
 def guarded_field_lists(source):
     """(class, the guarded columns its Meta.fields names)."""
     found = []
@@ -353,6 +400,30 @@ class ScannerSelfTest(SimpleTestCase):
         source = "def f(s, g):\n    s.feedback = g\n"
         self.assertEqual(raw_feedback_reads(source), [])
 
+    def test_a_projection_handed_the_column_itself_is_found(self):
+        """Rule 4."""
+        source = (
+            "class S:\n"
+            "    def get_feedback(self, obj):\n"
+            "        return student_safe_feedback(obj.feedback)\n"
+            "    def get_formatted_grade(self, obj):\n"
+            "        return student_safe_formatted_grade(shown_feedback(obj))\n"
+        )
+        self.assertEqual(
+            projections_without_edits(source),
+            [("S.get_feedback", 3), ("S.get_formatted_grade", 5)],
+        )
+
+    def test_a_projection_handed_the_overlay_is_not_found(self):
+        source = (
+            "def f(s):\n"
+            "    return (\n"
+            "        student_safe_feedback(shown_feedback(s, s.feedback)),\n"
+            "        student_safe_formatted_grade(m.shown_formatted_grade(s)),\n"
+            "    )\n"
+        )
+        self.assertEqual(projections_without_edits(source), [])
+
     def test_a_field_list_naming_a_guarded_column_is_found(self):
         source = (
             "class A:\n"
@@ -371,6 +442,7 @@ class StudentFeedbackGuardTest(SimpleTestCase):
     maxDiff = None
     reads: dict = {}
     field_lists: dict = {}
+    without_edits: list = []
     files = 0
 
     @classmethod
@@ -378,11 +450,19 @@ class StudentFeedbackGuardTest(SimpleTestCase):
         super().setUpClass()
         cls.reads = {}
         cls.field_lists = {}
+        cls.without_edits = []
         cls.files = 0
         for relative, path in production_files(settings.BASE_DIR):
             cls.files += 1
             with open(path, encoding="utf-8") as handle:
                 source = handle.read()
+            if relative != "students/feedback_projection.py" and any(
+                name in source for name in STUDENT_PROJECTIONS
+            ):
+                cls.without_edits += [
+                    f"{relative}:{line} in {function}"
+                    for function, line in projections_without_edits(source)
+                ]
             if not any(name in source for name in ALL_GUARDED):
                 continue  # nothing to parse for; most files
             for function, line in raw_feedback_reads(source):
@@ -411,6 +491,18 @@ class StudentFeedbackGuardTest(SimpleTestCase):
             "students/feedback_projection.py. If a student can receive the "
             "value, use student_safe_feedback; otherwise name the function "
             "in RAW_FEEDBACK_READERS with who it serves.",
+        )
+
+    def test_rule_4_every_student_projection_is_handed_the_edits(self):
+        """Epic E3 (QA-E-06): the teacher's edits laid over both columns
+        before a student's projection, on every route."""
+        self.assertEqual(
+            self.without_edits,
+            [],
+            "a student projection is handed the stored column, not "
+            "students/feedback_edits.py's shown_feedback / "
+            "shown_formatted_grade: a student would be sent the AI's "
+            "original of a section the teacher edited.",
         )
 
     def test_rule_2_every_field_list_with_a_guarded_column_is_a_named_one(self):

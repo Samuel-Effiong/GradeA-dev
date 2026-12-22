@@ -131,6 +131,7 @@ from dashboard.services import (
 from dashboard.throttling import CustomAIPromptThrottle
 from dashboard.units import grade_by_unit, unit_tags_of
 from students.confidence import average_confidence_from
+from students.feedback_edits import shown_feedback
 from students.feedback_projection import student_safe_feedback
 from students.models import StudentSubmission
 from students.services import get_grade_details, get_letter_grade_from_gpa
@@ -4679,7 +4680,7 @@ class StudentAdminDashboardView(viewsets.ViewSet):
 
             submissions = StudentSubmission.objects.filter(
                 student=student, assignment__in=assignments
-            )
+            ).prefetch_related("feedback_edits")
 
             submissions_map = {s.assignment_id: s for s in submissions}
 
@@ -4712,7 +4713,9 @@ class StudentAdminDashboardView(viewsets.ViewSet):
                     # H-127: the student projection, never the saved
                     # column (it also holds what is written for the teacher).
                     "feedback": (
-                        student_safe_feedback(released.feedback) if released else None
+                        student_safe_feedback(shown_feedback(released))
+                        if released
+                        else None
                     ),
                     "submission_status": submission_status,
                 }

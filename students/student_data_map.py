@@ -166,6 +166,10 @@ STUDENT_DATA_MAP = {
     # Columns only a teacher or an admin can hold.
     ("admin.LogEntry", "user"): _staff("Django admin history: staff only"),
     ("assignments.Assignment", "teacher"): _staff("Assignment owner"),
+    # Epic E3: the edit itself is deleted with the paper (CASCADE).
+    ("students.FeedbackEdit", "edited_by"): _staff(
+        "Teacher who edited the AI feedback"
+    ),
     ("assignments.AssignmentGenerationHistory", "user"): _staff(
         "Teacher's AI assignment generation"
     ),

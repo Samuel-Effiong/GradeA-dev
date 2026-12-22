@@ -56,6 +56,7 @@ from .exceptions import (
     SubmissionLimitReachedError,
     SubmissionProcessingInProgressError,
 )
+from .feedback_edits import CAUSE_REGRADE, drop_feedback_edits, hand_over_held_edits
 from .feedback_projection import grading_result_for_formatter
 from .grading_gates import ensure_gradable
 from .grading_label import LABEL_FIELDS, UNLABELLED
@@ -63,6 +64,7 @@ from .models import (
     BackgroundProcessingTask,
     BackgroundTaskStatus,
     BackgroundTaskType,
+    FeedbackWording,
     GradingState,
     StudentSubmission,
 )
@@ -574,6 +576,9 @@ def promote_pending(submission_id, *, actor, notify=True):
         row = StudentSubmission.objects.select_for_update().get(pk=submission_id)
         if not take_held_result(row):
             return None
+        # Epic E3 (owner Q6, Q7): the old released words go, and their
+        # edits with them; the edits made on the held words come in.
+        hand_over_held_edits(row)
         row.save(update_fields=PROMOTION_FIELDS)
         tell = notify and row.is_published
         transaction.on_commit(lambda: _after_promotion(row, actor, tell))
@@ -1072,6 +1077,15 @@ def _populate_and_save_grade(
         # H-279: a re-grade of a released grade is held for the teacher.
         if not _hold_if_released(submission):
             submission.save(update_fields=GRADING_RESULT_FIELDS)
+            # Epic E3 (owner Q6): the new AI words replace the teacher's
+            # edits of the old ones, in this same transaction.
+            drop_feedback_edits(
+                submission, FeedbackWording.RELEASED, cause=CAUSE_REGRADE
+            )
+        else:
+            # A newer held result replaces the held one, and the edits
+            # made on it; the released edits stay until approval.
+            drop_feedback_edits(submission, FeedbackWording.HELD, cause=CAUSE_REGRADE)
         if on_saved is not None:
             on_saved(submission)
 

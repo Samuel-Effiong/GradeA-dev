@@ -982,3 +982,81 @@ class UploadQuoteStagedFile(models.Model):
 
     def __str__(self):
         return f"UploadQuoteStagedFile {self.pk}"
+
+
+class FeedbackWording(models.TextChoices):
+    """Which AI words an edit was made on (Epic E3, PLAN §4.1)."""
+
+    #: The submission's own stored words, the ones a student is shown.
+    RELEASED = "released", _("Released")
+    #: A re-grade waiting for the teacher's approval (owner, Q7 A). Shown to
+    #: no one but the teacher until the re-grade is approved.
+    HELD = "held", _("Held")
+
+
+class FeedbackEdit(models.Model):
+    """A teacher's edit of one section of the AI's feedback (Epic E3,
+    BE-E-08; docs/evidence/epic-e3/PLAN.md).
+
+    No edit history (owner, Q6, 2026-12-22): one row per section of one set
+    of words, overwritten by a new save. New AI words (a re-grade, a
+    refresh) delete the edits made on the words they replace, in the same
+    transaction (students/feedback_edits.py, drop_feedback_edits). The
+    AI's own words are never changed: the edit is laid over them when
+    feedback is shown, and only while `original` is still the stored text
+    for that section.
+
+    The labels are copied so each pair is complete on its own."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    submission = models.ForeignKey(
+        StudentSubmission, on_delete=models.CASCADE, related_name="feedback_edits"
+    )
+    wording = models.CharField(
+        max_length=16,
+        choices=FeedbackWording.choices,
+        default=FeedbackWording.RELEASED,
+    )
+    #: e.g. "question:3:strengths", "overall:performance_narrative".
+    section = models.CharField(max_length=64)
+    #: The AI's words for the section when the edit was saved: text, or a
+    #: list of lines. Read from the stored words, never from the request.
+    original = models.JSONField(encoder=DjangoJSONEncoder)
+    edited = models.JSONField(encoder=DjangoJSONEncoder)
+    edited_by = models.ForeignKey(
+        "users.CustomUser",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    edited_at = models.DateTimeField(default=timezone.now)
+    #: Which grading result the words came from.
+    graded_at = models.DateTimeField(null=True, blank=True)
+    # --- training labels (BE-E-08, QA-ACC-13) ---
+    assignment_id = models.UUIDField(null=True, blank=True)
+    question_number = models.CharField(max_length=32, blank=True, default="")
+    level_achieved = models.CharField(max_length=64, blank=True, default="")
+    criterion_text = models.TextField(blank=True, default="")
+    grading_prompt_version = models.CharField(
+        max_length=128, blank=True, default=UNLABELLED
+    )
+    formatter_prompt_version = models.CharField(
+        max_length=128, blank=True, default="unknown"
+    )
+    grading_config_version = models.CharField(
+        max_length=128, blank=True, default=UNLABELLED
+    )
+    grading_model = models.CharField(max_length=128, blank=True, default=UNLABELLED)
+    strictness = models.CharField(max_length=64, blank=True, default=UNLABELLED)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["submission", "wording", "section"],
+                name="feedback_edit_one_per_section",
+            )
+        ]
+
+    def __str__(self):
+        return f"FeedbackEdit {self.pk}"

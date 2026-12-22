@@ -14,6 +14,7 @@ from classrooms.models import enrollment_list_key, grade_basis_enrollments
 from dashboard.risk import RiskInputs, StudentRiskEvaluator
 from users.models import CustomUser
 
+from .feedback_edits import shown_feedback, shown_formatted_grade
 from .feedback_projection import (
     flagged_for_review,
     student_safe_feedback,
@@ -247,6 +248,14 @@ class StudentSubmissionSerializer(serializers.ModelSerializer):
                 instance.regraded_at = timezone.now()
 
         return super().update(instance, validated_data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "formatted_grade" in data:
+            # Epic E3: the teacher's list reads the words as the student is
+            # shown them, as the detail does.
+            data["formatted_grade"] = shown_formatted_grade(instance)
+        return data
 
     def get_remaining_attempts(self, obj) -> int:
         return remaining_student_attempts(obj)
@@ -575,8 +584,10 @@ class StudentSubmissionDetailSerializer(
             # H-127: a student is never sent the column itself.
             if not obj.is_published:
                 return None
-            return student_safe_formatted_grade(obj.formatted_grade)
-        return obj.formatted_grade
+            return student_safe_formatted_grade(shown_formatted_grade(obj))
+        # Epic E3: the teacher reads the words as the student is shown them;
+        # the AI's own words are on GET .../feedback-edits.
+        return shown_formatted_grade(obj)
 
     def get_submission_status(self, obj):
         return "SUBMITTED"
@@ -682,7 +693,7 @@ class StudentSubmissionDetailStudentVersionSerializer(
 
     def get_feedback(self, obj):
         if obj.is_published:
-            return student_safe_feedback(obj.feedback)
+            return student_safe_feedback(shown_feedback(obj))
 
     def get_score(self, obj):
         request = self.context.get("request")
@@ -702,7 +713,7 @@ class StudentSubmissionDetailStudentVersionSerializer(
         # student is sent a projection of it, and nothing before release.
         if not obj.is_published:
             return None
-        return student_safe_formatted_grade(obj.formatted_grade)
+        return student_safe_formatted_grade(shown_formatted_grade(obj))
 
     def get_submission_status(self, obj):
         return "SUBMITTED"
