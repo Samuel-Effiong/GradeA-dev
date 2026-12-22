@@ -8,6 +8,7 @@ from django.core.validators import MinLengthValidator
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.extensions import OpenApiSerializerFieldExtension
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -103,6 +104,32 @@ class SubjectTagField(serializers.PrimaryKeyRelatedField):
         return tag_services.own_subject_tags(user)
 
 
+class NullAsEmptyTextField(serializers.CharField):
+    """Text where a sent null is stored as "" (owner, 2026-12-22).
+
+    For a column that is never null (a TextField(blank=True)): a form sends
+    null for an empty box, and that means "no text". The reply is always
+    text. The docs say null is accepted on the request only
+    (NullAsEmptyTextFieldExtension)."""
+
+    def validate_empty_values(self, data):
+        if data is None:
+            return (True, "")
+        return super().validate_empty_values(data)
+
+
+class NullAsEmptyTextFieldExtension(OpenApiSerializerFieldExtension):
+    target_class = NullAsEmptyTextField
+
+    def map_serializer_field(self, auto_schema, direction):
+        schema = auto_schema._map_serializer_field(
+            self.target, direction, bypass_extensions=True
+        )
+        if direction == "request":
+            schema["nullable"] = True
+        return schema
+
+
 class CourseSerializer(serializers.ModelSerializer):
     """Serializer for the Section model.
     I ask for open eyes and hears to every person using this software
@@ -118,6 +145,9 @@ class CourseSerializer(serializers.ModelSerializer):
     # can be filtered to published work - see get_assignments. The schema
     # and every teacher's output are unchanged.
     assignments = serializers.SerializerMethodField()
+
+    # Null is accepted and stored as "" (owner, 2026-12-22).
+    description = NullAsEmptyTextField(required=False, allow_blank=True)
 
     class Meta:
         model = Course
