@@ -311,6 +311,7 @@ REPLY_EXAMPLE = {
             "reconciled": True,
         },
         "feedback_out_of_date": True,
+        "feedback_edited": False,
         "scheduled_grading_at": None,
         "grading_task_name": None,
         "is_grading_scheduled": False,

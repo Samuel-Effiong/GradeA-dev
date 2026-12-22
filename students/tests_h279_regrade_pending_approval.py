@@ -496,6 +496,9 @@ class AStudentLearnsNothingOfAHeldResult(HeldBase):
             # teacher's detail reply, whose keys include both (as null);
             # it reads no row (question scores, owner 2026-12-02).
             "students/question_scores_docs.py",
+            # Teacher feedback edits (E3), staff only: while a result is
+            # held, the teacher edits the held words (feedback_edits).
+            "students/feedback_edit_views.py",
         }
         found = set()
         for path in Path(django_settings.BASE_DIR).glob("*/**/*.py"):

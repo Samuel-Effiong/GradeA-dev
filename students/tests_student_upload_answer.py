@@ -107,7 +107,7 @@ KEYS = [
 #: A student never sees them.
 TEACHER_KEYS = (
     KEYS[: KEYS.index("question_breakdown") + 1]
-    + ["manual_override", "feedback_out_of_date"]
+    + ["manual_override", "feedback_out_of_date", "feedback_edited"]
     + KEYS[KEYS.index("question_breakdown") + 1 :]
 )
 
