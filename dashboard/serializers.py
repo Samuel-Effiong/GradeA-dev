@@ -505,6 +505,22 @@ class TeacherStudentAnalyticsSerializer(serializers.Serializer):
         "teacher can't use AI.",
     )
     at_risk = serializers.BooleanField(read_only=True)
+    tag_average_grade = serializers.FloatField(
+        read_only=True,
+        allow_null=True,
+        required=False,
+        help_text="Only with `?tags=`: the student's average for this tag, over "
+        "graded work carrying every tag named; excused work is left out and "
+        "missing work is not counted as 0. Null when none counts. With `?tags=` "
+        "the listed work, the counts and best/worst narrow to the tag too; "
+        "`average_grade`, `grade_trend` and `at_risk` stay the course's.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Absent, not null, when no tag is named: the response stays as it was.
+        if self.context.get("tags_named") is False:
+            self.fields.pop("tag_average_grade")
 
 
 class PaginatedTeacherStudentAnalyticsSerializer(serializers.Serializer):

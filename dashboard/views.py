@@ -6,6 +6,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.db.models import (
     Avg,
+    BooleanField,
     Case,
     Count,
     DurationField,
@@ -131,7 +132,7 @@ from students.confidence import average_confidence_from
 from students.feedback_projection import student_safe_feedback
 from students.models import StudentSubmission
 from students.services import get_grade_details, get_letter_grade_from_gpa
-from tags.assignment_field import tags_enabled
+from tags.assignment_field import assignments_carrying_tags, tags_enabled
 from users.models import CustomUser, UserTypes
 from users.services import (
     get_peak_concurrent_users,
@@ -3762,9 +3763,16 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
         paginator = StandardPageNumberPagination()
         page_number = request.query_params.get(paginator.page_query_param, "1")
         page_size = request.query_params.get(paginator.page_size_query_param, "")
+        # Tag reports (slice 2, answer 8A): None when no tag is named.
+        tagged = assignments_carrying_tags(request) if tags_enabled() else None
+        tags_key = (
+            ""
+            if tagged is None
+            else ":tags__" + ",".join(sorted(request.query_params.getlist("tags")))
+        )
         cache_key = versioned_key(
             f"teacheradmins:user_id__{request.user.id}:instance_id__{course_id}"
-            f":view__students:{page_number}:{page_size}:risk1",
+            f":view__students:{page_number}:{page_size}:risk1{tags_key}",
             # `usr` alone - same reasoning as view__courses above.
             [(SCOPE_USER, request.user.id)],
         )
@@ -3775,7 +3783,10 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             course = get_object_or_404(reachable_courses(teacher), id=course_id)
 
             assignments = Assignment.objects.filter(course=course)
-            total_assigned = assignments.count()
+            listed_assignments = (
+                assignments if tagged is None else assignments.filter(pk__in=tagged)
+            )
+            total_assigned = listed_assignments.count()
             # Risk is judged against work a student could have submitted by
             # now - see _expected_assignments_q. `total_assigned` above is
             # still what the response reports as `assignment_assigned`.
@@ -3789,15 +3800,20 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                 .select_related("assignment")
                 .order_by("submission_date", "id")
             )
+            listed_q = Q(student__submissions__assignment__course=course)
+            if tagged is not None:
+                listed_q &= Q(student__submissions__assignment_id__in=tagged)
+                course_submissions_qs = course_submissions_qs.annotate(
+                    in_tag=ExpressionWrapper(
+                        Q(assignment_id__in=tagged), output_field=BooleanField()
+                    )
+                )
 
             enrollments = (
                 StudentCourse.objects.filter(course=course)
                 .select_related("student")
                 .annotate(
-                    submitted_count_val=Count(
-                        "student__submissions",
-                        filter=Q(student__submissions__assignment__course=course),
-                    ),
+                    submitted_count_val=Count("student__submissions", filter=listed_q),
                     # H-237: the risk rate counts only submissions to
                     # published work that is due (expected_q); the shown
                     # count above keeps every submission.
@@ -3827,6 +3843,13 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             # default, `page_size` capped at 100, 404 for a page that does not
             # exist.
             page = paginator.paginate_queryset(enrollments, request, view=self)
+            tag_averages = (
+                {}
+                if tagged is None
+                else tag_performance.student_tag_averages(
+                    course, tagged, [enrollment.student_id for enrollment in page]
+                )
+            )
 
             rows = []
             for enrollment in page:
@@ -3841,10 +3864,20 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                     for s in student_course_submissions
                     if s.score_percentage is not None
                 ]
+                # With ?tags= the listed work narrows; the risk figures
+                # below still read all of it (answer 8A).
+                listed = [
+                    s for s in student_course_submissions if tagged is None or s.in_tag
+                ]
+                listed_graded = [s for s in listed if s.score_percentage is not None]
 
                 # Best/Worst (using score_percentage for normalized comparison)
-                best = max(graded, key=lambda s: s.score_percentage or 0, default=None)
-                worst = min(graded, key=lambda s: s.score_percentage or 0, default=None)
+                best = max(
+                    listed_graded, key=lambda s: s.score_percentage or 0, default=None
+                )
+                worst = min(
+                    listed_graded, key=lambda s: s.score_percentage or 0, default=None
+                )
 
                 dated_scores = [grade_service.risk_score_row(s) for s in graded]
                 risk_result = self.risk_evaluator.evaluate(
@@ -3867,10 +3900,12 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                         "score_percentage": s.score_percentage,
                         "graded_at": s.graded_at,
                     }
-                    for s in student_course_submissions
+                    for s in listed
                 ]
 
-                rows.append(
+                row = {}
+                rows.append(row)
+                row.update(
                     {
                         "student_id": student.id,
                         "student_name": student.get_full_name(),
@@ -3910,8 +3945,14 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                         "at_risk": at_risk,
                     }
                 )
+                if tagged is not None:
+                    row["tag_average_grade"] = tag_performance.rounded(
+                        tag_averages.get(student.id)
+                    )
 
-            serializer = TeacherStudentAnalyticsSerializer(rows, many=True)
+            serializer = TeacherStudentAnalyticsSerializer(
+                rows, many=True, context={"tags_named": tagged is not None}
+            )
             data = paginator.get_paginated_response(serializer.data).data
 
             cache.set(cache_key, data, 60 * 15)

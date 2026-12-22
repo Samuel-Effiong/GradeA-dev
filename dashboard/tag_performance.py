@@ -163,3 +163,24 @@ def teacher_report(request, query, *, view=None):
     found = untagged(rows, tag_type)
     data["untagged"] = figures_out(found) if found else None
     return data
+
+
+def student_tag_averages(course, tagged, student_ids):
+    """{student id: the average over their counted work in `course` that
+    carries the tags named} for one page of a course's students (answer 8A).
+    One grouped query; the same rule and maths as the report."""
+    from students.models import StudentSubmission
+
+    rows = grade_service.counted_for_averages(
+        StudentSubmission.objects.filter(
+            assignment__course=course,
+            assignment_id__in=tagged,
+            student_id__in=student_ids,
+        )
+    )
+    return dict(
+        rows.order_by()
+        .values("student_id")
+        .annotate(average=grade_service.mean_percentage())
+        .values_list("student_id", "average")
+    )

@@ -451,3 +451,99 @@ class CourseDashboardByUnitTest(TagBase, APITestCase):
                 (None, report["untagged"]["average"]),
             ],
         )
+
+
+def unwrap(response):
+    body = response.json()
+    return body.get("data", body)
+
+
+@override_settings(CACHES=LOCMEM, TAGS_ENABLED=True, GRADE_CATEGORIES_ENABLED=False)
+class FilteredListsTest(TagBase, APITestCase):
+    """?tags= on the submissions list (teachers only) and on a course's
+    students (answer 8A: the work listed, the counts and best/worst narrow;
+    "average for this tag" is added; average_grade, trend and at_risk stay).
+    Without ?tags= nothing changes."""
+
+    def setUp(self):
+        super().setUp()
+        self.ann = self.user(UserTypes.STUDENT)
+        self.enrol(self.ann, self.course_obj)
+        self.unit = self.make_tag("Forces")
+        self.tagged = self.tag(self.work(90, students=[self.ann]), self.unit)
+        self.excused = self.tag(self.work(10, students=[self.ann]), self.unit)
+        excuse_work(self.excused, self.ann, actor=self.teacher)
+        self.other = self.work(30, students=[self.ann])
+
+    def list_ids(self, response):
+        return {row["assignment"] for row in unwrap(response)["results"]}
+
+    def submissions(self, user=None, **params):
+        if user:
+            self.client.force_authenticate(user)  # type: ignore[attr-defined]
+        return self.client.get(  # type: ignore[attr-defined]
+            reverse("student-submission-list"), params
+        )
+
+    def students(self, **params):
+        response = self.client.get(  # type: ignore[attr-defined]
+            reverse("teacher-admin-students", kwargs={"course_id": self.course_obj.id}),
+            params,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        return unwrap(response)["results"][0]
+
+    def test_submissions_narrow_to_the_tag(self):
+        response = self.submissions(tags=str(self.unit.id))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            {str(i) for i in self.list_ids(response)},
+            {str(self.tagged.id), str(self.excused.id)},
+        )
+
+    def test_submissions_without_tags_are_unchanged(self):
+        response = self.submissions()
+        self.assertEqual(len(self.list_ids(response)), 3)
+
+    def test_a_student_sending_tags_is_refused(self):
+        response = self.submissions(user=self.ann, tags=str(self.unit.id))
+        self.assertEqual(response.status_code, 403, response.content)
+
+    def test_another_teachers_tag_matches_nothing(self):
+        theirs = self.make_tag("Forces", teacher=self.user(UserTypes.TEACHER))
+        response = self.submissions(tags=str(theirs.id))
+        self.assertEqual(self.list_ids(response), set())
+
+    def test_course_students_narrow_and_add_the_tag_average(self):
+        whole = self.students()
+        row = self.students(tags=str(self.unit.id))
+        self.assertEqual(row["assignment_assigned"], 2)
+        self.assertEqual(row["assignment_submitted"], 2)
+        self.assertEqual(
+            {h["assignment_title"] for h in row["assignment_history"]},
+            {self.tagged.title, self.excused.title},
+        )
+        self.assertEqual(row["best_assignment"]["id"], str(self.tagged.id))
+        self.assertEqual(row["worst_assignment"]["id"], str(self.excused.id))
+        # Excused work is left out of the tag average (answer 1A).
+        self.assertEqual(row["tag_average_grade"], 90.0)
+        for name in ("average_grade", "grade_trend", "at_risk"):
+            self.assertEqual(row[name], whole[name], name)
+
+    def test_course_students_without_tags_have_no_tag_average(self):
+        row = self.students()
+        self.assertNotIn("tag_average_grade", row)
+        self.assertEqual(row["assignment_assigned"], 3)
+
+    def test_no_counted_work_under_the_tag_gives_null(self):
+        empty = self.make_tag("Waves")
+        self.tag(self.work(50), empty)  # someone else's paper only
+        row = self.students(tags=str(empty.id))
+        self.assertIsNone(row["tag_average_grade"])
+        self.assertEqual(row["assignment_history"], [])
+
+    @override_settings(TAGS_ENABLED=False)
+    def test_ignored_while_tags_are_off(self):
+        row = self.students(tags=str(self.unit.id))
+        self.assertNotIn("tag_average_grade", row)
+        self.assertEqual(row["assignment_assigned"], 3)

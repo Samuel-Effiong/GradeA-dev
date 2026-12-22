@@ -89,6 +89,7 @@ from billing.errors import InsufficientCreditsError
 from billing.job_ref import ai_job_schema, with_ai_job_id
 from classrooms.models import EnrollmentStatusType, teacher_course_access_q
 from classrooms.permissions import IsStudent, IsTeacher
+from tags.assignment_field import assignments_carrying_tags, tags_enabled
 from users.mixins import UserCacheMixin
 from users.models import CustomUser, UserTypes
 from users.permissions import HasCreditBalance
@@ -365,7 +366,8 @@ class StudentSubmissionViewSet(
     # H-279: not a filterset field (it is applied in filter_queryset), and
     # teacher-only as well: a student who could filter on it would learn
     # that a re-grade of a released grade is waiting.
-    TEACHER_ONLY_QUERY_PARAMS = ("has_pending_result",)
+    # Tag reports (slice 2): ?tags= too. Tags are the teacher's own words.
+    TEACHER_ONLY_QUERY_PARAMS = ("has_pending_result", "tags")
     TEACHER_ONLY_ORDERINGS = ("review_severity",)
 
     def _refuse_review_queue_query_from_a_student(self):
@@ -392,6 +394,12 @@ class StudentSubmissionViewSet(
             queryset = queryset.filter(
                 pending_graded_at__isnull=held.strip().lower() not in ("true", "1")
             )
+        # Tag reports (slice 2): ?tags= keeps the papers for work carrying
+        # every one of the teacher's tags named; a subquery, no extra query.
+        if tags_enabled():
+            tagged = assignments_carrying_tags(self.request)
+            if tagged is not None:
+                queryset = queryset.filter(assignment_id__in=tagged)
         # Postgres sorts NULLs FIRST on a DESC ordering, so an unqualified
         # ?ordering=-review_severity returned every un-flagged submission
         # (severity NULL) ahead of the actual review queue. Force NULLs
