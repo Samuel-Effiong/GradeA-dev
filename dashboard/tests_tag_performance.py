@@ -547,3 +547,291 @@ class FilteredListsTest(TagBase, APITestCase):
         row = self.students(tags=str(self.unit.id))
         self.assertNotIn("tag_average_grade", row)
         self.assertEqual(row["assignment_assigned"], 3)
+
+
+#: Owner-approved wording (plan question 10).
+PRIVACY = (
+    "Averages aren't shown for groups of fewer than 5 students, to protect "
+    "their privacy."
+)
+SESSION_NEEDED = "Choose a session to see this report."
+SCHOOL_URL = "school-admin-tag-performance"
+
+
+@override_settings(
+    CACHES=LOCMEM,
+    TAGS_ENABLED=True,
+    GRADE_CATEGORIES_ENABLED=False,
+    DEPARTMENTS_ENABLED=True,
+)
+class SchoolReportTest(TagBase, APITestCase):
+    """GET school-admin/dashboard/tag-performance?tag_type=&session_id=
+    (plan §4, §5.2; answers 4, 5, 6, 7, 9 A). One session; released grades
+    only; Subject/Unit merged across teachers by normalized name; named rows
+    only for the school's published department lessons, every other lesson
+    in `other_lessons`; a figure under 5 students is hidden."""
+
+    def setUp(self):
+        super().setUp()
+        from classrooms.models import Session, SessionOwnerType
+
+        self.school = make_school()
+        self.admin = make_admin(self.school)
+        self.t1 = self.user(UserTypes.TEACHER, school=self.school)
+        self.t2 = self.user(UserTypes.TEACHER, school=self.school)
+        self.term = Session.objects.create(
+            name="Term", owner_type=SessionOwnerType.SCHOOL, school=self.school
+        )
+        self.c1 = self.course(self.t1, self.term)
+        self.c2 = self.course(self.t2, self.term)
+        self.department = make_department(self.school)
+        self.client.force_authenticate(self.admin)  # type: ignore[attr-defined]
+
+    def school_get(self, expected=status.HTTP_200_OK, **params):
+        params.setdefault("tag_type", TagType.UNIT)
+        params.setdefault("session_id", self.term.id)
+        params = {k: v for k, v in params.items() if v is not None}
+        response = self.client.get(reverse(SCHOOL_URL), params)  # type: ignore[attr-defined]
+        data = getattr(response, "data", None) or response.json()
+        self.assertEqual(response.status_code, expected, data)  # type: ignore[attr-defined]
+        self.text = response.content.decode()
+        return data
+
+    def scored(self, tag, *scores, course=None, **fields):
+        assignment = self.work(*scores, course=course or self.c1)
+        if fields:
+            StudentSubmission.objects.filter(assignment=assignment).update(**fields)
+        return self.tag(assignment, tag)
+
+    # --- scope and errors --------------------------------------------------
+
+    def test_a_session_is_required(self):
+        data = self.school_get(status.HTTP_400_BAD_REQUEST, session_id=None)
+        self.assertIn(SESSION_NEEDED, str(data))
+
+    def test_another_schools_session_is_refused(self):
+        from classrooms.models import Session, SessionOwnerType
+
+        theirs = Session.objects.create(
+            name="Term", owner_type=SessionOwnerType.SCHOOL, school=make_school()
+        )
+        self.school_get(status.HTTP_400_BAD_REQUEST, session_id=theirs.id)
+
+    def test_a_teacher_is_refused(self):
+        self.client.force_authenticate(self.t1)  # type: ignore[attr-defined]
+        self.school_get(status.HTTP_403_FORBIDDEN)
+
+    @override_settings(TAGS_ENABLED=False)
+    def test_dark_while_tags_are_off(self):
+        self.school_get(status.HTTP_404_NOT_FOUND)
+
+    # --- grouping ----------------------------------------------------------
+
+    def test_two_teachers_spellings_are_one_row(self):
+        # Two spellings, one normalized name; the first in any collation
+        # is shown.
+        theirs = self.make_tag("Fractions.", teacher=self.t2)
+        Tag.objects.filter(pk=theirs.pk).update(normalized_name="fractions")
+        self.scored(theirs, 60, 60, 60, course=self.c2)
+        self.scored(self.make_tag("Fractions", teacher=self.t1), 90, 90, 90)
+        data = self.school_get()
+        self.assertEqual(data["count"], 1)
+        row = data["results"][0]
+        self.assertEqual(
+            row,
+            {
+                "name": "Fractions",
+                "lesson_id": None,
+                "average": 75.0,
+                "student_count": 6,
+                "too_few_students": False,
+            },
+        )
+        self.assertIsNone(data["notice"])
+        self.assertEqual(data["minimum_students"], 5)
+
+    def test_only_released_grades_count(self):
+        tag = self.make_tag("Forces", teacher=self.t1)
+        self.scored(tag, 80, 80, 80, 80, 80)
+        self.scored(tag, 10, 10, 10, 10, 10, is_published=False)
+        self.assertEqual(self.school_get()["results"][0]["average"], 80.0)
+
+    # --- the floor ---------------------------------------------------------
+
+    def test_under_five_students_is_hidden_with_the_sentence(self):
+        self.scored(self.make_tag("Waves", teacher=self.t1), 11, 12, 13, 14)
+        self.scored(self.make_tag("Forces", teacher=self.t1), 50, 50, 50, 50, 50)
+        data = self.school_get()
+        rows = {row["name"]: row for row in data["results"]}
+        self.assertEqual(
+            rows["Waves"],
+            {
+                "name": "Waves",
+                "lesson_id": None,
+                "average": None,
+                "student_count": None,
+                "too_few_students": True,
+            },
+        )
+        self.assertEqual(rows["Forces"]["student_count"], 5)
+        self.assertEqual(data["notice"], PRIVACY)
+        self.assertNotIn("12.5", self.text)
+
+    def test_hidden_rows_sort_last_by_name_either_way(self):
+        self.scored(self.make_tag("Alpha", teacher=self.t1), 99, 99)
+        self.scored(self.make_tag("Beta", teacher=self.t1), 1)
+        self.scored(self.make_tag("Gamma", teacher=self.t1), 40, 40, 40, 40, 40)
+        self.scored(self.make_tag("Delta", teacher=self.t1), 70, 70, 70, 70, 70)
+        for ordering, shown in (
+            ("average", ["Gamma", "Delta"]),
+            ("-average", ["Delta", "Gamma"]),
+        ):
+            cache.clear()
+            names = [r["name"] for r in self.school_get(ordering=ordering)["results"]]
+            self.assertEqual(names, [*shown, "Alpha", "Beta"], ordering)
+
+    def test_the_floor_holds_for_untagged_work(self):
+        self.work(30, 30, course=self.c1)  # no Unit tag, two students
+        data = self.school_get()
+        self.assertEqual(
+            data["untagged"],
+            {"average": None, "student_count": None, "too_few_students": True},
+        )
+        self.assertEqual(data["notice"], PRIVACY)
+
+    # --- lessons -----------------------------------------------------------
+
+    def test_only_published_department_lessons_are_named(self):
+        shared = self.lesson("Shared vectors", owner=self.department)
+        draft = self.lesson(
+            "Dept draft", owner=self.department, status=LessonStatus.DRAFT
+        )
+        own = self.make_tag("My secret lesson", TagType.LESSON, teacher=self.t1)
+        self.scored(
+            self.make_tag(
+                "Shared vectors", TagType.LESSON, teacher=self.t1, lesson=shared
+            ),
+            60,
+            60,
+            60,
+            60,
+            60,
+        )
+        self.scored(own, 40, 40, 40, 40, 40)
+        self.scored(
+            self.make_tag("Dept draft", TagType.LESSON, teacher=self.t1, lesson=draft),
+            80,
+            80,
+            80,
+            80,
+            80,
+        )
+        data = self.school_get(tag_type=TagType.LESSON)
+        self.assertEqual(
+            data["results"],
+            [
+                {
+                    "name": "Shared vectors",
+                    "lesson_id": str(shared.pk),
+                    "average": 60.0,
+                    "student_count": 5,
+                    "too_few_students": False,
+                }
+            ],
+        )
+        self.assertEqual(
+            data["other_lessons"],
+            {"average": 60.0, "student_count": 10, "too_few_students": False},
+        )
+        self.assertNotIn("My secret lesson", self.text)
+        self.assertNotIn("Dept draft", self.text)
+
+    def test_two_lessons_with_one_title_stay_two_rows(self):
+        first = self.lesson("Review", owner=self.department)
+        second = self.lesson("Review", owner=self.department)
+        for lesson in (first, second):
+            self.scored(
+                self.make_tag("Review", TagType.LESSON, teacher=self.t1, lesson=lesson),
+                50,
+                50,
+                50,
+                50,
+                50,
+            )
+        self.assertEqual(self.school_get(tag_type=TagType.LESSON)["count"], 2)
+
+    def test_a_renamed_department_lesson_shows_at_once(self):
+        from lessons.service import update_lesson
+
+        shared = self.lesson("Old title", owner=self.department)
+        self.scored(
+            self.make_tag("Old title", TagType.LESSON, teacher=self.t1, lesson=shared),
+            60,
+            60,
+            60,
+            60,
+            60,
+        )
+        self.assertEqual(
+            self.school_get(tag_type=TagType.LESSON)["results"][0]["name"],
+            "Old title",
+        )
+        update_lesson(
+            shared, self.admin, expected_version=shared.version, title="New title"
+        )
+        self.assertEqual(
+            self.school_get(tag_type=TagType.LESSON)["results"][0]["name"],
+            "New title",
+        )
+
+    def test_an_unpublished_department_lesson_moves_to_other_lessons_at_once(self):
+        from lessons.service import update_lesson
+
+        shared = self.lesson("Shared", owner=self.department)
+        self.scored(
+            self.make_tag("Shared", TagType.LESSON, teacher=self.t1, lesson=shared),
+            60,
+            60,
+            60,
+            60,
+            60,
+        )
+        self.assertEqual(self.school_get(tag_type=TagType.LESSON)["count"], 1)
+        update_lesson(
+            shared,
+            self.admin,
+            expected_version=shared.version,
+            status=LessonStatus.DRAFT,
+        )
+        data = self.school_get(tag_type=TagType.LESSON)
+        self.assertEqual(data["count"], 0)
+        self.assertEqual(data["other_lessons"]["student_count"], 5)
+
+    # --- nothing that names anyone -------------------------------------------
+
+    def test_no_teacher_course_student_or_tag_identifier_appears(self):
+        tag = self.make_tag("Forces", teacher=self.t1)
+        assignment = self.scored(tag, 50, 50, 50, 50, 50)
+        self.school_get()
+        students = StudentSubmission.objects.filter(assignment=assignment)
+        for value in [
+            self.t1.pk,
+            self.t2.pk,
+            self.c1.pk,
+            tag.pk,
+            assignment.pk,
+            *students.values_list("student_id", flat=True),
+        ]:
+            self.assertNotIn(str(value), self.text)
+
+    def test_the_query_count_does_not_grow_with_the_tags(self):
+        work = [self.work(50, 50, 50, 50, 50, course=self.c1) for _ in range(4)]
+        self.tag(work[0], self.make_tag("T0", teacher=self.t1))
+        with CaptureQueriesContext(connection) as one:
+            self.school_get()
+        cache.clear()
+        for n in range(1, 4):
+            self.tag(work[n], self.make_tag(f"T{n}", teacher=self.t1))
+        with CaptureQueriesContext(connection) as four:
+            self.assertEqual(self.school_get()["count"], 4)
+        self.assertEqual(len(four), len(one))

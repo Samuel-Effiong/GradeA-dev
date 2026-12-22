@@ -197,6 +197,8 @@ PINNED_READ_ROUTES = (
             "school-admin-custom-ai-prompt-history",
             "school-admin-students",
             "school-admin-summary",
+            # Tag reports (2026-12-22): admin only, no department in it.
+            "school-admin-tag-performance",
             "school-admin-teacher-detail",
             "school-admin-teacher-performance",
             "school-admin-unit-performance",
@@ -251,6 +253,8 @@ PINNED_READ_ROUTES = (
             "teacher-admin-custom-ai-prompt-history",
             "teacher-admin-overview",
             "teacher-admin-students",
+            # Tag reports (2026-12-22): the teacher's reachable courses only.
+            "teacher-admin-tag-performance",
             # Upload quote (owner-only reads; a department changes nothing).
             "upload-quote-detail",
             "upload-quotes-collection",

@@ -49,6 +49,11 @@ ALLOWED = {
         "school admins and superadmins only, never a student: the removed "
         "classmate fan-out never covered these keys"
     ),
+    "dashboard/views.py::TeacherAdminDashboardView": (
+        "teachers only, never a student: the tag report's student_count is a "
+        "count, not a roster, and an enrolment save bumps the course owner's "
+        "own scope (classrooms.signals._course_owner_scopes)"
+    ),
     "dashboard/views.py::SchoolAdminDashboardView": (
         "school admins only, never a student: the removed classmate fan-out "
         "never covered these keys (an enrolment still bumps their school)"

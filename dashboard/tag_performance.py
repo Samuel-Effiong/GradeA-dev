@@ -15,7 +15,7 @@ teacher's reachable courses; a school's session); this module never widens
 them.
 """
 
-from django.db.models import Count, Exists, F, OuterRef
+from django.db.models import Case, Count, Exists, F, Min, OuterRef, Q, Value, When
 
 from classrooms import grade_service
 from tags.models import AssignmentTag, TagType
@@ -24,6 +24,16 @@ LINK = "assignment__tag_links__tag"
 
 #: Owner-approved wording (plan question 10, 2026-12-22).
 COURSE_OR_SESSION = "Choose either a course or a session."
+
+#: Owner-approved wording (plan question 10, 2026-12-22).
+SESSION_NEEDED = "Choose a session to see this report."
+PRIVACY_NOTICE = (
+    "Averages aren't shown for groups of fewer than 5 students, to protect "
+    "their privacy."
+)
+#: The fewest different students a school figure is shown for (BE-H-05,
+#: answer 6A).
+MINIMUM_STUDENTS = 5
 
 #: ?ordering= values. Name is the tag's normalized name (FR-C-08).
 ORDERINGS = ("name", "average", "-average")
@@ -184,3 +194,113 @@ def student_tag_averages(course, tagged, student_ids):
         .annotate(average=grade_service.mean_percentage())
         .values_list("student_id", "average")
     )
+
+
+# --- The school report (plan §4, §5.2; answers 4, 5, 6, 7, 9 A) -------------
+
+
+def _named_lessons(school):
+    """The school's published department lessons: the only lessons an
+    admin's report names (answer 5A). A subquery."""
+    from lessons.models import Lesson, LessonOwnerType, LessonStatus
+
+    return Lesson.objects.filter(
+        owner_type=LessonOwnerType.DEPARTMENT,
+        department__school=school,
+        status=LessonStatus.PUBLISHED,
+    ).values("pk")
+
+
+def _hidden():
+    return Q(student_count__lt=MINIMUM_STUDENTS)
+
+
+def school_grouped(rows, tag_type, school, ordering="name"):
+    """Per Subject/Unit normalized name, or per named lesson: its name and
+    figures, as a values queryset the caller may page. A row under the
+    floor sorts after the others, by name, whatever the ordering."""
+    if tag_type == TagType.LESSON:
+        query = rows.filter(
+            **{f"{LINK}__tag_type": tag_type},
+            **{f"{LINK}__lesson_id__in": _named_lessons(school)},
+        ).values(row_key=F(f"{LINK}__lesson_id"))
+        name = Min(f"{LINK}__lesson__title")
+    else:
+        query = rows.filter(**{f"{LINK}__tag_type": tag_type}).values(
+            row_key=F(f"{LINK}__normalized_name")
+        )
+        # The first spelling in alphabetical order: stable between requests.
+        name = Min(f"{LINK}__name")
+    query = query.annotate(row_name=name, **figures()).annotate(
+        row_hidden=Case(When(_hidden(), then=Value(1)), default=Value(0)),
+    )
+    by_name = ("row_name", "row_key")
+    if ordering in ("average", "-average"):
+        shown_average = Case(When(_hidden(), then=Value(None)), default=F("average"))
+        direction = (
+            shown_average.asc(nulls_last=True)
+            if ordering == "average"
+            else shown_average.desc(nulls_last=True)
+        )
+        return query.order_by("row_hidden", direction, *by_name)
+    return query.order_by(*by_name)
+
+
+def _other_lessons(rows, school):
+    """The work carrying a lesson tag the report does not name: a teacher's
+    own lesson, or a department lesson in draft (answer 5A)."""
+    other = AssignmentTag.objects.filter(
+        assignment_id=OuterRef("assignment_id"), tag__tag_type=TagType.LESSON
+    ).exclude(tag__lesson_id__in=_named_lessons(school))
+    found = rows.filter(Exists(other)).aggregate(**figures())
+    return found if found["graded_count"] else None
+
+
+def floored(row):
+    """A school figure: no number at all under the floor (answer 6A)."""
+    if row["student_count"] < MINIMUM_STUDENTS:
+        return {"average": None, "student_count": None, "too_few_students": True}
+    return {
+        "average": rounded(row["average"]),
+        "student_count": row["student_count"],
+        "too_few_students": False,
+    }
+
+
+def school_report(request, query, session, school, *, view=None):
+    """GET school-admin/dashboard/tag-performance: one page of one tag type
+    over one of the school's sessions, released grades only. Never a
+    teacher, course, student or tag identifier. At most five queries
+    (session, count, page, untagged, other lessons)."""
+    from AutoGrader.pagination import StandardPageNumberPagination
+    from students.models import StudentSubmission
+
+    rows = grade_service.counted_for_averages(
+        StudentSubmission.objects.filter(assignment__course__session=session),
+        released_only=True,
+    )
+    tag_type = query["tag_type"]
+    paginator = StandardPageNumberPagination()
+    page = paginator.paginate_queryset(
+        school_grouped(rows, tag_type, school, query.get("ordering", "name")),
+        request,
+        view=view,
+    )
+    results = [
+        {
+            "name": row["row_name"],
+            "lesson_id": (str(row["row_key"]) if tag_type == TagType.LESSON else None),
+            **floored(row),
+        }
+        for row in page or []
+    ]
+    data = paginator.get_paginated_response(results).data
+    found = untagged(rows, tag_type)
+    data["untagged"] = floored(found) if found else None
+    other = _other_lessons(rows, school) if tag_type == TagType.LESSON else None
+    data["other_lessons"] = floored(other) if other else None
+    data["minimum_students"] = MINIMUM_STUDENTS
+    figures_shown = [*results, data["untagged"], data["other_lessons"]]
+    hidden = any(figure and figure["too_few_students"] for figure in figures_shown)
+    data["notice"] = PRIVACY_NOTICE if hidden else None
+    return data

@@ -123,7 +123,9 @@ FAMILIES = {
     "teacheradmins:user_id__<>:instance__id__<>:view__overview:risk1": ("SCOPE_USER",),
     # ":wf1" (H-250): the course workflow counts changed meaning.
     # ":u1" (remove course Topics, 2026-12-16): by Unit tag, not by topic.
-    "teacheradmins:user_id__<>:instance_id__<>:view__courses:wf1:u1": ("SCOPE_USER",),
+    # ":u2" (tag reports, answer 2A, 2026-12-22): the by-unit average leaves
+    # out excused work and withdrawn students.
+    "teacheradmins:user_id__<>:instance_id__<>:view__courses:wf1:u2": ("SCOPE_USER",),
     # ":qd6" (H-240 qd1, H-241 qd2, H-243 qd3, H-244 qd4, H-245 qd5,
     # H-248 qd6): the response gained hardest/easiest questions, then the
     # breakdown and student names; H-243 sent average_percentage 0 for a
@@ -134,9 +136,14 @@ FAMILIES = {
     "teacheradmins:user_id__<>:instance_id__<>:view__assignments:<>:qd6:u1": (
         "SCOPE_USER",
     ),
-    "teacheradmins:user_id__<>:instance_id__<>:view__students:<>:<>:risk1": (
+    # The last value (tag reports, answer 8A) is ":tags__<ids>" with ?tags=,
+    # empty without, so a key without ?tags= is as before.
+    "teacheradmins:user_id__<>:instance_id__<>:view__students:<>:<>:risk1<>": (
         "SCOPE_USER",
     ),
+    # Tag reports (2026-12-22): every parameter is in the key.
+    "teacheradmins:user_id__<>:view__tag_performance:<>": ("SCOPE_USER",),
+    "dashboards:school_id__<>:view__tag_performance:<>": ("SCOPE_SCHOOL",),
     "teacheradmins:user_id__<>:instance_id__<>:view__all_students:<>:<>:<>:<>:<>:risk1": (
         "SCOPE_USER",
     ),

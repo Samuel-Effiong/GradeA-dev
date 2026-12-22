@@ -1151,3 +1151,73 @@ class TagPerformanceSerializer(serializers.Serializer):
         help_text="The work with no tag of this type; the same on every "
         "page. Null when there is none.",
     )
+
+
+class SchoolTagPerformanceQuerySerializer(serializers.Serializer):
+    """The school report's query (plan §5.2): one session, no other filter
+    (answer 7A)."""
+
+    tag_type = serializers.ChoiceField(choices=TagType.choices)
+    session_id = serializers.UUIDField(
+        error_messages={
+            "required": tag_performance.SESSION_NEEDED,
+            "null": tag_performance.SESSION_NEEDED,
+        }
+    )
+    ordering = serializers.ChoiceField(
+        choices=tag_performance.ORDERINGS, required=False, default="name"
+    )
+
+
+class SchoolTagFiguresSerializer(serializers.Serializer):
+    """One school figure. Under the floor it carries no number at all."""
+
+    average = serializers.FloatField(
+        allow_null=True,
+        help_text="The average released grade, 0-100; null when " "`too_few_students`.",
+    )
+    student_count = serializers.IntegerField(
+        allow_null=True,
+        help_text="Different students counted; null when `too_few_students`.",
+    )
+    too_few_students = serializers.BooleanField(
+        help_text="Fewer than `minimum_students` different students: the "
+        "figure is hidden to protect their privacy."
+    )
+
+
+class SchoolTagPerformanceRowSerializer(SchoolTagFiguresSerializer):
+    """One Subject/Unit name across the school's teachers, or one published
+    department lesson."""
+
+    name = serializers.CharField()
+    lesson_id = serializers.UUIDField(
+        allow_null=True,
+        help_text="LESSON: the department lesson. Null for SUBJECT and UNIT.",
+    )
+
+
+class SchoolTagPerformanceSerializer(serializers.Serializer):
+    """The school report: one page of names, and the figures outside it."""
+
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    results = SchoolTagPerformanceRowSerializer(many=True)
+    untagged = SchoolTagFiguresSerializer(
+        allow_null=True,
+        help_text="The work with no tag of this type; the same on every page. "
+        "Null when there is none.",
+    )
+    other_lessons = SchoolTagFiguresSerializer(
+        allow_null=True,
+        help_text="LESSON only: the work tagged with any other lesson (a "
+        "teacher's own, or a department lesson not published), as one figure "
+        "with no titles. Null otherwise, or when there is none.",
+    )
+    minimum_students = serializers.IntegerField()
+    notice = serializers.CharField(
+        allow_null=True,
+        help_text="The sentence to show when any figure is hidden; null when "
+        "none is.",
+    )

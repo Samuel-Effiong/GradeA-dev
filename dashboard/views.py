@@ -103,6 +103,8 @@ from dashboard.serializers import (
     SchoolAdminSummarySerializer,
     SchoolAnalyticsSerializer,
     SchoolAtRiskTrendSerializer,
+    SchoolTagPerformanceQuerySerializer,
+    SchoolTagPerformanceSerializer,
     StudentAssignmentListSerializer,
     StudentAssignmentStatusSummarySerializer,
     StudentDashboardOverviewSerializer,
@@ -3043,6 +3045,91 @@ class SchoolAdminDashboardView(viewsets.ViewSet):
         serializer = DashboardChatSessionSerializer(session)
         return Response(serializer.data)
 
+    @extend_schema(
+        tags=["School Admin"],
+        summary="Performance by Subject, Unit or Lesson (school)",
+        description="""
+        One page of one tag type over one of the school's sessions, from
+        released grades only.
+
+        - SUBJECT and UNIT: teachers' own tag names, merged by spelling
+          ("Fractions" and "fractions " are one row). No teacher is shown.
+        - LESSON: a row for each of the school's published department
+          lessons; all other lesson-tagged work is one `other_lessons`
+          figure with no titles.
+        - A figure from fewer than `minimum_students` different students is
+          listed with no average and no count (`too_few_students`), and
+          `notice` carries the sentence to show. Ordering by average puts
+          those rows last, by name.
+        - Counted: graded, released work by students still in the course.
+          Excused work is left out, and missing work does not count as 0.
+
+        `session_id` is required. Dark (404) while tags are off.
+        """,
+        parameters=[
+            OpenApiParameter(
+                name="tag_type",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                enum=["SUBJECT", "UNIT", "LESSON"],
+            ),
+            OpenApiParameter(
+                name="session_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=True,
+            ),
+            OpenApiParameter(
+                name="ordering",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=list(tag_performance.ORDERINGS),
+            ),
+            OpenApiParameter(
+                name="page", type=OpenApiTypes.INT, location=OpenApiParameter.QUERY
+            ),
+            OpenApiParameter(
+                name="page_size",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Number of results per page (max 100)",
+            ),
+        ],
+        responses={200: SchoolTagPerformanceSerializer},
+    )
+    @action(detail=False, methods=["get"], url_path="dashboard/tag-performance")
+    def tag_performance(self, request, *args, **kwargs):
+        if not tags_enabled():
+            return json_404(request)
+        school = request.user.school
+        if not school:
+            return Response(
+                {"detail": "School admin must be associated with a school."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        query = SchoolTagPerformanceQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        session, error = _resolve_school_session(request, school)
+        if error:
+            return error
+        params = "&".join(
+            f"{key}={','.join(sorted(values))}"
+            for key, values in sorted(request.query_params.lists())
+        )
+        cache_key = versioned_key(
+            f"dashboards:school_id__{school.id}:view__tag_performance:{params}",
+            [(SCOPE_SCHOOL, school.id)],
+        )
+        data = cache.get(cache_key)
+        if data is None:
+            data = tag_performance.school_report(
+                request, query.validated_data, session, school, view=self
+            )
+            cache.set(cache_key, data, 60 * 5)
+        return Response(data)
+
 
 class TeacherAdminDashboardView(viewsets.ViewSet):
     permission_classes = [IsTeacher]
@@ -3425,7 +3512,7 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             # :wf1 (H-250): the workflow counts changed meaning; nothing
             # cached under the old ones is served.
             # :u1 (remove course Topics): by Unit tag, not by topic.
-            f":instance_id__{course_id}:view__courses:wf1:u1",
+            f":instance_id__{course_id}:view__courses:wf1:u2",
             # `usr` alone. A `crs` scope was tried here and removed: every
             # SCOPE_COURSE bump in the project is accompanied by the
             # teacher's SCOPE_USER bump (verified across all three signal
