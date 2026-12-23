@@ -14,12 +14,19 @@ from django.utils import timezone
 from .feedback_projection import read_formatted_grade
 
 FORMATTED_AT = "formatted_at"
+#: Epic E3 (PLAN §3): the version of the formatter's prompt that wrote the
+#: words, beside the stamp, so a teacher's edit can be labelled with it.
+#: Words written before it was stamped have none ("unknown").
+FORMATTER_PROMPT_VERSION = "formatter_prompt_version"
 
 
-def stamp_formatted_at(formatted):
-    """`formatted`, a formatter's result, saying when it was written."""
+def stamp_formatted_at(formatted, *, prompt_version=None):
+    """`formatted`, a formatter's result, saying when it was written and,
+    given one, by which version of the formatter's prompt."""
     if isinstance(formatted, dict):
         formatted[FORMATTED_AT] = timezone.now().isoformat()
+        if prompt_version:
+            formatted[FORMATTER_PROMPT_VERSION] = prompt_version
     return formatted
 
 

@@ -100,6 +100,16 @@ def filter_by_tags(queryset, request):
     """
     if not tags_enabled():
         return queryset
+    matching = assignments_carrying_tags(request)
+    return queryset if matching is None else queryset.filter(pk__in=matching)
+
+
+def assignments_carrying_tags(request):
+    """The `?tags=` rule of `filter_by_tags`, for any list of work: None when
+    no tag is named, else a subquery of the ids of the assignments carrying
+    every one of the teacher's own tags named (empty when more are named
+    than one assignment can carry). The tag reports and the submission and
+    course student lists use it too (tag reports, slice 2)."""
     values = {
         part.strip()
         for raw in request.query_params.getlist("tags")
@@ -107,9 +117,9 @@ def filter_by_tags(queryset, request):
         if part.strip()
     }
     if not values:
-        return queryset
+        return None
     if len(values) > MAX_TAGS_PER_ASSIGNMENT:
-        return queryset.none()
+        return AssignmentTag.objects.none().values("assignment_id")
     wanted = set()
     for value in sorted(values):
         try:
@@ -118,7 +128,7 @@ def filter_by_tags(queryset, request):
             raise serializers.ValidationError(
                 {"tags": [f"{value!r} is not a valid UUID."]}
             ) from None
-    matching = (
+    return (
         AssignmentTag.objects.filter(
             tag_id__in=wanted,
             tag__owner_type=OwnerType.TEACHER,
@@ -129,4 +139,3 @@ def filter_by_tags(queryset, request):
         .filter(matched=len(wanted))
         .values("assignment_id")
     )
-    return queryset.filter(pk__in=matching)

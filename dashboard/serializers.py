@@ -5,6 +5,8 @@ from rest_framework import serializers
 from ai_processor.models import ChatMessage, ChatSession
 from assignments.models import Assignment
 from classrooms.models import Course
+from dashboard import tag_performance
+from tags.models import TagType
 
 
 class PeakTimeSerializer(serializers.Serializer):
@@ -503,6 +505,22 @@ class TeacherStudentAnalyticsSerializer(serializers.Serializer):
         "teacher can't use AI.",
     )
     at_risk = serializers.BooleanField(read_only=True)
+    tag_average_grade = serializers.FloatField(
+        read_only=True,
+        allow_null=True,
+        required=False,
+        help_text="Only with `?tags=`: the student's average for this tag, over "
+        "graded work carrying every tag named; excused work is left out and "
+        "missing work is not counted as 0. Null when none counts. With `?tags=` "
+        "the listed work, the counts and best/worst narrow to the tag too; "
+        "`average_grade`, `grade_trend` and `at_risk` stay the course's.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Absent, not null, when no tag is named: the response stays as it was.
+        if self.context.get("tags_named") is False:
+            self.fields.pop("tag_average_grade")
 
 
 class PaginatedTeacherStudentAnalyticsSerializer(serializers.Serializer):
@@ -1073,3 +1091,133 @@ class DashboardChatSessionSerializer(serializers.ModelSerializer):
             "messages",
         ]
         read_only_fields = fields
+
+
+# --- Performance by Subject, Unit and Lesson (tag reports, 2026-12-22) -------
+
+
+class TagPerformanceQuerySerializer(serializers.Serializer):
+    """The teacher report's query (plan §5.1)."""
+
+    tag_type = serializers.ChoiceField(choices=TagType.choices)
+    course_id = serializers.UUIDField(required=False)
+    session_id = serializers.UUIDField(required=False)
+    student_id = serializers.UUIDField(required=False)
+    ordering = serializers.ChoiceField(
+        choices=tag_performance.ORDERINGS, required=False, default="name"
+    )
+
+    def validate(self, attrs):
+        if ("course_id" in attrs) == ("session_id" in attrs):
+            raise serializers.ValidationError(tag_performance.COURSE_OR_SESSION)
+        return attrs
+
+
+class TagFiguresSerializer(serializers.Serializer):
+    """The figures of one group of graded work."""
+
+    average = serializers.FloatField(
+        allow_null=True,
+        help_text="The average grade, 0-100, from the shared grade service.",
+    )
+    assignment_count = serializers.IntegerField()
+    student_count = serializers.IntegerField()
+    graded_count = serializers.IntegerField(
+        help_text="Graded papers counted in the average."
+    )
+
+
+class TagPerformanceRowSerializer(TagFiguresSerializer):
+    """One tag's figures."""
+
+    tag_id = serializers.UUIDField()
+    name = serializers.CharField()
+    lesson_id = serializers.UUIDField(
+        allow_null=True,
+        help_text="LESSON tags: the lesson, when you can open it now; null "
+        "otherwise (the row keeps the lesson's last title).",
+    )
+
+
+class TagPerformanceSerializer(serializers.Serializer):
+    """The teacher report: one page of tags, and the untagged work."""
+
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    results = TagPerformanceRowSerializer(many=True)
+    untagged = TagFiguresSerializer(
+        allow_null=True,
+        help_text="The work with no tag of this type; the same on every "
+        "page. Null when there is none.",
+    )
+
+
+class SchoolTagPerformanceQuerySerializer(serializers.Serializer):
+    """The school report's query (plan §5.2): one session, no other filter
+    (answer 7A)."""
+
+    tag_type = serializers.ChoiceField(choices=TagType.choices)
+    session_id = serializers.UUIDField(
+        error_messages={
+            "required": tag_performance.SESSION_NEEDED,
+            "null": tag_performance.SESSION_NEEDED,
+        }
+    )
+    ordering = serializers.ChoiceField(
+        choices=tag_performance.ORDERINGS, required=False, default="name"
+    )
+
+
+class SchoolTagFiguresSerializer(serializers.Serializer):
+    """One school figure. Under the floor it carries no number at all."""
+
+    average = serializers.FloatField(
+        allow_null=True,
+        help_text="The average released grade, 0-100; null when " "`too_few_students`.",
+    )
+    student_count = serializers.IntegerField(
+        allow_null=True,
+        help_text="Different students counted; null when `too_few_students`.",
+    )
+    too_few_students = serializers.BooleanField(
+        help_text="Fewer than `minimum_students` different students: the "
+        "figure is hidden to protect their privacy."
+    )
+
+
+class SchoolTagPerformanceRowSerializer(SchoolTagFiguresSerializer):
+    """One Subject/Unit name across the school's teachers, or one published
+    department lesson."""
+
+    name = serializers.CharField()
+    lesson_id = serializers.UUIDField(
+        allow_null=True,
+        help_text="LESSON: the department lesson. Null for SUBJECT and UNIT.",
+    )
+
+
+class SchoolTagPerformanceSerializer(serializers.Serializer):
+    """The school report: one page of names, and the figures outside it."""
+
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    results = SchoolTagPerformanceRowSerializer(many=True)
+    untagged = SchoolTagFiguresSerializer(
+        allow_null=True,
+        help_text="The work with no tag of this type; the same on every page. "
+        "Null when there is none.",
+    )
+    other_lessons = SchoolTagFiguresSerializer(
+        allow_null=True,
+        help_text="LESSON only: the work tagged with any other lesson (a "
+        "teacher's own, or a department lesson not published), as one figure "
+        "with no titles. Null otherwise, or when there is none.",
+    )
+    minimum_students = serializers.IntegerField()
+    notice = serializers.CharField(
+        allow_null=True,
+        help_text="The sentence to show when any figure is hidden; null when "
+        "none is.",
+    )

@@ -90,6 +90,22 @@ Return exactly this structure:
     }
   ],
 
+  "general_feedback": {
+    "strengths": [
+      "string — a strength that shows up in TWO OR MORE questions, written as one short
+      student-friendly sentence in second person that names those questions.
+      E.g. 'In Questions 2 and 4 you showed every step of your working, which made your
+      reasoning easy to follow.'
+      Only include a habit you can see in the source report for each question you name."
+    ],
+    "areas_for_improvement": [
+      "string — a habit to work on that shows up in TWO OR MORE questions, one short
+      constructive sentence in second person that names those questions.
+      E.g. 'In Questions 1, 3 and 5 you left out the units in your final answer.'
+      Only include a habit you can see in the source report for each question you name."
+    ]
+  },
+
   "final_recommendations": {
     "for_student": [
       "string — one actionable recommendation per item, written in second person and named to
@@ -125,6 +141,12 @@ CRITICAL REMINDERS
 - strengths[] and areas_for_improvement[] belong INSIDE each question_by_question_breakdown
   entry and are about that question only. Do NOT add strengths or areas_for_improvement at the
   top level of the JSON.
+- general_feedback is only for patterns that repeat across two or more questions. Each item
+  names the questions it draws on. Do not copy a line from a question's own strengths or
+  areas_for_improvement. Do not restate performance_narrative: the narrative gives the overall
+  picture, while general_feedback lists specific habits the student can act on. Keep each list
+  to at most 3 items. Use an empty list [] when nothing repeats, which is expected for a paper
+  of one or two questions.
 - for_teacher must surface ALL flags from grader_meta_analysis.flags_for_teacher_review in
   the source report. Do not suppress any flag.
 - If a student did not attempt a question, feedback_for_student must still be present and

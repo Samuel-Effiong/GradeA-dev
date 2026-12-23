@@ -464,6 +464,34 @@ def average_grade(percentages, scored, *, ndigits=2):
     return value if ndigits is None else round(value, ndigits)
 
 
+def counted_for_averages(queryset, *, released_only=False):
+    """The rows of a submission queryset that a tag average reads (tag
+    reports, owner 2026-12-22, answer 1A; the course dashboard's by-unit
+    figure too, answer 2A): graded and scored, by a student still in the
+    assignment's course, and not excused. Missing work is not added as 0:
+    only handed-in, graded work is here. `released_only`: the grade is
+    also released (the school report, answer 9A). Filters only, in the same
+    query; average them with `mean_percentage`."""
+    from classrooms.models import StudentCourse
+    from students.models import ExcusedWork
+
+    rows = queryset.filter(graded_at__isnull=False, score__isnull=False).filter(
+        Exists(
+            StudentCourse.objects.active().filter(
+                student_id=OuterRef("student_id"),
+                course_id=OuterRef("assignment__course_id"),
+            )
+        ),
+        ~Exists(
+            ExcusedWork.objects.filter(
+                student_id=OuterRef("student_id"),
+                assignment_id=OuterRef("assignment_id"),
+            )
+        ),
+    )
+    return rows.filter(is_published=True) if released_only else rows
+
+
 def mean_of_final_grades(path="final_grade", **extra):
     """The mean of stored final grades, as an aggregate expression."""
     return Avg(path, **extra)

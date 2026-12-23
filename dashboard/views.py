@@ -6,6 +6,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
 from django.db.models import (
     Avg,
+    BooleanField,
     Case,
     Count,
     DurationField,
@@ -51,6 +52,7 @@ from AutoGrader.cache_generation import (
     versioned_key,
 )
 from AutoGrader.error_messages import describe_user_error
+from AutoGrader.handlers import json_404
 from AutoGrader.pagination import StandardPageNumberPagination
 from AutoGrader.query_params import boolean_query_param
 from AutoGrader.reason_codes import CodedError, ReasonCode, coded_response
@@ -72,6 +74,7 @@ from classrooms.models import (
 )
 from classrooms.permissions import IsSchoolAdmin, IsStudent, IsSuperAdmin, IsTeacher
 from classrooms.summary_freshness import grades_changed_since
+from dashboard import tag_performance
 from dashboard.models import SchoolAtRiskSnapshot
 from dashboard.query_params import QueryParamError
 from dashboard.question_difficulty import (
@@ -100,10 +103,14 @@ from dashboard.serializers import (
     SchoolAdminSummarySerializer,
     SchoolAnalyticsSerializer,
     SchoolAtRiskTrendSerializer,
+    SchoolTagPerformanceQuerySerializer,
+    SchoolTagPerformanceSerializer,
     StudentAssignmentListSerializer,
     StudentAssignmentStatusSummarySerializer,
     StudentDashboardOverviewSerializer,
     SuperAdminStudentPerformanceSerializer,
+    TagPerformanceQuerySerializer,
+    TagPerformanceSerializer,
     TeacherAllStudentsRowSerializer,
     TeacherAssignmentAnalyticsSerializer,
     TeacherCourseAnalyticsSerializer,
@@ -124,9 +131,11 @@ from dashboard.services import (
 from dashboard.throttling import CustomAIPromptThrottle
 from dashboard.units import grade_by_unit, unit_tags_of
 from students.confidence import average_confidence_from
+from students.feedback_edits import shown_feedback
 from students.feedback_projection import student_safe_feedback
 from students.models import StudentSubmission
 from students.services import get_grade_details, get_letter_grade_from_gpa
+from tags.assignment_field import assignments_carrying_tags, tags_enabled
 from users.models import CustomUser, UserTypes
 from users.services import (
     get_peak_concurrent_users,
@@ -3037,6 +3046,91 @@ class SchoolAdminDashboardView(viewsets.ViewSet):
         serializer = DashboardChatSessionSerializer(session)
         return Response(serializer.data)
 
+    @extend_schema(
+        tags=["School Admin"],
+        summary="Performance by Subject, Unit or Lesson (school)",
+        description="""
+        One page of one tag type over one of the school's sessions, from
+        released grades only.
+
+        - SUBJECT and UNIT: teachers' own tag names, merged by spelling
+          ("Fractions" and "fractions " are one row). No teacher is shown.
+        - LESSON: a row for each of the school's published department
+          lessons; all other lesson-tagged work is one `other_lessons`
+          figure with no titles.
+        - A figure from fewer than `minimum_students` different students is
+          listed with no average and no count (`too_few_students`), and
+          `notice` carries the sentence to show. Ordering by average puts
+          those rows last, by name.
+        - Counted: graded, released work by students still in the course.
+          Excused work is left out, and missing work does not count as 0.
+
+        `session_id` is required. Dark (404) while tags are off.
+        """,
+        parameters=[
+            OpenApiParameter(
+                name="tag_type",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                enum=["SUBJECT", "UNIT", "LESSON"],
+            ),
+            OpenApiParameter(
+                name="session_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=True,
+            ),
+            OpenApiParameter(
+                name="ordering",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=list(tag_performance.ORDERINGS),
+            ),
+            OpenApiParameter(
+                name="page", type=OpenApiTypes.INT, location=OpenApiParameter.QUERY
+            ),
+            OpenApiParameter(
+                name="page_size",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Number of results per page (max 100)",
+            ),
+        ],
+        responses={200: SchoolTagPerformanceSerializer},
+    )
+    @action(detail=False, methods=["get"], url_path="dashboard/tag-performance")
+    def tag_performance(self, request, *args, **kwargs):
+        if not tags_enabled():
+            return json_404(request)
+        school = request.user.school
+        if not school:
+            return Response(
+                {"detail": "School admin must be associated with a school."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        query = SchoolTagPerformanceQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        session, error = _resolve_school_session(request, school)
+        if error:
+            return error
+        params = "&".join(
+            f"{key}={','.join(sorted(values))}"
+            for key, values in sorted(request.query_params.lists())
+        )
+        cache_key = versioned_key(
+            f"dashboards:school_id__{school.id}:view__tag_performance:{params}",
+            [(SCOPE_SCHOOL, school.id)],
+        )
+        data = cache.get(cache_key)
+        if data is None:
+            data = tag_performance.school_report(
+                request, query.validated_data, session, school, view=self
+            )
+            cache.set(cache_key, data, 60 * 5)
+        return Response(data)
+
 
 class TeacherAdminDashboardView(viewsets.ViewSet):
     permission_classes = [IsTeacher]
@@ -3419,7 +3513,7 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             # :wf1 (H-250): the workflow counts changed meaning; nothing
             # cached under the old ones is served.
             # :u1 (remove course Topics): by Unit tag, not by topic.
-            f":instance_id__{course_id}:view__courses:wf1:u1",
+            f":instance_id__{course_id}:view__courses:wf1:u2",
             # `usr` alone. A `crs` scope was tried here and removed: every
             # SCOPE_COURSE bump in the project is accompanied by the
             # teacher's SCOPE_USER bump (verified across all three signal
@@ -3462,8 +3556,11 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             ).annotate(avg_score=grade_service.mean_percentage())
 
             # Remove course Topics (owner 2026-12-16, 2A/1A): by Unit tag.
+            # Tag reports (owner 2026-12-22, answer 2A): the same rows as
+            # the by-Unit report, so the two never disagree.
             avg_grade_by_unit = grade_by_unit(
-                graded_submissions, grade_service.mean_percentage()
+                grade_service.counted_for_averages(submissions),
+                grade_service.mean_percentage(),
             )
 
             # Lowest Mastery Assignment
@@ -3754,9 +3851,16 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
         paginator = StandardPageNumberPagination()
         page_number = request.query_params.get(paginator.page_query_param, "1")
         page_size = request.query_params.get(paginator.page_size_query_param, "")
+        # Tag reports (slice 2, answer 8A): None when no tag is named.
+        tagged = assignments_carrying_tags(request) if tags_enabled() else None
+        tags_key = (
+            ""
+            if tagged is None
+            else ":tags__" + ",".join(sorted(request.query_params.getlist("tags")))
+        )
         cache_key = versioned_key(
             f"teacheradmins:user_id__{request.user.id}:instance_id__{course_id}"
-            f":view__students:{page_number}:{page_size}:risk1",
+            f":view__students:{page_number}:{page_size}:risk1{tags_key}",
             # `usr` alone - same reasoning as view__courses above.
             [(SCOPE_USER, request.user.id)],
         )
@@ -3767,7 +3871,10 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             course = get_object_or_404(reachable_courses(teacher), id=course_id)
 
             assignments = Assignment.objects.filter(course=course)
-            total_assigned = assignments.count()
+            listed_assignments = (
+                assignments if tagged is None else assignments.filter(pk__in=tagged)
+            )
+            total_assigned = listed_assignments.count()
             # Risk is judged against work a student could have submitted by
             # now - see _expected_assignments_q. `total_assigned` above is
             # still what the response reports as `assignment_assigned`.
@@ -3781,15 +3888,20 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                 .select_related("assignment")
                 .order_by("submission_date", "id")
             )
+            listed_q = Q(student__submissions__assignment__course=course)
+            if tagged is not None:
+                listed_q &= Q(student__submissions__assignment_id__in=tagged)
+                course_submissions_qs = course_submissions_qs.annotate(
+                    in_tag=ExpressionWrapper(
+                        Q(assignment_id__in=tagged), output_field=BooleanField()
+                    )
+                )
 
             enrollments = (
                 StudentCourse.objects.filter(course=course)
                 .select_related("student")
                 .annotate(
-                    submitted_count_val=Count(
-                        "student__submissions",
-                        filter=Q(student__submissions__assignment__course=course),
-                    ),
+                    submitted_count_val=Count("student__submissions", filter=listed_q),
                     # H-237: the risk rate counts only submissions to
                     # published work that is due (expected_q); the shown
                     # count above keeps every submission.
@@ -3819,6 +3931,13 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             # default, `page_size` capped at 100, 404 for a page that does not
             # exist.
             page = paginator.paginate_queryset(enrollments, request, view=self)
+            tag_averages = (
+                {}
+                if tagged is None
+                else tag_performance.student_tag_averages(
+                    course, tagged, [enrollment.student_id for enrollment in page]
+                )
+            )
 
             rows = []
             for enrollment in page:
@@ -3833,10 +3952,20 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                     for s in student_course_submissions
                     if s.score_percentage is not None
                 ]
+                # With ?tags= the listed work narrows; the risk figures
+                # below still read all of it (answer 8A).
+                listed = [
+                    s for s in student_course_submissions if tagged is None or s.in_tag
+                ]
+                listed_graded = [s for s in listed if s.score_percentage is not None]
 
                 # Best/Worst (using score_percentage for normalized comparison)
-                best = max(graded, key=lambda s: s.score_percentage or 0, default=None)
-                worst = min(graded, key=lambda s: s.score_percentage or 0, default=None)
+                best = max(
+                    listed_graded, key=lambda s: s.score_percentage or 0, default=None
+                )
+                worst = min(
+                    listed_graded, key=lambda s: s.score_percentage or 0, default=None
+                )
 
                 dated_scores = [grade_service.risk_score_row(s) for s in graded]
                 risk_result = self.risk_evaluator.evaluate(
@@ -3859,10 +3988,12 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                         "score_percentage": s.score_percentage,
                         "graded_at": s.graded_at,
                     }
-                    for s in student_course_submissions
+                    for s in listed
                 ]
 
-                rows.append(
+                row = {}
+                rows.append(row)
+                row.update(
                     {
                         "student_id": student.id,
                         "student_name": student.get_full_name(),
@@ -3902,8 +4033,14 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                         "at_risk": at_risk,
                     }
                 )
+                if tagged is not None:
+                    row["tag_average_grade"] = tag_performance.rounded(
+                        tag_averages.get(student.id)
+                    )
 
-            serializer = TeacherStudentAnalyticsSerializer(rows, many=True)
+            serializer = TeacherStudentAnalyticsSerializer(
+                rows, many=True, context={"tags_named": tagged is not None}
+            )
             data = paginator.get_paginated_response(serializer.data).data
 
             cache.set(cache_key, data, 60 * 15)
@@ -4107,6 +4244,104 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
 
             cache.set(cache_key, data, 60 * 15)
 
+        return Response(data)
+
+    @extend_schema(
+        tags=["Teacher Admin"],
+        summary="Performance by Subject, Unit or Lesson",
+        description="""
+        The average grade of the work under each of your tags of one type,
+        for one course or one session, optionally for one student
+        (BE-C-07, FE-C-06). Paged; ordered by name unless `ordering` says
+        otherwise.
+
+        - An assignment with several tags of the type counts once in each,
+          so the rows do not add up to the course average.
+        - `untagged` is the work with no tag of the type, the same on every
+          page; null when there is none.
+        - Counted: graded work by students still in the course. Excused work
+          is left out, and missing work does not count as 0.
+        - LESSON rows keep the lesson's last title; `lesson_id` is null when
+          you cannot open the lesson now.
+        - `tags` keeps only work carrying every one of those tags, as on
+          `GET assignments`.
+
+        Send `course_id` or `session_id`, not both. A course, session or
+        student you cannot reach is a 404. Dark (404) while tags are off.
+        """,
+        parameters=[
+            OpenApiParameter(
+                name="tag_type",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=True,
+                enum=["SUBJECT", "UNIT", "LESSON"],
+            ),
+            OpenApiParameter(
+                name="course_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+            ),
+            OpenApiParameter(
+                name="session_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+            ),
+            OpenApiParameter(
+                name="student_id",
+                type=OpenApiTypes.UUID,
+                location=OpenApiParameter.QUERY,
+                required=False,
+            ),
+            OpenApiParameter(
+                name="tags",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Tag ids, comma-separated or repeated.",
+            ),
+            OpenApiParameter(
+                name="ordering",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=list(tag_performance.ORDERINGS),
+            ),
+            OpenApiParameter(
+                name="page", type=OpenApiTypes.INT, location=OpenApiParameter.QUERY
+            ),
+            OpenApiParameter(
+                name="page_size",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Number of results per page (max 100)",
+            ),
+        ],
+        responses={200: TagPerformanceSerializer},
+    )
+    @action(detail=False, methods=["get"], url_path="dashboard/tag-performance")
+    def tag_performance(self, request, *args, **kwargs):
+        if not tags_enabled():
+            return json_404(request)
+        query = TagPerformanceQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        params = "&".join(
+            f"{key}={','.join(sorted(values))}"
+            for key, values in sorted(request.query_params.lists())
+        )
+        cache_key = versioned_key(
+            f"teacheradmins:user_id__{request.user.id}:view__tag_performance"
+            f":{params}",
+            [(SCOPE_USER, request.user.id)],
+        )
+        data = cache.get(cache_key)
+        if data is None:
+            data = tag_performance.teacher_report(
+                request, query.validated_data, view=self
+            )
+            cache.set(cache_key, data, 60 * 15)
         return Response(data)
 
     @extend_schema(
@@ -4445,7 +4680,7 @@ class StudentAdminDashboardView(viewsets.ViewSet):
 
             submissions = StudentSubmission.objects.filter(
                 student=student, assignment__in=assignments
-            )
+            ).prefetch_related("feedback_edits")
 
             submissions_map = {s.assignment_id: s for s in submissions}
 
@@ -4478,7 +4713,9 @@ class StudentAdminDashboardView(viewsets.ViewSet):
                     # H-127: the student projection, never the saved
                     # column (it also holds what is written for the teacher).
                     "feedback": (
-                        student_safe_feedback(released.feedback) if released else None
+                        student_safe_feedback(shown_feedback(released))
+                        if released
+                        else None
                     ),
                     "submission_status": submission_status,
                 }

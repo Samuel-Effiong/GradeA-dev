@@ -89,6 +89,7 @@ from billing.errors import InsufficientCreditsError
 from billing.job_ref import ai_job_schema, with_ai_job_id
 from classrooms.models import EnrollmentStatusType, teacher_course_access_q
 from classrooms.permissions import IsStudent, IsTeacher
+from tags.assignment_field import assignments_carrying_tags, tags_enabled
 from users.mixins import UserCacheMixin
 from users.models import CustomUser, UserTypes
 from users.permissions import HasCreditBalance
@@ -102,6 +103,8 @@ from .exceptions import (
     SubmissionLimitReachedError,
     SubmissionProcessingInProgressError,
 )
+from .feedback_edit_views import FeedbackEditsMixin, RefreshFeedbackRequestSerializer
+from .feedback_edits import hand_over_held_edits, has_released_edits
 from .feedback_projection import grading_result_for_formatter, read_formatted_grade
 from .grading_gates import ensure_gradable
 from .kept_uploads import DoorFile
@@ -315,7 +318,7 @@ def _assignment_taught_by(assignment_id, teacher):
     ),
 )
 class StudentSubmissionViewSet(
-    UploadRequestCapMixin, UserCacheMixin, viewsets.ModelViewSet
+    FeedbackEditsMixin, UploadRequestCapMixin, UserCacheMixin, viewsets.ModelViewSet
 ):
     queryset = StudentSubmission.objects.all()
     # Owner Q5 A (2026-11-19): at most UPLOAD_REQUEST_MAX_MB a request,
@@ -365,7 +368,8 @@ class StudentSubmissionViewSet(
     # H-279: not a filterset field (it is applied in filter_queryset), and
     # teacher-only as well: a student who could filter on it would learn
     # that a re-grade of a released grade is waiting.
-    TEACHER_ONLY_QUERY_PARAMS = ("has_pending_result",)
+    # Tag reports (slice 2): ?tags= too. Tags are the teacher's own words.
+    TEACHER_ONLY_QUERY_PARAMS = ("has_pending_result", "tags")
     TEACHER_ONLY_ORDERINGS = ("review_severity",)
 
     def _refuse_review_queue_query_from_a_student(self):
@@ -392,6 +396,12 @@ class StudentSubmissionViewSet(
             queryset = queryset.filter(
                 pending_graded_at__isnull=held.strip().lower() not in ("true", "1")
             )
+        # Tag reports (slice 2): ?tags= keeps the papers for work carrying
+        # every one of the teacher's tags named; a subquery, no extra query.
+        if tags_enabled():
+            tagged = assignments_carrying_tags(self.request)
+            if tagged is not None:
+                queryset = queryset.filter(assignment_id__in=tagged)
         # Postgres sorts NULLs FIRST on a DESC ordering, so an unqualified
         # ?ordering=-review_severity returned every un-flagged submission
         # (severity NULL) ahead of the actual review queue. Force NULLs
@@ -1457,6 +1467,9 @@ class StudentSubmissionViewSet(
                 # The released result's other columns (its grading time, label,
                 # review tier...) and the emptied hold.
                 fields += [name for name in PROMOTION_FIELDS if name not in fields]
+                # Epic E3 (owner Q6, Q7): an approval. Here, after every
+                # refusal above, so a refused edit changes no feedback edit.
+                hand_over_held_edits(submission)
             submission.save(update_fields=fields)
             # The teacher's AI summary is not refreshed either: it is shown
             # as out of date (classrooms/summary_freshness.py).
@@ -1471,7 +1484,7 @@ class StudentSubmissionViewSet(
         tags=["07 Student Submissions"],
         summary=REFRESH_FEEDBACK_SUMMARY,
         description=REFRESH_FEEDBACK_DESCRIPTION,
-        request=None,
+        request=RefreshFeedbackRequestSerializer,
         responses=refresh_feedback_responses(
             StudentSubmissionFormattedGradeAsyncSerializer
         ),
@@ -1499,6 +1512,14 @@ class StudentSubmissionViewSet(
             )
         if submission.pending_result is not None:
             return coded_response(CodedError(ReasonCode.REGRADE_AWAITING_APPROVAL))
+        # Epic E3 (owner, 2026-12-22): new feedback replaces the teacher's
+        # edits, so a refresh of edited feedback needs the teacher's
+        # confirmation (W9), whether or not the page asked first.
+        if has_released_edits(submission) and request.data.get("replace_edits") not in (
+            True,
+            "true",
+        ):
+            return coded_response(CodedError(ReasonCode.FEEDBACK_HAS_EDITS))
         try:
             task = self._queue_formatter(submission)
         except Exception as exc:  # noqa: BLE001 - answered in the house format

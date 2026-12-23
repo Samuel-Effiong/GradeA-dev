@@ -43,6 +43,7 @@ from django.utils import timezone
 from audit.enums import AuditAction
 from classrooms.grade_service import released_course_grade
 from classrooms.models import StudentCourse, reachable_courses
+from students.feedback_edits import shown_feedback, shown_formatted_grade
 from students.feedback_projection import (
     student_safe_feedback,
     student_safe_formatted_grade,
@@ -207,8 +208,11 @@ EXPORT_CONDITIONAL = {
     "students.StudentSubmission": (
         "score",
         "score_percentage",
-        "feedback",  # student_safe_feedback
-        "formatted_grade",  # student_safe_formatted_grade
+        # Both with the teacher's edits laid over them (Epic E3). The AI's
+        # original words of an edited section are left out: the student
+        # receives the feedback their teacher gave them (A7, PLAN §4.7).
+        "feedback",  # student_safe_feedback(shown_feedback)
+        "formatted_grade",  # student_safe_formatted_grade(shown_formatted_grade)
         "graded_at",
         "was_regraded",
         "regraded_at",
@@ -422,9 +426,10 @@ def _value(label, obj, field_name, released_grades):
         if field_name in EXPORT_CONDITIONAL[label] and not obj.is_published:
             return None
         if field_name == "feedback":
-            return student_safe_feedback(obj.feedback)
+            # Epic E3: the edited text, never the original (PLAN §4.7).
+            return student_safe_feedback(shown_feedback(obj))
         if field_name == "formatted_grade":
-            return student_safe_formatted_grade(obj.formatted_grade)
+            return student_safe_formatted_grade(shown_formatted_grade(obj))
     if label == "classrooms.StudentCourse" and field_name == "final_grade":
         return released_grades(obj.course_id)
     return _plain(obj, field_name)

@@ -1768,6 +1768,14 @@ ASSIGNMENT_COPY_ENABLED = env.bool(
     "ASSIGNMENT_COPY_ENABLED", default=not _RUNNING_TESTS
 )
 
+# Epic E3: a teacher edits the AI feedback (docs/evidence/epic-e3/PLAN.md).
+# On by default (owner rule: features default on); off under tests unless a
+# test turns it on. Set it false and the feedback-edits routes answer as an
+# unknown URL does. Edits already saved are still shown (the overlay always
+# runs, so turning it off never sends a student an original), and a refresh
+# of edited feedback still needs the teacher's confirmation.
+FEEDBACK_EDITS_ENABLED = env.bool("FEEDBACK_EDITS_ENABLED", default=not _RUNNING_TESTS)
+
 MAILERLITE_API_KEY = env.str("MAILERLITE_API_KEY", default="")
 MAILERLITE_GROUP_ID_TEACHER = env.str("MAILERLITE_GROUP_ID_TEACHER", default="")
 MAILERLITE_GROUP_ID_STUDENT = env.str("MAILERLITE_GROUP_ID_STUDENT", default="")

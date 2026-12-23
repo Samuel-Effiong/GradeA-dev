@@ -14,6 +14,7 @@ from classrooms.models import enrollment_list_key, grade_basis_enrollments
 from dashboard.risk import RiskInputs, StudentRiskEvaluator
 from users.models import CustomUser
 
+from .feedback_edits import has_released_edits, shown_feedback, shown_formatted_grade
 from .feedback_projection import (
     flagged_for_review,
     student_safe_feedback,
@@ -248,6 +249,14 @@ class StudentSubmissionSerializer(serializers.ModelSerializer):
 
         return super().update(instance, validated_data)
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "formatted_grade" in data:
+            # Epic E3: the teacher's list reads the words as the student is
+            # shown them, as the detail does.
+            data["formatted_grade"] = shown_formatted_grade(instance)
+        return data
+
     def get_remaining_attempts(self, obj) -> int:
         return remaining_student_attempts(obj)
 
@@ -450,6 +459,7 @@ class StudentSubmissionDetailSerializer(
     question_breakdown = serializers.SerializerMethodField()
     manual_override = serializers.SerializerMethodField()
     feedback_out_of_date = serializers.SerializerMethodField()
+    feedback_edited = serializers.SerializerMethodField()
     review_reasons = TeacherReviewReasonsField()
     pending_result = TeacherPendingResultField()
 
@@ -484,6 +494,7 @@ class StudentSubmissionDetailSerializer(
             "question_breakdown",
             "manual_override",
             "feedback_out_of_date",
+            "feedback_edited",
             "scheduled_grading_at",
             "grading_task_name",
             "is_grading_scheduled",
@@ -552,6 +563,11 @@ class StudentSubmissionDetailSerializer(
         about the old score until POST refresh-feedback words it again."""
         return feedback_out_of_date(obj)
 
+    def get_feedback_edited(self, obj) -> bool:
+        """Staff only (Epic E3): the student is shown the teacher's edits of
+        the AI feedback. A refresh or a re-grade replaces them."""
+        return has_released_edits(obj)
+
     def get_email(self, obj):
         if "student.local" in obj.student.email:
             return None
@@ -575,8 +591,10 @@ class StudentSubmissionDetailSerializer(
             # H-127: a student is never sent the column itself.
             if not obj.is_published:
                 return None
-            return student_safe_formatted_grade(obj.formatted_grade)
-        return obj.formatted_grade
+            return student_safe_formatted_grade(shown_formatted_grade(obj))
+        # Epic E3: the teacher reads the words as the student is shown them;
+        # the AI's own words are on GET .../feedback-edits.
+        return shown_formatted_grade(obj)
 
     def get_submission_status(self, obj):
         return "SUBMITTED"
@@ -682,7 +700,7 @@ class StudentSubmissionDetailStudentVersionSerializer(
 
     def get_feedback(self, obj):
         if obj.is_published:
-            return student_safe_feedback(obj.feedback)
+            return student_safe_feedback(shown_feedback(obj))
 
     def get_score(self, obj):
         request = self.context.get("request")
@@ -702,7 +720,7 @@ class StudentSubmissionDetailStudentVersionSerializer(
         # student is sent a projection of it, and nothing before release.
         if not obj.is_published:
             return None
-        return student_safe_formatted_grade(obj.formatted_grade)
+        return student_safe_formatted_grade(shown_formatted_grade(obj))
 
     def get_submission_status(self, obj):
         return "SUBMITTED"

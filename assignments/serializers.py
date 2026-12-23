@@ -13,6 +13,7 @@ from classrooms.models import (
     StudentCourse,
     teacher_can_reach_course,
 )
+from students.feedback_edits import shown_feedback
 from students.feedback_projection import (
     flagged_for_review,
     student_safe_feedback,
@@ -675,7 +676,12 @@ class AssignmentDetailStudentSerializer(AssignmentListStudentSerializer):
         if submission and submission.is_published:
             # H-127: the student projection, never the saved column. The
             # saved result also holds what is written for the teacher.
-            return student_safe_feedback(submission.feedback or submission.ai_feedback)
+            # Epic E3: with the teacher's edits laid over it.
+            return student_safe_feedback(
+                shown_feedback(
+                    submission, submission.feedback or submission.ai_feedback
+                )
+            )
         return None
 
     def get_student_submission_id(self, obj):

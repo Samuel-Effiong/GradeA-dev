@@ -449,11 +449,22 @@ def update_lesson(
                 # C3: the LESSON tags of owners who can read it now follow
                 # the title; the others keep the last title they saw.
                 tag_services.sync_lesson_title(row)
+                if row.department_id is not None:
+                    _refresh_school_reports(row)
         metadata = {"version": row.version, "fields": sorted(changed)}
         if restored_from is not None:
             metadata["restored_from"] = restored_from
         _audit(AuditAction.LESSON_UPDATE, row, actor, metadata)
     return row
+
+
+def _refresh_school_reports(lesson):
+    """A department lesson renamed, published or unpublished: the school's
+    tag report names it or not, so the school's cached reports go (tag
+    reports, plan §6). A teacher's own lesson is never named there."""
+    from AutoGrader.cache_generation import SCOPE_SCHOOL, bump_many
+
+    bump_many([(SCOPE_SCHOOL, lesson.department.school_id)])
 
 
 def restore_lesson(lesson, actor, number, *, expected_version):

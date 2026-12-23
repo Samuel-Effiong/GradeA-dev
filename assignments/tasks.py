@@ -15,7 +15,11 @@ from django.utils import timezone
 from django_celery_beat.models import PeriodicTask
 from rest_framework.exceptions import ParseError
 
-from ai_processor.services import GRADING_ASSIGNMENT_PROMPT, ai_processor
+from ai_processor.services import (
+    GRADE_FORMATTER,
+    GRADING_ASSIGNMENT_PROMPT,
+    ai_processor,
+)
 from audit import history
 from audit.emitter import emit
 from audit.enums import AuditAction, AuditOutcome, ErrorClass, ReasonCode
@@ -60,6 +64,7 @@ from students.exceptions import (
     SubmissionLimitReachedError,
     TaskCancelledError,
 )
+from students.feedback_edits import CAUSE_REWRITTEN, drop_feedback_edits
 from students.formatted_feedback import stamp_formatted_at
 from students.grading_gates import rubric_missing
 from students.kept_uploads import KeptFileLost, is_kept, open_upload
@@ -69,6 +74,7 @@ from students.models import (
     BackgroundTaskType,
     BatchUploadSession,
     BatchUploadType,
+    FeedbackWording,
     StudentSubmission,
 )
 from students.question_feedback import with_question_feedback
@@ -1149,13 +1155,18 @@ def format_grade(self, submission_id, prompt, processing_task_id=None):
                 processing_task_id, meta={"step": "Saving formatted grade"}
             )
             submission.formatted_grade = stamp_formatted_at(
-                _reconcile_formatted_grade_numbers(formatted_grade, submission)
+                _reconcile_formatted_grade_numbers(formatted_grade, submission),
+                prompt_version=GRADE_FORMATTER.version,
             )
             # Only its own field (BE-I-04): this row was read before a slow AI
             # call. A whole-row save would write the score and the label it
             # read back over a grading that landed meanwhile.
             with cancellable_final_save(processing_task_id):
                 submission.save(update_fields=["formatted_grade"])
+                # Epic E3 (owner Q6): new words replace the edits of the old.
+                drop_feedback_edits(
+                    submission, FeedbackWording.RELEASED, cause=CAUSE_REWRITTEN
+                )
 
         self.update_state(
             state="PROGRESS", meta={"step": "Grade formatted successfully"}
@@ -1546,13 +1557,19 @@ def formatted_grade_async(
                     worded = stamp_formatted_at(
                         _reconcile_formatted_grade_numbers(
                             formatted_grade, held_view(submission)
-                        )
+                        ),
+                        prompt_version=GRADE_FORMATTER.version,
                     )
                     row.pending_result = {
                         **row.pending_result,
                         "formatted_grade": str(worded),
                     }
                     row.save(update_fields=["pending_result"])
+                    # Epic E3 (owner Q6): new words for the held result
+                    # replace any edits made on its old ones.
+                    drop_feedback_edits(
+                        row, FeedbackWording.HELD, cause=CAUSE_REWRITTEN
+                    )
                 elif not superseded:
                     # The numbers as the row holds them now, under the lock: a
                     # held result approved during the AI call is this result.
@@ -1560,9 +1577,15 @@ def formatted_grade_async(
                         fields=["score", "score_percentage", "max_points", "feedback"]
                     )
                     submission.formatted_grade = stamp_formatted_at(
-                        _reconcile_formatted_grade_numbers(formatted_grade, submission)
+                        _reconcile_formatted_grade_numbers(formatted_grade, submission),
+                        prompt_version=GRADE_FORMATTER.version,
                     )
                     submission.save(update_fields=["formatted_grade"])
+                    # Epic E3 (owner Q6): the new words replace the teacher's
+                    # edits of the old ones (refresh-feedback asked first).
+                    drop_feedback_edits(
+                        submission, FeedbackWording.RELEASED, cause=CAUSE_REWRITTEN
+                    )
                 # A superseded run is charged too: the AI did its work.
                 message = (
                     FORMATTED_GRADE_SUPERSEDED
