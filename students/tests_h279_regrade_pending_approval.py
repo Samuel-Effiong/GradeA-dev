@@ -499,6 +499,13 @@ class AStudentLearnsNothingOfAHeldResult(HeldBase):
             # Teacher feedback edits (E3), staff only: while a result is
             # held, the teacher edits the held words (feedback_edits).
             "students/feedback_edit_views.py",
+            # Grade history (Epic I-2), staff only: the recorder copies a
+            # held result before it is replaced, discarded or approved;
+            # the course teacher's and super admin's restore and discard
+            # routes; the Django admin records a held result it changes.
+            "students/grade_history.py",
+            "students/grade_history_views.py",
+            "students/admin.py",
         }
         found = set()
         for path in Path(django_settings.BASE_DIR).glob("*/**/*.py"):

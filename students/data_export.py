@@ -84,10 +84,6 @@ EXPORT_NAMES = {
     # Owner text #18 (2026-11-10), in with B1b-8: a file-uploads row's
     # kept file, nested under this key.
     "kept_file": "kept_file",
-    # Epic I-2 (owner Q5 X, 2026-12-23): a submissions row's earlier grades
-    # the student was shown, nested under this key. Sent to the SM for
-    # approval with the README line below (2026-12-23).
-    "earlier_grades": "earlier_grades",
     "manifest_counts": "record_counts",
     "manifest_scope": "scope",
     "manifest_generated_at": "created_at",
@@ -210,7 +206,10 @@ KEPT_FILE_EXPORT_NAME_APPROVED = True
 #: they were shown (the teacher's edits laid over, through the same
 #: projections as the current grade). Off until the SM approves the name
 #: and the README line.
-EARLIER_GRADES_EXPORT_NAME = EXPORT_NAMES["earlier_grades"]
+# Epic I-2 (owner Q5 X, 2026-12-23): a submissions row's earlier grades the
+# student was shown, nested under this key. Kept out of EXPORT_NAMES (whose
+# wording is approved) until the SM approves it with the README line below.
+EARLIER_GRADES_EXPORT_NAME = "earlier_grades"
 EARLIER_GRADES_EXPORT_APPROVED = False
 EARLIER_GRADES_README_LINE = (
     "Earlier grades a teacher replaced are listed under earlier_grades, as"
@@ -279,6 +278,8 @@ EXPORT_OMITTED = {
         "ai_feedback": "the AI's draft feedback before the teacher's review (Q1)",
         "ai_graded_at": "goes with the AI's draft (Q1)",
         "grading_state": _GRADING_RUN,
+        # Epic I-2: what produced the current grade (staff history only).
+        "result_source": _GRADING_RUN,
         "grading_started_at": _GRADING_RUN,
         "grading_confidence": _GRADING_RUN,
         "extraction_confidence": _GRADING_RUN,

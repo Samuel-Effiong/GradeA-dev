@@ -152,6 +152,24 @@ RAW_FEEDBACK_READERS = {
         "shown_formatted_grade",
     ): "internal (Epic E3): the overlay's formatted grade, passed to "
     "student_safe_formatted_grade by every student caller (rule 4)",
+    # Epic I-2 grade history: recorders and restore read the columns only
+    # to copy them into staff-only history, or to check a grade exists.
+    (
+        "assignments/tasks.py",
+        "format_grade",
+    ): "internal (Epic I-2): whether a formatted grade exists to copy into "
+    "the grade history before it is reworded; returns nothing",
+    (
+        "assignments/tasks.py",
+        "formatted_grade_async",
+    ): "internal (Epic I-2): whether a formatted grade exists to copy into "
+    "the grade history before it is reworded; returns nothing",
+    (
+        "students/grade_history_views.py",
+        "restore_entry",
+    ): "teacher route (Epic I-2, course teacher or super admin): whether the "
+    "paper is graded before an earlier grade is restored; returns a refusal "
+    "or nothing",
     (
         "students/views.py",
         "StudentSubmissionViewSet.teacher_feedback",
@@ -240,6 +258,11 @@ SERIALIZERS = {
         "students/serializers.py",
         "StudentUploadAnswerSerializer",
     ): STUDENT_CONSTANTS,
+    # Epic I-2: grade history, course teacher or super admin only.
+    (
+        "students/grade_history_views.py",
+        "GradeHistoryEntrySerializer",
+    ): TEACHER,
 }
 
 

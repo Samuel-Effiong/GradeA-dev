@@ -279,6 +279,7 @@ REPLY_EXAMPLE = {
         "score_percentage": 70.0,
         "was_regraded": True,
         "regraded_at": "2026-12-02T10:35:28.955123Z",
+        "result_source": "teacher_edit",
         "grade_status": "GRADED",
         "is_published": True,
         "submission_date": "2026-12-02T10:35:28.660795Z",
