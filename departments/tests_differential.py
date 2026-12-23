@@ -226,6 +226,8 @@ PINNED_READ_ROUTES = (
             "student-submission-detail",
             # Epic E3: the AI feedback and the teacher's edits (course teacher).
             "student-submission-feedback-edits",
+            # Epic I-2: grade history, course teacher or super admin.
+            "student-submission-grade-history",
             "student-submission-list",
             "student-submission-teacher-feedback",
             "student-summary",

@@ -29,6 +29,20 @@ class GradingState(models.TextChoices):
     FAILED = "FAILED", _("Failed")
 
 
+class GradeSource(models.TextChoices):
+    """What produced a grade (Epic I-2, owner Q1 A and H7, 2026-12-23): the
+    current one (`StudentSubmission.result_source`) and each replaced one
+    (`GradeHistoryEntry.source`). `was_regraded` is kept as it is."""
+
+    AI_GRADING = "ai_grading", _("AI grading")
+    AI_REGRADE_APPROVED = "ai_regrade_approved", _("Approved AI re-grade")
+    TEACHER_EDIT = "teacher_edit", _("Teacher edit")
+    ADMIN_EDIT = "admin_edit", _("Admin edit")
+    RESTORED = "restored", _("Restored earlier grade")
+    #: Made before the grade history existed: nothing recorded what.
+    UNRECORDED = "unrecorded", _("Before history")
+
+
 class StudentSubmission(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     assignment = models.ForeignKey(
@@ -107,10 +121,11 @@ class StudentSubmission(models.Model):
     # ------------------------------------------------------------------
     # The grade's label (BE-I-04): what produced this grade.
     #
-    # FIRST FORM OF THE GRADING RECORD. A later stage improves on it: a
-    # table of grading runs, built beside re-grading or feedback editing
-    # and filled from these fields. Until then a re-grade overwrites the
-    # label with the newer run's, as it overwrites the score.
+    # THE GRADING RECORD (BE-I-04). Each grade that is later replaced is
+    # copied whole, label included, into the grade history
+    # (students.GradeHistoryEntry; Epic I-2, owner Q1 A, 2026-12-23). That
+    # history replaces the table of grading runs first planned; the
+    # current grade and its label stay here.
     #
     # Written by students.services._populate_and_save_grade in the same
     # UPDATE as the score, and by nothing else: a teacher changing a grade
@@ -337,6 +352,17 @@ class StudentSubmission(models.Model):
         help_text=_("The time the AI grade was modified by a human"),
     )
 
+    # Epic I-2 (owner 2026-12-23): what produced the current result. Kept
+    # OUT of services.GRADING_RESULT_FIELDS, so it is never part of a held
+    # payload: each writer names it in its own save. NOT NULL with a
+    # database default (rule 11): a code-only rollback still inserts, and
+    # every row made before it reads "unrecorded".
+    result_source = models.CharField(
+        max_length=24,
+        choices=GradeSource.choices,
+        default=GradeSource.UNRECORDED,
+        db_default=GradeSource.UNRECORDED,
+    )
     formatted_grade = models.TextField(null=True, blank=True)
     is_published = models.BooleanField(
         default=False, help_text=_("Whether the grade has been released to the student")
@@ -1060,3 +1086,112 @@ class FeedbackEdit(models.Model):
 
     def __str__(self):
         return f"FeedbackEdit {self.pk}"
+
+
+class HeldOutcome(models.TextChoices):
+    """What became of a held re-grade (H-279) that is now in the history."""
+
+    #: The teacher released it (publish, publish-all, or a hand edit).
+    APPROVED = "approved", _("Approved")
+    #: A newer re-grade replaced it before anyone approved it.
+    REPLACED_WHILE_HELD = "replaced_while_held", _("Replaced while held")
+    #: The teacher kept the current result instead.
+    DISCARDED = "discarded", _("Discarded")
+    #: Its words were rewritten while it was held (refresh feedback).
+    WORDS_REWRITTEN_WHILE_HELD = (
+        "words_rewritten_while_held",
+        _("Words rewritten while held"),
+    )
+
+
+class ReplacedBy(models.TextChoices):
+    """What replaced a result in the history."""
+
+    AI_GRADING = "ai_grading", _("AI grading")
+    AI_REGRADE_HELD = "ai_regrade_held", _("Held AI re-grade")
+    AI_REGRADE_APPROVED = "ai_regrade_approved", _("Approved AI re-grade")
+    TEACHER_EDIT = "teacher_edit", _("Teacher edit")
+    ADMIN_EDIT = "admin_edit", _("Admin edit")
+    FEEDBACK_REWORDED = "feedback_reworded", _("Feedback reworded")
+    DISCARDED = "discarded", _("Discarded")
+    RESTORED = "restored", _("Restored earlier grade")
+
+
+class GradeHistoryEntry(models.Model):
+    """A full copy of one replaced grade (Epic I-2 push 1,
+    docs/evidence/epic-i2/PLAN.md, owner answers of 2026-12-23).
+
+    The current grade stays on StudentSubmission, where every reader reads
+    it; this table holds only the grades that were replaced (owner Q1 A),
+    each copied whole by students.grade_history.record_replaced in the same
+    transaction as the write that replaced it, under the row lock. An entry
+    is never authoritative; the teacher can restore one (owner Q2 B).
+
+    Deleted with its submission (CASCADE), so a student's erasure removes
+    it (owner Q5 A). Seen by the course's teacher and the super admin only
+    (owner Q6 A). The label columns are never returned by an API."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    submission = models.ForeignKey(
+        StudentSubmission, on_delete=models.CASCADE, related_name="grade_history"
+    )
+    source = models.CharField(max_length=24, choices=GradeSource.choices)
+    held_outcome = models.CharField(
+        max_length=32, choices=HeldOutcome.choices, null=True, blank=True
+    )
+    replaced_by = models.CharField(max_length=24, choices=ReplacedBy.choices)
+    replaced_at = models.DateTimeField(default=timezone.now)
+    replaced_by_user = models.ForeignKey(
+        "users.CustomUser",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    # --- the replaced result, as it was ---
+    score = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    ai_score = models.DecimalField(
+        max_digits=6, decimal_places=2, null=True, blank=True
+    )
+    score_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    max_points = models.IntegerField(null=True, blank=True)
+    feedback = models.JSONField(null=True, blank=True, encoder=DjangoJSONEncoder)
+    formatted_grade = models.TextField(null=True, blank=True)
+    grading_confidence = models.IntegerField(default=0)
+    graded_at = models.DateTimeField(null=True, blank=True)
+    ai_graded_at = models.DateTimeField(null=True, blank=True)
+    needs_review = models.BooleanField(default=False)
+    review_reasons = models.JSONField(null=True, blank=True, encoder=DjangoJSONEncoder)
+    review_severity = models.FloatField(null=True, blank=True)
+    review_tier = models.CharField(max_length=32, null=True, blank=True)
+    was_regraded = models.BooleanField(default=False)
+    regraded_at = models.DateTimeField(null=True, blank=True)
+    #: Whether a student could read this result when it was replaced.
+    #: Always false for a held result.
+    was_released = models.BooleanField(default=False)
+    #: The E3 edits on these words when they were replaced (owner Q3 A):
+    #: wording, section, original, edited, edited_at. Never who edited.
+    feedback_edits = models.JSONField(
+        default=list, blank=True, encoder=DjangoJSONEncoder
+    )
+    # --- its label (BE-I-04), for the QA accuracy queries; never in an API ---
+    grading_prompt_version = models.CharField(max_length=128, default=UNLABELLED)
+    grading_config_version = models.CharField(max_length=128, default=UNLABELLED)
+    grading_strictness = models.CharField(max_length=32, default=UNLABELLED)
+    grading_model = models.CharField(max_length=255, default=UNLABELLED)
+    grading_fallback_used = models.CharField(max_length=16, default=UNLABELLED)
+    grading_release = models.CharField(max_length=64, default=UNLABELLED)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["submission", "-replaced_at"],
+                name="grade_history_submission_idx",
+            )
+        ]
+        ordering = ["-replaced_at"]
+
+    def __str__(self):
+        return f"GradeHistoryEntry {self.pk}"

@@ -480,6 +480,8 @@ class StudentSubmissionDetailSerializer(
             "score_percentage",
             "was_regraded",
             "regraded_at",
+            # Epic I-2: what produced the current grade (a code).
+            "result_source",
             "grade_status",
             "is_published",
             "submission_date",

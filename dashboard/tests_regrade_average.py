@@ -240,12 +240,18 @@ class RegradeAverageBase(TransactionTestCase):
         mocked.stop()
         self.ok(response)
 
-    def hand_edit(self, paper, body):
-        return self.ok(
+    def hand_edit(self, paper, body, *, publish=True):
+        """A hand edit. On a published paper it waits for Publish (owner,
+        2026-12-23), so it is published too unless `publish` is False."""
+        response = self.ok(
             self.client_for(self.teacher).patch(
                 f"{API}submissions/{paper.pk}/update-grade", body, format="json"
             )
         )
+        paper.refresh_from_db()
+        if publish and paper.pending_result is not None:
+            response = self.ok(self.publish(paper))
+        return response
 
     def publish(self, paper):
         return self.client_for(self.teacher).post(
@@ -559,7 +565,13 @@ class AReleasedGradeIsRegraded(RegradeAverageBase):
 
     def test_a_released_grade_edited_by_question_with_nothing_held(self):
         self.assert_averages(self.BEFORE)
-        self.hand_edit(self.ann_quiz, {"question_scores": {"1": 5, "2": 4}})
+        self.hand_edit(
+            self.ann_quiz, {"question_scores": {"1": 5, "2": 4}}, publish=False
+        )
+        # Owner, 2026-12-23: the averages keep the published grade until the
+        # change is published.
+        self.assert_averages(self.BEFORE)
+        self.ok(self.publish(self.ann_quiz))
         self.assert_averages(self.AFTER)
 
 

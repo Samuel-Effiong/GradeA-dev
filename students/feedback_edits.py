@@ -40,6 +40,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import uuid
 from collections import Counter
 
 from .feedback_projection import read_formatted_grade
@@ -73,6 +74,12 @@ MAX_NUMBER_LENGTH = 20
 CAUSE_REGRADE = "regrade"
 CAUSE_REWRITTEN = "feedback_rewritten"
 CAUSE_APPROVED = "regrade_approved"
+#: Epic I-2: the teacher kept the current result and threw the held one away.
+CAUSE_DISCARDED = "regrade_discarded"
+#: Epic I-2: the teacher restored an earlier grade over these words.
+CAUSE_RESTORED = "earlier_grade_restored"
+#: Epic I-2: an admin changed the held result these words belong to.
+CAUSE_ADMIN_CHANGED_HELD = "held_result_changed_by_admin"
 
 
 def _text(value):
@@ -283,11 +290,29 @@ def overlay(feedback, formatted_grade, edits):
 # --- reading a submission -----------------------------------------------------
 
 
+def _copied_edits(entry):
+    """Epic I-2: the edits copied into a grade history entry (PLAN §2.8),
+    shaped as edits for the overlay. Its words are one set, so all of them
+    apply to it; the overlay's safety net still checks each original."""
+    from types import SimpleNamespace
+
+    return [
+        SimpleNamespace(
+            section=item["section"], original=item["original"], edited=item["edited"]
+        )
+        for item in entry.feedback_edits or []
+        if isinstance(item, dict) and {"section", "original", "edited"} <= set(item)
+    ]
+
+
 def released_edits(submission):
     """The edits a student is shown, from the prefetched rows when a list
-    loaded them (`prefetch_related("feedback_edits")`)."""
-    from .models import FeedbackWording
+    loaded them (`prefetch_related("feedback_edits")`). For a grade history
+    entry (Epic I-2): the edits copied into it, which were shown with it."""
+    from .models import FeedbackWording, GradeHistoryEntry
 
+    if isinstance(submission, GradeHistoryEntry):
+        return _copied_edits(submission)
     if getattr(submission, "pk", None) is None:
         return []
     return [
@@ -305,7 +330,8 @@ def _shown(submission, feedback):
 
 def shown_feedback(submission, feedback=None):
     """The grading result as shown: `feedback` (the column by default) with
-    the released edits laid over it. Every student surface passes this to
+    the released edits laid over it. `submission` may be a grade history
+    entry (Epic I-2): its own copied edits are laid over its words. Every student surface passes this to
     student_safe_feedback (AutoGrader/tests_student_feedback_guard.py)."""
     if feedback is None:
         feedback = submission.feedback
@@ -384,3 +410,24 @@ def hand_over_held_edits(submission) -> None:
     FeedbackEdit.objects.filter(
         submission_id=submission.pk, wording=FeedbackWording.HELD
     ).update(wording=FeedbackWording.RELEASED)
+
+
+def copy_released_edits_to_held(submission) -> int:
+    """A hand grade edit of a published paper waits for Publish (owner,
+    2026-12-23): its held result keeps the released words, so the edits on
+    them are copied onto it. At Publish, hand_over_held_edits makes the
+    copies the paper's, so the teacher's edits survive (owner ruling 8).
+    Called inside update_grade's transaction. Returns how many."""
+    from .models import FeedbackEdit, FeedbackWording
+
+    copies = []
+    for edit in FeedbackEdit.objects.filter(
+        submission_id=submission.pk, wording=FeedbackWording.RELEASED
+    ):
+        # Every column as it is (its provenance too), as a new row.
+        edit.pk = uuid.uuid4()
+        edit._state.adding = True
+        edit.wording = FeedbackWording.HELD
+        copies.append(edit)
+    FeedbackEdit.objects.bulk_create(copies)
+    return len(copies)

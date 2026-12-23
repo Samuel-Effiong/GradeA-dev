@@ -50,6 +50,7 @@ from classrooms.models import (
     reachable_courses,
     teacher_can_reach_course,
 )
+from students import grade_history
 from students.exceptions import (
     STUDENT_UPLOAD_NOT_PROCESSED,
     AssignmentNotOpenError,
@@ -75,6 +76,8 @@ from students.models import (
     BatchUploadSession,
     BatchUploadType,
     FeedbackWording,
+    HeldOutcome,
+    ReplacedBy,
     StudentSubmission,
 )
 from students.question_feedback import with_question_feedback
@@ -1117,6 +1120,19 @@ def _reconcile_formatted_grade_numbers(formatted, submission):
     return formatted
 
 
+def _task_actor(processing_task_id):
+    """Who asked for this work (the processing task's requester), for a
+    grade history entry; None when there is no task row."""
+    if not processing_task_id:
+        return None
+    task = (
+        BackgroundProcessingTask.objects.filter(pk=processing_task_id)
+        .select_related("requested_by")
+        .first()
+    )
+    return task.requested_by if task is not None else None
+
+
 @shared_task(bind=True, throws=(ExpectedUserError,))
 def format_grade(self, submission_id, prompt, processing_task_id=None):
     if already_succeeded(processing_task_id):
@@ -1162,6 +1178,18 @@ def format_grade(self, submission_id, prompt, processing_task_id=None):
             # call. A whole-row save would write the score and the label it
             # read back over a grading that landed meanwhile.
             with cancellable_final_save(processing_task_id):
+                # Epic I-2 (owner Q4 A): the words this replaces, if any, go
+                # to the history, read under the row lock (this task read
+                # the row before its slow AI call, and took no lock).
+                current = StudentSubmission.objects.select_for_update().get(
+                    pk=submission.pk
+                )
+                if current.formatted_grade:
+                    grade_history.record_replaced(
+                        current,
+                        replaced_by=ReplacedBy.FEEDBACK_REWORDED,
+                        actor=_task_actor(processing_task_id),
+                    )
                 submission.save(update_fields=["formatted_grade"])
                 # Epic E3 (owner Q6): new words replace the edits of the old.
                 drop_feedback_edits(
@@ -1553,6 +1581,16 @@ def formatted_grade_async(
                     and grading_result_stamp(row) != result_stamp
                 )
                 if for_held:
+                    # Epic I-2 (owner Q4 A): held words being reworded go to
+                    # the history first (a first wording replaces nothing).
+                    if row.pending_result.get("formatted_grade"):
+                        grade_history.record_replaced(
+                            StudentSubmission.objects.get(pk=row.pk),
+                            held=True,
+                            replaced_by=ReplacedBy.FEEDBACK_REWORDED,
+                            held_outcome=HeldOutcome.WORDS_REWRITTEN_WHILE_HELD,
+                            actor=_task_actor(processing_task_id),
+                        )
                     submission.pending_result = row.pending_result
                     worded = stamp_formatted_at(
                         _reconcile_formatted_grade_numbers(
@@ -1571,6 +1609,15 @@ def formatted_grade_async(
                         row, FeedbackWording.HELD, cause=CAUSE_REWRITTEN
                     )
                 elif not superseded:
+                    # Epic I-2 (owner Q4 A): the words this rewrite replaces
+                    # (none at a first wording) go to the history first.
+                    current = StudentSubmission.objects.get(pk=row.pk)
+                    if current.formatted_grade:
+                        grade_history.record_replaced(
+                            current,
+                            replaced_by=ReplacedBy.FEEDBACK_REWORDED,
+                            actor=_task_actor(processing_task_id),
+                        )
                     # The numbers as the row holds them now, under the lock: a
                     # held result approved during the AI call is this result.
                     submission.refresh_from_db(

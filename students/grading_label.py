@@ -7,22 +7,23 @@ was running. They are six columns on StudentSubmission, written by the same
 UPDATE as the score, so a grade and its label cannot disagree and a grade
 cannot be missing its label.
 
-FIRST FORM OF THE GRADING RECORD. A later stage improves on it: a table of
-grading runs, built beside re-grading or feedback editing and filled from
-these fields. Until that table exists a re-grade overwrites the label with
-the newer run's, as it overwrites the score.
+THE GRADING RECORD (BE-I-04). Each grade that is later replaced is copied
+whole, label included, into the grade history (students.GradeHistoryEntry;
+Epic I-2, owner Q1 A, 2026-12-23). That history replaces the table of
+grading runs first planned; the current grade and its label stay here.
 
 This module holds only the words. It imports nothing from the project, so
 the model, its migration, the grading code and the audit code can all read
 it. What writes the label is students.services._populate_and_save_grade.
 """
 
-#: The founder's condition (2026-10-06), carried in the help text of each
-#: label column and tested there.
+#: The founder's condition (2026-10-06), as the owner settled it on
+#: 2026-12-23 (Epic I-2, Q1 A): carried in the help text of each label
+#: column and tested there.
 FIRST_FORM_NOTE = (
-    "First form of the grading record (BE-I-04). A later stage improves on "
-    "it: a table of grading runs, built beside re-grading or feedback "
-    "editing and filled from these fields."
+    "The grading record (BE-I-04). Each grade that is later replaced is "
+    "copied whole, label included, into the grade history "
+    "(GradeHistoryEntry, Epic I-2)."
 )
 
 #: No label recorded: graded before labels existed, or not graded. The

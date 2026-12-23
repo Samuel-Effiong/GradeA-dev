@@ -202,6 +202,19 @@ EXPORT_FIELDS = {
 KEPT_FILE_EXPORT_NAME = EXPORT_NAMES["kept_file"]
 KEPT_FILE_EXPORT_NAME_APPROVED = True
 
+#: Epic I-2 (owner Q5 X): the earlier grades a student was shown, each as
+#: they were shown (the teacher's edits laid over, through the same
+#: projections as the current grade). The name and the README line were
+#: approved by the owner on 2026-12-23.
+# Epic I-2 (owner Q5 X, 2026-12-23): a submissions row's earlier grades the
+# student was shown, nested under this key (owner approved 2026-12-23).
+EARLIER_GRADES_EXPORT_NAME = "earlier_grades"
+EARLIER_GRADES_EXPORT_APPROVED = True
+EARLIER_GRADES_README_LINE = (
+    "Earlier grades a teacher replaced are listed under earlier_grades, as"
+    " the student was shown them.\n"
+)
+
 #: Q1 (SM, 2026-11-08): present only once the teacher has released the
 #: grade; empty (null) before. Conditional on `is_published`.
 EXPORT_CONDITIONAL = {
@@ -264,6 +277,8 @@ EXPORT_OMITTED = {
         "ai_feedback": "the AI's draft feedback before the teacher's review (Q1)",
         "ai_graded_at": "goes with the AI's draft (Q1)",
         "grading_state": _GRADING_RUN,
+        # Epic I-2: what produced the current grade (staff history only).
+        "result_source": _GRADING_RUN,
         "grading_started_at": _GRADING_RUN,
         "grading_confidence": _GRADING_RUN,
         "extraction_confidence": _GRADING_RUN,
@@ -435,6 +450,27 @@ def _value(label, obj, field_name, released_grades):
     return _plain(obj, field_name)
 
 
+def earlier_grades(submission):
+    """The submission's earlier grades the student was shown (was_released),
+    oldest first, each as it was shown (Epic I-2, owner Q5 X)."""
+    entries = apps.get_model("students.GradeHistoryEntry").objects.filter(
+        submission_id=submission.pk, was_released=True
+    )
+    return [
+        {
+            "score": entry.score,
+            "score_percentage": entry.score_percentage,
+            "feedback": student_safe_feedback(shown_feedback(entry)),
+            "formatted_grade": student_safe_formatted_grade(
+                shown_formatted_grade(entry)
+            ),
+            "graded_at": entry.graded_at,
+            "replaced_at": entry.replaced_at,
+        }
+        for entry in entries.order_by("replaced_at", "pk")
+    ]
+
+
 def _row(label, obj, released_grades=None):
     names = EXPORT_FIELDS[label] + EXPORT_CONDITIONAL.get(label, ())
     row = {name: _value(label, obj, name, released_grades) for name in names}
@@ -476,6 +512,8 @@ def _rows(label, field_name, student, scope):
             row[KEPT_FILE_EXPORT_NAME] = (
                 _row("students.KeptUpload", kept) if kept is not None else None
             )
+        if label == "students.StudentSubmission" and EARLIER_GRADES_EXPORT_APPROVED:
+            row[EARLIER_GRADES_EXPORT_NAME] = earlier_grades(obj)
         if label == "ai_processor.ChatSession":
             row[EXPORT_NAMES["messages"]] = [
                 _row("ai_processor.ChatMessage", message)
@@ -542,7 +580,14 @@ def build_export(student, scope):
             missing.append(_picture_name(student))
         else:
             files[_picture_name(student)] = content
-    files[EXPORT_NAMES["readme"]] = README_TEXT.encode()
+    readme = README_TEXT
+    if EARLIER_GRADES_EXPORT_APPROVED:
+        readme = readme.replace(
+            "A grade appears only after the teacher has released it.\n",
+            "A grade appears only after the teacher has released it.\n"
+            + EARLIER_GRADES_README_LINE,
+        )
+    files[EXPORT_NAMES["readme"]] = readme.encode()
     manifest = {
         EXPORT_NAMES["manifest_counts"]: counts,
         EXPORT_NAMES["manifest_scope"]: scope.kind,

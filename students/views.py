@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import uuid
@@ -94,7 +95,7 @@ from users.mixins import UserCacheMixin
 from users.models import CustomUser, UserTypes
 from users.permissions import HasCreditBalance
 
-from . import score_mismatch
+from . import grade_history, held_hand_edits, score_mismatch
 from .exceptions import (
     STUDENT_UPLOAD_NOT_PROCESSED,
     SubmissionAlreadyGradedError,
@@ -104,14 +105,25 @@ from .exceptions import (
     SubmissionProcessingInProgressError,
 )
 from .feedback_edit_views import FeedbackEditsMixin, RefreshFeedbackRequestSerializer
-from .feedback_edits import hand_over_held_edits, has_released_edits
+from .feedback_edits import (
+    CAUSE_DISCARDED,
+    copy_released_edits_to_held,
+    drop_feedback_edits,
+    hand_over_held_edits,
+    has_released_edits,
+)
 from .feedback_projection import grading_result_for_formatter, read_formatted_grade
+from .grade_history_views import GradeHistoryMixin
 from .grading_gates import ensure_gradable
 from .kept_uploads import DoorFile
 from .models import (
     BackgroundTaskType,
     BatchUploadSession,
     BatchUploadType,
+    FeedbackWording,
+    GradeSource,
+    HeldOutcome,
+    ReplacedBy,
     StudentSubmission,
 )
 from .question_scores import QuestionScoreError, number
@@ -153,6 +165,8 @@ from .services import (
     ensure_submission_open,
     grade_engine,
     grading_result_stamp,
+    held_view,
+    holds_a_released_grade,
     notify_student_of_graded_submission,
     printable_answers,
     promote_pending,
@@ -318,7 +332,11 @@ def _assignment_taught_by(assignment_id, teacher):
     ),
 )
 class StudentSubmissionViewSet(
-    FeedbackEditsMixin, UploadRequestCapMixin, UserCacheMixin, viewsets.ModelViewSet
+    FeedbackEditsMixin,
+    GradeHistoryMixin,
+    UploadRequestCapMixin,
+    UserCacheMixin,
+    viewsets.ModelViewSet,
 ):
     queryset = StudentSubmission.objects.all()
     # Owner Q5 A (2026-11-19): at most UPLOAD_REQUEST_MAX_MB a request,
@@ -570,6 +588,15 @@ class StudentSubmissionViewSet(
         ]:
             # These are teacher actions that consume AI credits
             permission_classes = [IsAuthenticated, IsTeacher, HasCreditBalance]
+        elif self.action in [
+            "grade_history",
+            "restore_grade",
+            "discard_held_result",
+        ]:
+            # Epic I-2 (owner Q6 A; Fixer M1): the view decides - the
+            # course's teacher, and for reading the super admin; anyone
+            # else a 404 with no denial recorded (grade_history_views).
+            permission_classes = [IsAuthenticated]
         else:
             # Everything else (e.g., destroy) is teacher-only. update_grade
             # too: a hand edit spends nothing, so it needs no credit balance
@@ -1248,17 +1275,33 @@ class StudentSubmissionViewSet(
     )
     def update_grade(self, request, pk=None):
         submission = self.get_object()
-        # H-279: a hand edit of a row holding a re-grade is the teacher's
-        # approval of it: the held result is released and the edit applied
-        # on top, in ONE save under the row lock (so a re-grade saved
-        # meanwhile is not lost, and one GRADE_CHANGE goes from the released
-        # grade to the edited one). What follows the save (the student's
-        # notice) runs after the commit.
+        # Owner, 2026-12-23: a hand edit of a PUBLISHED paper waits for
+        # Publish, as an AI re-grade does (H-279; students/held_hand_edits.py).
+        # The edit is made on a copy of the result it changes (the held one
+        # if one waits, else the released one) and saved as the held result;
+        # the released columns do not move and the student is not told until
+        # Publish. An unpublished paper's edit is its grade at once; one
+        # holding a re-grade (not reachable through the routes) approves it,
+        # as before. All under the row lock, in one transaction; what follows
+        # the save (the student's notice) runs after the commit.
         with transaction.atomic():
-            submission = StudentSubmission.objects.select_for_update().get(
-                pk=submission.pk
-            )
-            held = take_held_result(submission)
+            row = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
+            # Epic I-2: copies of what this edit replaces, taken before the
+            # row changes in memory; written to the history only after the
+            # last refusal below, so a refused edit records nothing.
+            replaced = grade_history.snapshot(row)
+            replaced_held = grade_history.snapshot(row, held=True)
+            earlier_hold = row.pending_result
+            waits = holds_a_released_grade(row)
+            if waits:
+                submission = (
+                    held_view(row) if earlier_hold is not None else copy.copy(row)
+                )
+                submission.feedback = copy.deepcopy(submission.feedback)
+                held = False
+            else:
+                submission = row
+                held = take_held_result(submission)
             serializer = StudentSubmissionGradeUpdateSerializer(
                 submission, data=request.data, partial=True
             )
@@ -1462,19 +1505,84 @@ class StudentSubmissionViewSet(
                 "review_tier",
                 "raw_input",
                 "formatted_grade",
+                "result_source",
             ]
-            if held:
-                # The released result's other columns (its grading time, label,
-                # review tier...) and the emptied hold.
-                fields += [name for name in PROMOTION_FIELDS if name not in fields]
-                # Epic E3 (owner Q6, Q7): an approval. Here, after every
-                # refusal above, so a refused edit changes no feedback edit.
-                hand_over_held_edits(submission)
-            submission.save(update_fields=fields)
+            if waits:
+                # Owner, 2026-12-23: the edit is saved as the held result.
+                on_ai = held_hand_edits.on_ai_regrade(earlier_hold)
+                if not on_ai and held_hand_edits.numbers(
+                    submission
+                ) == held_hand_edits.numbers(row):
+                    # Ruling 6 (SM Q2): a hand-only hold brought back to the
+                    # released numbers is cleared; no email, no history.
+                    if earlier_hold is not None:
+                        drop_feedback_edits(
+                            row, FeedbackWording.HELD, cause=CAUSE_DISCARDED
+                        )
+                        row.pending_result = None
+                        row.pending_graded_at = None
+                        row.save(update_fields=["pending_result", "pending_graded_at"])
+                        held_hand_edits.emit(
+                            row, request.user, held_hand_edits.HELD_CLEARED
+                        )
+                else:
+                    if earlier_hold is None:
+                        # Its words are the released ones: so are its edits
+                        # (ruling 8).
+                        copy_released_edits_to_held(row)
+                        row.pending_graded_at = row.graded_at
+                    elif not held_hand_edits.by_hand(earlier_hold):
+                        # Epic I-2: the AI re-grade this edit changes goes
+                        # to the history; a later edit of the teacher's own
+                        # held edit records nothing.
+                        grade_history.write(
+                            replaced_held,
+                            replaced_by=ReplacedBy.TEACHER_EDIT,
+                            held_outcome=HeldOutcome.REPLACED_WHILE_HELD,
+                            actor=request.user,
+                        )
+                    row.pending_result = held_hand_edits.payload(
+                        submission, on_ai=on_ai
+                    )
+                    # As a hand edit always has: a formatting task queued for
+                    # the result before this edit no longer writes.
+                    row.regraded_at = submission.regraded_at
+                    row.save(
+                        update_fields=[
+                            "pending_result",
+                            "pending_graded_at",
+                            "regraded_at",
+                        ]
+                    )
+                    held_hand_edits.emit(row, request.user, held_hand_edits.HELD_EDITED)
+                submission = row
+            else:
+                # Epic I-2: the released result, and a held re-grade this edit
+                # approves and edits at once (today the unedited AI re-grade
+                # would be lost), go to the history. No refusal follows.
+                grade_history.write(
+                    replaced, replaced_by=ReplacedBy.TEACHER_EDIT, actor=request.user
+                )
+                if held:
+                    grade_history.write(
+                        replaced_held,
+                        replaced_by=ReplacedBy.TEACHER_EDIT,
+                        held_outcome=HeldOutcome.APPROVED,
+                        actor=request.user,
+                    )
+                submission.result_source = GradeSource.TEACHER_EDIT
+                if held:
+                    # The released result's other columns (its grading time, label,
+                    # review tier...) and the emptied hold.
+                    fields += [name for name in PROMOTION_FIELDS if name not in fields]
+                    # Epic E3 (owner Q6, Q7): an approval. Here, after every
+                    # refusal above, so a refused edit changes no feedback edit.
+                    hand_over_held_edits(submission)
+                submission.save(update_fields=fields)
             # The teacher's AI summary is not refreshed either: it is shown
             # as out of date (classrooms/summary_freshness.py).
 
-        if submission.is_published:
+        if submission.is_published and not waits:
             notify_student_of_graded_submission(submission, is_update=True)
 
         response_serializer = StudentSubmissionDetailSerializer(submission)

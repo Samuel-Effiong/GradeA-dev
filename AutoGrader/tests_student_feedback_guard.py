@@ -152,6 +152,24 @@ RAW_FEEDBACK_READERS = {
         "shown_formatted_grade",
     ): "internal (Epic E3): the overlay's formatted grade, passed to "
     "student_safe_formatted_grade by every student caller (rule 4)",
+    # Epic I-2 grade history: recorders and restore read the columns only
+    # to copy them into staff-only history, or to check a grade exists.
+    (
+        "assignments/tasks.py",
+        "format_grade",
+    ): "internal (Epic I-2): whether a formatted grade exists to copy into "
+    "the grade history before it is reworded; returns nothing",
+    (
+        "assignments/tasks.py",
+        "formatted_grade_async",
+    ): "internal (Epic I-2): whether a formatted grade exists to copy into "
+    "the grade history before it is reworded; returns nothing",
+    (
+        "students/grade_history_views.py",
+        "restore_entry",
+    ): "teacher route (Epic I-2, course teacher or super admin): whether the "
+    "paper is graded before an earlier grade is restored; returns a refusal "
+    "or nothing",
     (
         "students/views.py",
         "StudentSubmissionViewSet.teacher_feedback",
@@ -208,6 +226,18 @@ RAW_FEEDBACK_READERS = {
     ): "internal: the total and the question scores' sum, which update-grade "
     "compares before and after its save to tell whether a score changed; "
     "sent to no one",
+    (
+        "students/held_hand_edits.py",
+        "numbers",
+    ): "internal: the grade's numbers (total, percentage, maximum, each "
+    "question's score), which update-grade compares between a held hand edit "
+    "and the released grade (owner 2026-12-23, ruling 6); sent to no one",
+    (
+        "students/held_hand_edits.py",
+        "question_changes",
+    ): "internal: the question scores a held hand edit changes, numbers "
+    "only, for the GRADE_CHANGE its Publish writes (staff audit); sent to "
+    "no one",
 }
 
 #: Rule 2. (file, class) -> who it serves.
@@ -240,6 +270,11 @@ SERIALIZERS = {
         "students/serializers.py",
         "StudentUploadAnswerSerializer",
     ): STUDENT_CONSTANTS,
+    # Epic I-2: grade history, course teacher or super admin only.
+    (
+        "students/grade_history_views.py",
+        "GradeHistoryEntrySerializer",
+    ): TEACHER,
 }
 
 

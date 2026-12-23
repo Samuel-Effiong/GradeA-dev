@@ -132,6 +132,16 @@ class HandEditBase(ScoresBase):
         ):
             launch.return_value.id = "fake-task-id"
             response = self.client.patch(self.url(), body, format="json")
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            # On a published paper the edit waits for Publish (owner,
+            # 2026-12-23; students/tests_held_hand_edits.py): published here,
+            # and Publish's answer read, as the paper with the edit.
+            response = self.client.post(
+                reverse(
+                    "student-submission-publish-grade",
+                    kwargs={"pk": self.submission.pk},
+                )
+            )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         self.launch, self.summary = launch, summary
         return response
@@ -430,7 +440,7 @@ class WhatRefreshFeedbackRefuses(RefreshFeedbackBase):
             response,
             "REGRADE_AWAITING_APPROVAL",
             "This submission has a re-grade waiting for your approval.",
-            "Publish it or change the grade, then refresh the feedback.",
+            "Publish it or discard it, then refresh the feedback.",
         )
         self.task.delay.assert_not_called()
         self.assertEqual(self.row().formatted_grade, before)

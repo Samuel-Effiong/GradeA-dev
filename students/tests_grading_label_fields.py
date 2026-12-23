@@ -8,8 +8,8 @@ slice). What this slice must hold:
     not from Django's;
   * the columns cannot be edited in the admin screen;
   * nothing the frontend receives changes;
-  * the founder's condition: each column says it is the first form of the
-    record and that a later stage improves on it.
+  * the founder's condition, as settled on 2026-12-23 (Epic I-2, Q1 A):
+    each column says a replaced grade is copied into the grade history.
 """
 
 from pathlib import Path
@@ -119,14 +119,15 @@ class TheSixColumnsTest(SimpleTestCase):
 
 
 class TheFoundersConditionTest(SimpleTestCase):
-    """2026-10-06: the code must say this is the first form of the record
-    and that a later stage improves on it."""
+    """2026-10-06, settled 2026-12-23 (Epic I-2, owner Q1 A): the code says
+    a replaced grade is copied whole into the grade history."""
 
-    def test_the_sentence_says_first_form_and_names_the_later_table(self):
-        self.assertIn("First form of the grading record", FIRST_FORM_NOTE)
-        self.assertIn("A later stage improves on it", FIRST_FORM_NOTE)
-        self.assertIn("table of grading runs", FIRST_FORM_NOTE)
-        self.assertIn("filled from these fields", FIRST_FORM_NOTE)
+    def test_the_sentence_names_the_grade_history(self):
+        # Owner, 2026-12-23 (Epic I-2, Q1 A): the later stage is the grade
+        # history of replaced grades, not a table of grading runs.
+        self.assertIn("The grading record", FIRST_FORM_NOTE)
+        self.assertIn("copied whole, label included", FIRST_FORM_NOTE)
+        self.assertIn("grade history", FIRST_FORM_NOTE)
 
     def test_each_column_carries_the_sentence_in_its_help_text(self):
         for name in LABEL_FIELDS:
@@ -144,9 +145,9 @@ class TheFoundersConditionTest(SimpleTestCase):
             with self.subTest(file=relative):
                 text = " ".join((base / relative).read_text(encoding="utf-8").split())
                 text = text.replace("# ", "")
-                self.assertIn("FIRST FORM OF THE GRADING RECORD", text)
-                self.assertIn("A later stage improves on it", text)
-                self.assertIn("table of grading runs", text)
+                self.assertIn("THE GRADING RECORD (BE-I-04)", text)
+                self.assertIn("copied whole, label included", text)
+                self.assertIn("grade history", text)
 
 
 class TheArchitectureDocumentsSayItTest(SimpleTestCase):
@@ -168,6 +169,9 @@ class TheArchitectureDocumentsSayItTest(SimpleTestCase):
                 self.assertIn("a later stage improves on it", text)
                 self.assertIn("table of grading runs", text)
                 self.assertIn("be-i-04", text)
+                # Owner, 2026-12-23 (Epic I-2, Q1 A).
+                self.assertIn("grade history", text)
+                self.assertIn("gradehistoryentry", text)
 
 
 class TheDatabaseHoldsTheDefaultTest(TestCase):

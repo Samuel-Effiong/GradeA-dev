@@ -501,6 +501,12 @@ their own.
 > its real label into the table. Until the table exists, a re-grade
 > overwrites the label with the newer run's, as it overwrites the score; the
 > audit trail keeps the score before and after each grading.
+>
+> **Changed 2026-12-23 (Epic I-2, owner Q1 A).** The table of grading runs
+> is not built. Each grade that is later replaced is copied whole, label
+> included, into the grade history (`students.GradeHistoryEntry`); the
+> current grade and its label stay on `StudentSubmission`. See
+> `docs/evidence/epic-i2/PLAN.md`.
 
 **This is the largest schema change in Part 1.** `StudentSubmission` holds
 `score`, `score_percentage`, `max_points`, `feedback` and `graded_at` inline

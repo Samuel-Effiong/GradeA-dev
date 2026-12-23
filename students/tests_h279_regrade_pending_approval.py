@@ -10,7 +10,9 @@ Owner rulings, 2026-11-02 and 2026-11-03 (relayed by SM):
    existing "Updated grade" email, once per approval.
 
 Further rulings:
-- A hand edit is itself an approval.
+- A hand edit of a published paper is held too, and Publish releases it
+  (owner, 2026-12-23, replacing "a hand edit is an approval";
+  students/tests_held_hand_edits.py).
 - A second re-grade replaces the held one.
 - Approval releases the newest held result.
 - A held result is never discarded.
@@ -499,6 +501,17 @@ class AStudentLearnsNothingOfAHeldResult(HeldBase):
             # Teacher feedback edits (E3), staff only: while a result is
             # held, the teacher edits the held words (feedback_edits).
             "students/feedback_edit_views.py",
+            # Grade history (Epic I-2), staff only: the recorder copies a
+            # held result before it is replaced, discarded or approved;
+            # the course teacher's and super admin's restore and discard
+            # routes; the Django admin records a held result it changes.
+            "students/grade_history.py",
+            "students/grade_history_views.py",
+            "students/admin.py",
+            # A hand edit of a published paper waits for Publish (owner,
+            # 2026-12-23): the teacher's update-grade route builds and
+            # reads the held result.
+            "students/held_hand_edits.py",
         }
         found = set()
         for path in Path(django_settings.BASE_DIR).glob("*/**/*.py"):
@@ -648,11 +661,16 @@ class PublishReleasesTheHeldResult(HeldBase):
         self.assertEqual(self.subjects(), [f"Assignment graded: {TITLE}"])
 
 
-class AHandEditIsAnApproval(HeldBase):
+class AHandEditIsHeldTooThenReleased(HeldBase):
+    """Owner, 2026-12-23: a hand edit of a held re-grade edits it, and it
+    stays held until Publish (it was an approval until then)."""
+
     def test_the_edit_applies_on_top_of_the_held_result(self):
         self.regrade(3)
 
         self.hand_edit(4)
+        self.assertEqual(self.row().score, Decimal("7"))
+        self.publish()
 
         row = self.row()
         self.assertEqual(row.score, Decimal("4"))
@@ -666,8 +684,13 @@ class AHandEditIsAnApproval(HeldBase):
         changes = self.grade_changes().count()
 
         self.hand_edit(4)
+        self.publish()
 
-        new = list(self.grade_changes())[changes:]
+        new = [
+            event
+            for event in list(self.grade_changes())[changes:]
+            if event.before and "score" in event.before
+        ]
         self.assertEqual(len(new), 1)
         self.assertEqual(Decimal(str(new[0].before["score"])), Decimal("7"))
         self.assertEqual(Decimal(str(new[0].after["score"])), Decimal("4"))
@@ -948,10 +971,12 @@ class TheStudentIsToldOncePerApproval(HeldBase):
         self.assertEqual(self.emails, [])
         self.assertEqual(self.row().score, Decimal("3"))
 
-    def test_n8_a_hand_edit_of_a_held_row_sends_one(self):
+    def test_n8_a_hand_edit_of_a_held_row_sends_one_at_its_publish(self):
         self.regrade(3)
 
         self.hand_edit(4)
+        self.assertEqual(self.subjects(), [])
+        self.publish()
 
         self.assertEqual(self.subjects(), [f"Updated grade: {TITLE}"])
 

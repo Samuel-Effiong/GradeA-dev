@@ -104,11 +104,17 @@ KEYS = [
 #: The teacher's page (the staff detail serializer) carries two more keys than
 #: a student's answer: the staff-only manual_override and
 #: feedback_out_of_date (owner, 2026-12-02), right after question_breakdown.
-#: A student never sees them.
+#: A student never sees them. Epic I-2 adds the staff-only result_source
+#: (what produced the grade) right after regraded_at.
+_TEACHER_BASE = (
+    KEYS[: KEYS.index("regraded_at") + 1]
+    + ["result_source"]
+    + KEYS[KEYS.index("regraded_at") + 1 :]
+)
 TEACHER_KEYS = (
-    KEYS[: KEYS.index("question_breakdown") + 1]
+    _TEACHER_BASE[: _TEACHER_BASE.index("question_breakdown") + 1]
     + ["manual_override", "feedback_out_of_date", "feedback_edited"]
-    + KEYS[KEYS.index("question_breakdown") + 1 :]
+    + _TEACHER_BASE[_TEACHER_BASE.index("question_breakdown") + 1 :]
 )
 
 #: What a student is sent in place of every staff field, whatever the row

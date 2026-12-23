@@ -170,6 +170,10 @@ STUDENT_DATA_MAP = {
     ("students.FeedbackEdit", "edited_by"): _staff(
         "Teacher who edited the AI feedback"
     ),
+    # Epic I-2: the entry itself is deleted with the paper (CASCADE).
+    ("students.GradeHistoryEntry", "replaced_by_user"): _staff(
+        "Teacher or admin who replaced a grade"
+    ),
     ("assignments.AssignmentGenerationHistory", "user"): _staff(
         "Teacher's AI assignment generation"
     ),
