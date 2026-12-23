@@ -696,6 +696,11 @@ class AssignmentAnalyticsQuestionDifficultyTest(AnalyticsEndpointFixtures):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # A published paper's edit waits for Publish (owner, 2026-12-23).
+        response = self.client.post(
+            reverse("student-submission-publish-grade", kwargs={"pk": override.pk})
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
         data = self._get()
         summary = data["question_difficulty"]
