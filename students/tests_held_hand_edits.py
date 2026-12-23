@@ -63,6 +63,8 @@ def held_score(row, number):
 
 
 class AnUnpublishedPaperChangesAtOnce(ScoresBase):
+    publish_edits = False
+
     def setUp(self):
         super().setUp()
         StudentSubmission.objects.filter(pk=self.submission.pk).update(
@@ -81,6 +83,8 @@ class AnUnpublishedPaperChangesAtOnce(ScoresBase):
 
 
 class APublishedPapersEditWaits(ScoresBase):
+    publish_edits = False
+
     def released(self):
         row = self.row()
         return (

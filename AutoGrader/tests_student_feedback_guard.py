@@ -226,6 +226,18 @@ RAW_FEEDBACK_READERS = {
     ): "internal: the total and the question scores' sum, which update-grade "
     "compares before and after its save to tell whether a score changed; "
     "sent to no one",
+    (
+        "students/held_hand_edits.py",
+        "numbers",
+    ): "internal: the grade's numbers (total, percentage, maximum, each "
+    "question's score), which update-grade compares between a held hand edit "
+    "and the released grade (owner 2026-12-23, ruling 6); sent to no one",
+    (
+        "students/held_hand_edits.py",
+        "question_changes",
+    ): "internal: the question scores a held hand edit changes, numbers "
+    "only, for the GRADE_CHANGE its Publish writes (staff audit); sent to "
+    "no one",
 }
 
 #: Rule 2. (file, class) -> who it serves.

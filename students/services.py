@@ -621,8 +621,21 @@ def promote_pending(submission_id, *, actor, notify=True):
         # Owner, 2026-12-23 (SM Q1): a held hand edit is released as the
         # teacher's edit, and refreshes no AI summary (owner, 2026-12-02).
         by_hand = held_hand_edits.by_hand(row.pending_result)
+        released = copy.copy(row)
         if not take_held_result(row):
             return None
+        if by_hand:
+            # The changed questions ride on this save's one GRADE_CHANGE, as
+            # on a hand edit's own (owner 2026-12-02, Q4 = B).
+            question_before, question_after = held_hand_edits.question_changes(
+                released, row
+            )
+            if question_after:
+                history.add_change(
+                    row,
+                    before={"question_scores": question_before},
+                    after={"question_scores": question_after},
+                )
         grade_history.write(
             replaced,
             replaced_by=(

@@ -262,7 +262,7 @@ class TheStamp(SupersededBase):
         self.assertEqual(self.stamp_now(), first)
         self.release()
         second = self.stamp_now()
-        self.override(7)
+        self.override(8)
         third = self.stamp_now()
 
         self.assertEqual(len({first, second, third}), 3)

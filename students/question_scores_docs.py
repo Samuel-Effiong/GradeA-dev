@@ -64,6 +64,30 @@ does not match, a total above the assignment's maximum, or a submission whose
 question-by-question grade cannot be edited), the response is 400 and
 **nothing is changed**: no score, no notice, no background work.
 
+### A published submission: the change waits for Publish
+
+On a **published** submission the change is saved as a change **waiting
+for Publish**, as an AI re-grade of a published submission is. Until the
+teacher publishes it, the student, averages, reports and summaries keep the
+previous grade, and the student is sent nothing.
+
+- The reply's `score`, `score_percentage`, `max_points` and
+  `question_breakdown` are the **previous** (published) grade.
+- `pending_result` is the **waiting** grade: its `score`,
+  `score_percentage` and `feedback.question_evaluations` carry the new
+  numbers, and `pending_result.result_source` is `"teacher_edit"`.
+- If an AI re-grade was already waiting, the change is made to it, and it
+  keeps waiting.
+- A change that sets a waiting hand change back to exactly the published
+  numbers clears it (`pending_result` becomes null).
+- POST `submissions/{id}/publish/` (or publishing all the assignment's
+  grades) releases it: the grade becomes the new one, the student is sent
+  the update notice, and `result_source` is `"teacher_edit"`. POST
+  `submissions/{id}/discard-held-result/` throws it away.
+
+Everything below happens to the grade the change is made to: the grade
+itself on an unpublished submission, the waiting grade on a published one.
+
 ### What happens afterwards
 
 On success, in the same save:
@@ -77,14 +101,12 @@ On success, in the same save:
   it again, call POST `submissions/{id}/refresh-feedback/`;
 - a pending review flag on the submission is cleared and recorded as
   resolved by this change;
-- a re-grade held for the teacher's approval is released, and your change is
-  applied on top of it;
 - the teacher's AI summary of the student is **not** refreshed. It is shown
   as out of date instead (`summary_out_of_date`,
   `ai_student_summary_out_of_date`);
 - the stored answer document is rebuilt with the new score;
-- if the grade is already published, the student is sent a notice that it
-  was updated.
+- the student is sent a notice that the grade was updated only when a
+  waiting change is published.
 
 The reply is the teacher's submission detail. Students are never sent
 `manual_override`, `feedback_out_of_date`, `ai_score_awarded`,

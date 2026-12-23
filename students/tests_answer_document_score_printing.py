@@ -64,6 +64,15 @@ class AfterAManualGradeThePaperShowsTheNewScore(AnswerDocumentBase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        # On a published paper the edit waits for Publish (owner,
+        # 2026-12-23; students/tests_held_hand_edits.py): published here, and
+        # Publish's answer (the paper with the edit) returned.
+        response = self.client.post(
+            reverse(
+                "student-submission-publish-grade", kwargs={"pk": self.submission.pk}
+            )
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         return response
 
     def student_reads(self):

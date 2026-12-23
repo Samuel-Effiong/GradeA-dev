@@ -6,8 +6,9 @@
    (owner Q5 A).
 2. New AI words delete the edits of the old ones, in the same transaction
    as the write (owner Q6): a re-grade, a refresh, a newer held result.
-3. A held re-grade's approval (publish or a hand score change) deletes the
-   released edits and makes the held edits the paper's (owner Q6, Q7).
+3. A held re-grade's approval (publish; a hand score change waits for it,
+   owner 2026-12-23) deletes the released edits and makes the held edits
+   the paper's (owner Q6, Q7).
 4. The safety net: an edit is shown only while its original is the stored
    AI text.
 """
@@ -407,9 +408,13 @@ class NewAIWordsReplaceTheEdits(EditsBase):
         self.assertEqual(self.edits().count(), 1)
 
     def test_a_hand_score_change_with_nothing_held_keeps_the_edits(self):
+        """Owner, 2026-12-23: the change waits for Publish with a copy of the
+        edits on its (the same) words; Publish makes the copy the paper's."""
         self.edit("question:1:narrative")
 
         self.hand_edit(9)
+        self.assertIn(TEACHER, self.everything_the_student_receives())
+        self.publish()
 
         self.assertEqual(self.edits().count(), 1)
         self.assertIn(TEACHER, self.everything_the_student_receives())
@@ -467,8 +472,16 @@ class ApprovalHandsOverTheHeldEdits(EditsBase):
 
         self.assert_handed_over()
 
-    def test_a_hand_score_change_hands_them_over(self):
+    def test_a_hand_score_change_keeps_them_held_until_publish(self):
+        """Owner, 2026-12-23: a hand score change of a held re-grade edits it
+        and it stays held, its edits with it; its Publish hands them over."""
         self.hand_edit(9)
+
+        self.assertEqual(self.edits(FeedbackWording.HELD).count(), 1)
+        self.assertEqual(self.edits(FeedbackWording.RELEASED).count(), 1)
+        self.test_before_approval_the_student_sees_the_released_edit()
+
+        self.publish()
 
         self.assert_handed_over()
 

@@ -113,6 +113,11 @@ def give_credits(teacher):
 
 class ScoresBase(StudentFeedbackRoutesBase):
     feedback = FEEDBACK
+    #: On a published paper a hand edit waits for Publish (owner,
+    #: 2026-12-23). These tests are about the edit as the paper's grade: an
+    #: accepted edit is published, and Publish's answer is the reply.
+    #: students/tests_held_hand_edits.py turns this off.
+    publish_edits = True
 
     def setUp(self):
         super().setUp()
@@ -150,6 +155,9 @@ class ScoresBase(StudentFeedbackRoutesBase):
             patch("students.views.formatted_grade_async") as task,
             patch("students.services.student_summary_async") as summary,
             patch("students.views.notify_student_of_graded_submission") as notice,
+            patch(
+                "students.services.notify_student_of_graded_submission"
+            ) as notice_at_publish,
             self.captureOnCommitCallbacks(execute=True),
         ):
             task.delay.return_value.id = f"fake-{uuid.uuid4()}"
@@ -159,6 +167,19 @@ class ScoresBase(StudentFeedbackRoutesBase):
                 )
             else:
                 response = self.client.patch(self.url(), body, format="json")
+            if (
+                self.publish_edits
+                and response.status_code == 200
+                and self.row().pending_result is not None
+            ):
+                # The student is told at Publish, from the release.
+                notice = notice_at_publish
+                response = self.client.post(
+                    reverse(
+                        "student-submission-publish-grade",
+                        kwargs={"pk": self.submission.pk},
+                    )
+                )
         self.task, self.summary, self.notice = task, summary, notice
         return response
 
@@ -600,10 +621,12 @@ class TwoTeachersAtOnce(APITransactionTestCase):
         for thread in threads:
             thread.join(timeout=30)
         self.assertEqual(sorted(results), [200, 200])
-        row = self.row()
-        scores = [e["score_awarded"] for e in row.feedback["question_evaluations"]]
+        # The paper is published, so both edits went into the one held
+        # result, each under the row lock (owner, 2026-12-23).
+        held = self.row().pending_result
+        scores = [e["score_awarded"] for e in held["feedback"]["question_evaluations"]]
         self.assertEqual(scores, [9, 4, 4])
-        self.assertEqual(row.score, Decimal("17.00"))
+        self.assertEqual(Decimal(str(held["score"])), Decimal("17.00"))
 
 
 class WhatTheTeacherIsSent(ScoresBase):
@@ -769,7 +792,14 @@ class AuditOfAMove(ScoresBase):
         )
 
     def new_events(self):
-        return list(self.grade_changes().exclude(pk__in=self.seen))
+        """The grade's own change. On a published paper (owner, 2026-12-23)
+        the edit first waits (an ids-only event, left out here); its Publish
+        writes the change, with the questions, as the edit's save did."""
+        return [
+            event
+            for event in self.grade_changes().exclude(pk__in=self.seen)
+            if (event.metadata or {}).get("source") != "held_grade_edited"
+        ]
 
     def test_a_move_that_leaves_the_total_the_same_is_one_event(self):
         response = self.patch_grade({"question_scores": {"1": 7, "2": 3}})

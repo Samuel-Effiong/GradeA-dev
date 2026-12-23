@@ -53,9 +53,13 @@ class PendingRegradeFlagTests(HeldBase):
         self.publish_all()
         self.assertIs(self.flag(), False)
 
-    def test_a_hand_edit_turns_it_false(self):
+    def test_a_hand_edit_keeps_it_true_until_publish(self):
+        """Owner, 2026-12-23: a hand edit of a held re-grade edits it and it
+        stays held; Publish releases it."""
         self.regrade(3)
         self.hand_edit(4)
+        self.assertIs(self.flag(), True)
+        self.publish()
         self.assertIs(self.flag(), False)
 
     def test_a_never_published_grade_reads_false(self):

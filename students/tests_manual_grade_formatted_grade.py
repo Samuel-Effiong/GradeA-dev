@@ -59,7 +59,20 @@ class ManualGradeBase(AnswerDocumentBase):
         """The manual grade, with any task launch replaced and counted."""
         with patch("students.views.launch_processing_task") as launch:
             response = self.patch_grade(score)
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+            if self.released:
+                # On a published paper the edit waits for Publish (owner,
+                # 2026-12-23; students/tests_held_hand_edits.py): published here, and
+                # Publish's answer (the paper with the edit) returned.
+                response = self.client.post(
+                    reverse(
+                        "student-submission-publish-grade",
+                        kwargs={"pk": self.submission.pk},
+                    )
+                )
+                self.assertEqual(
+                    response.status_code, status.HTTP_200_OK, response.data
+                )
         launch.assert_not_called()
         return response
 
@@ -100,7 +113,12 @@ class TheStatementFollowsTheNewScore(ManualGradeBase):
         self.assertNotIn(OLD_STATEMENT, str(after["formatted_grade"]))
 
     def test_the_notice_is_still_sent_and_nothing_is_queued(self):
-        with patch("students.views.notify_student_of_graded_submission") as notice:
+        # The notice now goes at Publish (owner, 2026-12-23), from the
+        # release of the held edit, after its commit.
+        with (
+            patch("students.services.notify_student_of_graded_submission") as notice,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             self.override()
 
         notice.assert_called_once()

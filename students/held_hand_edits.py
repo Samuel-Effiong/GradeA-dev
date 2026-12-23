@@ -88,6 +88,34 @@ def numbers(row) -> tuple:
     )
 
 
+def question_changes(released, held) -> tuple[dict, dict]:
+    """(before, after) of the questions whose score differs between the
+    released row and the held one being released, keyed and written as
+    update-grade's audit writes them (owner 2026-12-02, Q4 = B): numbers
+    only. Publish of a held hand edit records them on its GRADE_CHANGE, the
+    save that changes the grade."""
+    from .question_scores import _key, _stored_score, number
+
+    def scores(feedback):
+        evaluations = (
+            feedback.get("question_evaluations") if isinstance(feedback, dict) else None
+        )
+        return {
+            _key(evaluation.get("question_number")): _stored_score(evaluation)
+            for evaluation in evaluations or []
+            if isinstance(evaluation, dict)
+        }
+
+    old, new = scores(released.feedback), scores(held.feedback)
+    before, after = {}, {}
+    for key, score in new.items():
+        if score is None or old.get(key) is None or old[key] == score:
+            continue
+        before[str(key)] = number(old[key])
+        after[str(key)] = number(score)
+    return before, after
+
+
 def emit(row, actor, source) -> None:
     """One GRADE_CHANGE, ids only, as discard_pending writes: the released
     grade did not change, the held one did."""
