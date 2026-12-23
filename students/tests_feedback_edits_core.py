@@ -13,6 +13,7 @@
 """
 
 import io
+import json
 import zipfile
 from unittest.mock import patch
 
@@ -22,7 +23,12 @@ from django.urls import reverse
 from rest_framework import status
 
 from audit.models import AuditEvent
-from students.data_export import Scope, build_export
+from students.data_export import (
+    EARLIER_GRADES_EXPORT_NAME,
+    EXPORT_NAMES,
+    Scope,
+    build_export,
+)
 from students.feedback_edits import (
     sections_of,
     shown_feedback,
@@ -158,8 +164,10 @@ class EditsBase(HeldBase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         return str(response.data)
 
-    def everything_the_student_receives(self):
-        """Every surface of PLAN §2, and the export."""
+    def everything_the_student_receives(self, earlier_grades=True):
+        """Every surface of PLAN §2, and the export. Without
+        `earlier_grades`, the export's earlier grades (Epic I-2, owner Q5 X:
+        replaced grades as the student was shown them) are left out."""
         pk = {"kwargs": {"pk": self.submission.pk}}
         bodies = [
             self.as_student("student-submission-detail", **pk),
@@ -169,7 +177,17 @@ class EditsBase(HeldBase):
         ]
         content, _ = build_export(self.student, Scope("all"))
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            bodies += [archive.read(name).decode() for name in archive.namelist()]
+            for name in archive.namelist():
+                text = archive.read(name).decode()
+                if (
+                    not earlier_grades
+                    and name == EXPORT_NAMES["students.StudentSubmission"]
+                ):
+                    rows = json.loads(text)
+                    for row in rows:
+                        row.pop(EARLIER_GRADES_EXPORT_NAME, None)
+                    text = json.dumps(rows)
+                bodies.append(text)
         return "\n".join(bodies)
 
     def hold_words(self, mark="HELD-AI"):
@@ -420,10 +438,16 @@ class ApprovalHandsOverTheHeldEdits(EditsBase):
             list(released.values_list("edited", flat=True)),
             ["edit of the held words"],
         )
-        body = self.everything_the_student_receives()
+        body = self.everything_the_student_receives(earlier_grades=False)
         self.assertIn("edit of the held words", body)
         self.assertNotIn("edit of the old words", body)
         self.assertNotIn("HELD-AI q1 feedback", body)
+        # Epic I-2 (owner Q5 X): the replaced grade the student was shown,
+        # its edit laid over, is in the export's earlier grades; the held
+        # words never reached the student and are not there either.
+        everything = self.everything_the_student_receives()
+        self.assertIn("edit of the old words", everything)
+        self.assertNotIn("HELD-AI q1 feedback", everything)
         self.assertTrue(
             AuditEvent.objects.filter(
                 action="FEEDBACK_EDITS_REPLACED",

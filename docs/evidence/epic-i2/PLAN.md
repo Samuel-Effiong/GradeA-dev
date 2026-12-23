@@ -836,9 +836,11 @@ unless you say otherwise".
   total changed since, it shows the old maximum (Fixer L2; frontend note).
 - Restore while a re-grade is held is refused (409
   `REGRADE_AWAITING_APPROVAL`, a new remediation variant) rather than
-  discarding the held one silently. Wording sent to the SM.
-- Discard with nothing held: new code `NO_HELD_REGRADE` (409). Wording sent
-  to the SM.
+  discarding the held one silently. Wording approved by the owner
+  2026-12-23: "Publish it or discard it, then restore the earlier grade."
+- Discard with nothing held: new code `NO_HELD_REGRADE` (409). Wording
+  approved by the owner 2026-12-23: "This submission has no re-grade waiting
+  for your approval."
 - Restored edits come back without who made them (that is not copied) and
   without their training labels (question number, criterion); the overlay's
   safety net still applies to them.
@@ -848,5 +850,7 @@ unless you say otherwise".
   lists from each module; a list it cannot read counts as a write in any
   module that names `StudentSubmission`, and a write that names a watched
   column counts everywhere. `record_bulk` calls are scanned by name.
-- The export's `earlier_grades` and its README line are behind
-  `EARLIER_GRADES_EXPORT_APPROVED` until the SM approves the wording.
+- The export's `earlier_grades` and its README line ("Earlier grades a
+  teacher replaced are listed under earlier_grades, as the student was shown
+  them.") were approved by the owner 2026-12-23;
+  `EARLIER_GRADES_EXPORT_APPROVED` is on.

@@ -204,13 +204,12 @@ KEPT_FILE_EXPORT_NAME_APPROVED = True
 
 #: Epic I-2 (owner Q5 X): the earlier grades a student was shown, each as
 #: they were shown (the teacher's edits laid over, through the same
-#: projections as the current grade). Off until the SM approves the name
-#: and the README line.
+#: projections as the current grade). The name and the README line were
+#: approved by the owner on 2026-12-23.
 # Epic I-2 (owner Q5 X, 2026-12-23): a submissions row's earlier grades the
-# student was shown, nested under this key. Kept out of EXPORT_NAMES (whose
-# wording is approved) until the SM approves it with the README line below.
+# student was shown, nested under this key (owner approved 2026-12-23).
 EARLIER_GRADES_EXPORT_NAME = "earlier_grades"
-EARLIER_GRADES_EXPORT_APPROVED = False
+EARLIER_GRADES_EXPORT_APPROVED = True
 EARLIER_GRADES_README_LINE = (
     "Earlier grades a teacher replaced are listed under earlier_grades, as"
     " the student was shown them.\n"

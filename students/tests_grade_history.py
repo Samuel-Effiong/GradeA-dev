@@ -575,6 +575,31 @@ class TheStudentsDataHoldsWhatTheyWereShown(HistoryBase):
         self.assertEqual([Decimal(str(g["score"])) for g in exported], [Decimal("7")])
         self.assertIn("What the student read.", str(exported[0]["formatted_grade"]))
 
+    def test_the_export_lists_them_and_says_so_in_the_readme(self):
+        import io
+        import json
+        import zipfile
+
+        from students.data_export import (
+            EARLIER_GRADES_README_LINE,
+            EXPORT_NAMES,
+            Scope,
+            build_export,
+        )
+
+        self.hand_edit(9)
+
+        content, _ = build_export(self.student, Scope("all"))
+
+        archive = zipfile.ZipFile(io.BytesIO(content))
+        readme = archive.read(EXPORT_NAMES["readme"]).decode()
+        self.assertIn(EARLIER_GRADES_README_LINE, readme)
+        rows = json.loads(archive.read(EXPORT_NAMES["students.StudentSubmission"]))
+        (row,) = [r for r in rows if r["id"] == str(self.submission.pk)]
+        self.assertEqual(
+            [Decimal(str(g["score"])) for g in row["earlier_grades"]], [Decimal("7")]
+        )
+
     def test_entries_are_deleted_with_the_paper(self):
         self.hand_edit(9)
         self.row().delete()
