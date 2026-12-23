@@ -202,11 +202,12 @@ def student_tag_averages(course, tagged, student_ids):
 def _named_lessons(school):
     """The school's published department lessons: the only lessons an
     admin's report names (answer 5A). A subquery."""
+    from departments.access import school_departments
     from lessons.models import Lesson, LessonOwnerType, LessonStatus
 
     return Lesson.objects.filter(
         owner_type=LessonOwnerType.DEPARTMENT,
-        department__school=school,
+        department_id__in=school_departments(school.pk).values("pk"),
         status=LessonStatus.PUBLISHED,
     ).values("pk")
 

@@ -76,6 +76,12 @@ def admin_school_id(user):
     return school.id if school is not None and school.is_active else None
 
 
+def school_departments(school_id):
+    """Every department of the school `school_id` (no access check: the
+    caller has already scoped the school)."""
+    return Department.objects.filter(school_id=school_id)
+
+
 def visible_departments(user):
     """The departments `user` may see: an admin's own school's, a live
     teacher's own memberships, nothing for anyone else."""
