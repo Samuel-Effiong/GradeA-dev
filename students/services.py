@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.db.models import Q, Value
+from django.db.models import NOT_PROVIDED, Q, Value
 from django.db.models.functions import Concat
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -41,7 +41,7 @@ from classrooms.tasks import student_summary_async
 from users.models import CustomUser, UserTypes
 from users.services import get_opted_in_school_admins
 
-from . import score_mismatch
+from . import grade_history, score_mismatch
 from .exceptions import (
     SUBMISSION_BUSY_FOR_STUDENT,
     SUBMISSION_CLOSED_FOR_STUDENT,
@@ -56,7 +56,12 @@ from .exceptions import (
     SubmissionLimitReachedError,
     SubmissionProcessingInProgressError,
 )
-from .feedback_edits import CAUSE_REGRADE, drop_feedback_edits, hand_over_held_edits
+from .feedback_edits import (
+    CAUSE_DISCARDED,
+    CAUSE_REGRADE,
+    drop_feedback_edits,
+    hand_over_held_edits,
+)
 from .feedback_projection import grading_result_for_formatter
 from .grading_gates import ensure_gradable
 from .grading_label import LABEL_FIELDS, UNLABELLED
@@ -65,7 +70,10 @@ from .models import (
     BackgroundTaskStatus,
     BackgroundTaskType,
     FeedbackWording,
+    GradeSource,
     GradingState,
+    HeldOutcome,
+    ReplacedBy,
     StudentSubmission,
 )
 from .reading_label import READING_LABEL_FIELDS, apply_reading_label
@@ -489,14 +497,32 @@ def holds_a_released_grade(row) -> bool:
     return bool(row.is_published) and row.graded_at is not None
 
 
+def _missing_held_value(field):
+    """A column a held result saved by older code does not name (Epic I-2,
+    Fixer finding 3): its database default, else None where the column
+    allows it, else its model default. An explicit None would defeat the
+    database default and break a NOT NULL column at the promotion's save."""
+    db_default = field.db_default
+    if db_default is not NOT_PROVIDED:
+        return getattr(db_default, "value", db_default)
+    if field.null:
+        return None
+    return field.get_default()
+
+
 def held_values(pending_result) -> dict:
-    """The held result as column values, each through its model field."""
-    return {
-        name: StudentSubmission._meta.get_field(name).to_python(
-            pending_result.get(name)
+    """The held result as column values, each through its model field. A
+    column the held result does not name reads as its default
+    (_missing_held_value)."""
+    values = {}
+    for name in HELD_RESULT_FIELDS:
+        field = StudentSubmission._meta.get_field(name)
+        values[name] = (
+            field.to_python(pending_result[name])
+            if name in pending_result
+            else _missing_held_value(field)
         )
-        for name in HELD_RESULT_FIELDS
-    }
+    return values
 
 
 def held_view(row):
@@ -525,8 +551,23 @@ def _hold_if_released(submission) -> bool:
     is left reading the released columns again. Decided here, at the save,
     because a publish can land while the AI call runs."""
     stored = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
+    actor = getattr(submission, "_history_actor", None)
     if not holds_a_released_grade(stored):
+        # Epic I-2: the result this grading replaces (none at a first
+        # grading) goes to the history first, under this lock.
+        grade_history.record_replaced(
+            stored, replaced_by=ReplacedBy.AI_GRADING, actor=actor
+        )
         return False
+    # Epic I-2: a newer held result replaces the held one, which today
+    # would be lost: it goes to the history first.
+    grade_history.record_replaced(
+        stored,
+        held=True,
+        replaced_by=ReplacedBy.AI_REGRADE_HELD,
+        held_outcome=HeldOutcome.REPLACED_WHILE_HELD,
+        actor=actor,
+    )
     payload = json.loads(
         json.dumps(
             {name: getattr(submission, name) for name in HELD_RESULT_FIELDS},
@@ -574,14 +615,62 @@ def promote_pending(submission_id, *, actor, notify=True):
     told by its release instead) and the AI summary is refreshed (Q3)."""
     with transaction.atomic():
         row = StudentSubmission.objects.select_for_update().get(pk=submission_id)
+        # Epic I-2: the released result this approval replaces, with its
+        # edits, before take_held_result changes the row in memory.
+        replaced = grade_history.snapshot(row)
         if not take_held_result(row):
             return None
+        grade_history.write(
+            replaced, replaced_by=ReplacedBy.AI_REGRADE_APPROVED, actor=actor
+        )
         # Epic E3 (owner Q6, Q7): the old released words go, and their
         # edits with them; the edits made on the held words come in.
         hand_over_held_edits(row)
-        row.save(update_fields=PROMOTION_FIELDS)
+        row.result_source = GradeSource.AI_REGRADE_APPROVED
+        row.save(update_fields=(*PROMOTION_FIELDS, "result_source"))
         tell = notify and row.is_published
         transaction.on_commit(lambda: _after_promotion(row, actor, tell))
+    return row
+
+
+def discard_pending(submission_id, *, actor):
+    """Keep the current result: throw away the held re-grade (Epic I-2,
+    PLAN §2.4, owner Q2). Returns the row, or None when nothing is held.
+
+    Under the row lock. The held result and its held edits go to the
+    history (held_outcome=discarded), then the hold is emptied. The released
+    result, its edits and what the student sees do not change. No AI call
+    and no credits."""
+    with transaction.atomic():
+        row = StudentSubmission.objects.select_for_update().get(pk=submission_id)
+        if row.pending_result is None:
+            return None
+        grade_history.record_replaced(
+            row,
+            held=True,
+            replaced_by=ReplacedBy.DISCARDED,
+            held_outcome=HeldOutcome.DISCARDED,
+            actor=actor,
+        )
+        drop_feedback_edits(row, FeedbackWording.HELD, cause=CAUSE_DISCARDED)
+        row.pending_result = None
+        row.pending_graded_at = None
+        row.save(update_fields=["pending_result", "pending_graded_at"])
+        # One GRADE_CHANGE, ids only: the released grade did not change, the
+        # held one was discarded (PLAN §2.4).
+        emit(
+            AuditAction.GRADE_CHANGE,
+            actor=actor,
+            target_type="StudentSubmission",
+            target_id=row.pk,
+            outcome=AuditOutcome.SUCCESS,
+            metadata={
+                "assignment_id": str(row.assignment_id),
+                "student_id": str(row.student_id),
+                "source": "held_regrade_discarded",
+            },
+            touches_student_record=True,
+        )
     return row
 
 
@@ -870,16 +959,17 @@ def grade_engine(
 
 
 def _populate_and_save_grade(
-    submission, grading, processing_task_id, run=None, on_saved=None
+    submission, grading, processing_task_id, run=None, on_saved=None, actor=None
 ):
     """
     Write an AI grading result onto the submission and persist it,
     together with the grade's label (BE-I-04): what produced this grade.
 
-    FIRST FORM OF THE GRADING RECORD. A later stage improves on it: a table
-    of grading runs, built beside re-grading or feedback editing and filled
-    from these fields. Until that table exists a re-grade overwrites the
-    label with the newer run's, as it overwrites the score.
+    THE GRADING RECORD (BE-I-04). Each grade that is later replaced is
+    copied whole, label included, into the grade history
+    (students.GradeHistoryEntry; Epic I-2, owner Q1 A, 2026-12-23): a
+    re-grade copies the result it replaces there first, under the row
+    lock, then overwrites the score and the label.
 
     The label is derived from `run` (ai_processor/grading_run.py): the
     run's one reading of the settings, and the models our code read from
@@ -1075,8 +1165,12 @@ def _populate_and_save_grade(
 
     with cancellable_final_save(processing_task_id), history.suppressed():
         # H-279: a re-grade of a released grade is held for the teacher.
+        # Epic I-2: who started the grading, for the history entry of the
+        # result it replaces. Not a field.
+        submission._history_actor = actor
         if not _hold_if_released(submission):
-            submission.save(update_fields=GRADING_RESULT_FIELDS)
+            submission.result_source = GradeSource.AI_GRADING
+            submission.save(update_fields=(*GRADING_RESULT_FIELDS, "result_source"))
             # Epic E3 (owner Q6): the new AI words replace the teacher's
             # edits of the old ones, in this same transaction.
             drop_feedback_edits(
@@ -1148,7 +1242,9 @@ def _run_grading_pipeline(user, submission, processing_task_id, on_saved=None):
             run=run,
         )
 
-        _populate_and_save_grade(submission, grading, processing_task_id, run, on_saved)
+        _populate_and_save_grade(
+            submission, grading, processing_task_id, run, on_saved, actor=user
+        )
 
     # H4: follow-up tasks (formatted grade + AI summary refresh) dispatch
     # only after the grade's save has actually COMMITTED - via on_commit,

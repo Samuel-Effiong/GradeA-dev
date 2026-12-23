@@ -15,6 +15,13 @@
 > facts are from 2026-09-26 and most have moved. Its version format with
 > "@" must not be used: audit metadata drops anything shaped like an email
 > address.
+>
+> **Changed 2026-12-23 (Epic I-2, owner Q1 A).** The table of grading runs
+> is not built. Each grade that is later replaced is copied whole, label
+> included, into the grade history (`students.GradeHistoryEntry`); the
+> current grade and its label stay on `StudentSubmission`. See
+> `docs/evidence/epic-i2/PLAN.md`.
+
 **Companion to:** [05_epics_b_to_i_roadmap.md](05_epics_b_to_i_roadmap.md) (§2.2 option (a), §3.8, §7),
 [01a_requirements_specification.md](01a_requirements_specification.md) (FR-I-04, FR-I-05, NFR-MDL-03, NFR-OBS-04, NFR-TST-01),
 [03a_data_model.md](03a_data_model.md) (§2.12 `SubmissionGrading`, §2.13, §4.4),

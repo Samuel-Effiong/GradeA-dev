@@ -88,13 +88,13 @@ from AutoGrader.uploads import (
 from billing.errors import InsufficientCreditsError
 from billing.job_ref import ai_job_schema, with_ai_job_id
 from classrooms.models import EnrollmentStatusType, teacher_course_access_q
-from classrooms.permissions import IsStudent, IsTeacher
+from classrooms.permissions import IsStudent, IsSuperAdmin, IsTeacher
 from tags.assignment_field import assignments_carrying_tags, tags_enabled
 from users.mixins import UserCacheMixin
 from users.models import CustomUser, UserTypes
 from users.permissions import HasCreditBalance
 
-from . import score_mismatch
+from . import grade_history, score_mismatch
 from .exceptions import (
     STUDENT_UPLOAD_NOT_PROCESSED,
     SubmissionAlreadyGradedError,
@@ -106,12 +106,16 @@ from .exceptions import (
 from .feedback_edit_views import FeedbackEditsMixin, RefreshFeedbackRequestSerializer
 from .feedback_edits import hand_over_held_edits, has_released_edits
 from .feedback_projection import grading_result_for_formatter, read_formatted_grade
+from .grade_history_views import GradeHistoryMixin
 from .grading_gates import ensure_gradable
 from .kept_uploads import DoorFile
 from .models import (
     BackgroundTaskType,
     BatchUploadSession,
     BatchUploadType,
+    GradeSource,
+    HeldOutcome,
+    ReplacedBy,
     StudentSubmission,
 )
 from .question_scores import QuestionScoreError, number
@@ -318,7 +322,11 @@ def _assignment_taught_by(assignment_id, teacher):
     ),
 )
 class StudentSubmissionViewSet(
-    FeedbackEditsMixin, UploadRequestCapMixin, UserCacheMixin, viewsets.ModelViewSet
+    FeedbackEditsMixin,
+    GradeHistoryMixin,
+    UploadRequestCapMixin,
+    UserCacheMixin,
+    viewsets.ModelViewSet,
 ):
     queryset = StudentSubmission.objects.all()
     # Owner Q5 A (2026-11-19): at most UPLOAD_REQUEST_MAX_MB a request,
@@ -570,6 +578,10 @@ class StudentSubmissionViewSet(
         ]:
             # These are teacher actions that consume AI credits
             permission_classes = [IsAuthenticated, IsTeacher, HasCreditBalance]
+        elif self.action == "grade_history":
+            # Epic I-2 (owner Q6 A): the course's teacher (get_object's
+            # course scope) and the super admin.
+            permission_classes = [IsAuthenticated, IsTeacher | IsSuperAdmin]
         else:
             # Everything else (e.g., destroy) is teacher-only. update_grade
             # too: a hand edit spends nothing, so it needs no credit balance
@@ -1258,6 +1270,11 @@ class StudentSubmissionViewSet(
             submission = StudentSubmission.objects.select_for_update().get(
                 pk=submission.pk
             )
+            # Epic I-2: copies of what this edit replaces, taken before the
+            # row changes in memory; written to the history only after the
+            # last refusal below, so a refused edit records nothing.
+            replaced = grade_history.snapshot(submission)
+            replaced_held = grade_history.snapshot(submission, held=True)
             held = take_held_result(submission)
             serializer = StudentSubmissionGradeUpdateSerializer(
                 submission, data=request.data, partial=True
@@ -1462,7 +1479,22 @@ class StudentSubmissionViewSet(
                 "review_tier",
                 "raw_input",
                 "formatted_grade",
+                "result_source",
             ]
+            # Epic I-2: the released result, and a held re-grade this edit
+            # approves and edits at once (today the unedited AI re-grade
+            # would be lost), go to the history. No refusal follows.
+            grade_history.write(
+                replaced, replaced_by=ReplacedBy.TEACHER_EDIT, actor=request.user
+            )
+            if held:
+                grade_history.write(
+                    replaced_held,
+                    replaced_by=ReplacedBy.TEACHER_EDIT,
+                    held_outcome=HeldOutcome.APPROVED,
+                    actor=request.user,
+                )
+            submission.result_source = GradeSource.TEACHER_EDIT
             if held:
                 # The released result's other columns (its grading time, label,
                 # review tier...) and the emptied hold.

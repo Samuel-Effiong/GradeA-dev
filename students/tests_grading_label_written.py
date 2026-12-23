@@ -336,9 +336,9 @@ class TheFoundersSentenceTest(SimpleTestCase):
         docstring = " ".join(
             (student_services._populate_and_save_grade.__doc__ or "").split()
         )
-        self.assertIn("first form of the grading record", docstring.lower())
-        self.assertIn("a later stage improves on it", docstring.lower())
-        self.assertIn("table of grading runs", docstring.lower())
+        self.assertIn("the grading record (be-i-04)", docstring.lower())
+        self.assertIn("copied whole, label included", docstring.lower())
+        self.assertIn("grade history", docstring.lower())
 
     def test_the_six_names_are_among_the_fields_the_grading_save_writes(self):
         self.assertTrue(

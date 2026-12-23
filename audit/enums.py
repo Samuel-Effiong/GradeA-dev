@@ -312,6 +312,9 @@ class ReasonCode(models.TextChoices):
         "REGRADE_AWAITING_APPROVAL",
         "Re-grade waiting for approval",
     )
+    # Epic I-2: discard-held-result with nothing held. Wording sent to the
+    # SM for approval (2026-12-23).
+    NO_HELD_REGRADE = "NO_HELD_REGRADE", "No re-grade waiting for approval"
     # Owner 4B (2026-12-03): update-grade's own refusals. Labels owner-approved (2026-12-03).
     GRADE_EDIT_INVALID = "GRADE_EDIT_INVALID", "Grade edit invalid"
     GRADE_EDIT_NEEDS_REGRADE = (

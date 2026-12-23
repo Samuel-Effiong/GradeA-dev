@@ -5,9 +5,9 @@ when it was made. `GradingConfig.read()` reads every setting that can change
 a grade ONCE; `version` turns that reading into one short code. If any of
 them changes, the code changes.
 
-FIRST FORM OF THE GRADING RECORD. A later stage improves on it: a table of
-grading runs, built beside re-grading or feedback editing and filled from
-these fields (see students/grading_label.py).
+THE GRADING RECORD (BE-I-04). Each grade that is later replaced is copied
+whole, label included, into the grade history (students.GradeHistoryEntry;
+Epic I-2, owner Q1 A, 2026-12-23; see students/grading_label.py).
 
 Read once per grading run. A run is several AI calls and can take minutes;
 a setting changed half-way must not label a grade with settings it was not

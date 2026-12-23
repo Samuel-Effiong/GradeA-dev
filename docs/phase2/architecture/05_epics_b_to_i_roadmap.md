@@ -459,6 +459,12 @@ only a version string is stored (X-1).
 > (I-2) or feedback editing (E3), whichever comes first, and the table is
 > then filled from those columns. §2.2
 > option (a), which pulled the expand step into Stage 1, no longer applies.
+>
+> **Changed 2026-12-23 (Epic I-2, owner Q1 A).** The table of grading runs
+> is not built. Each grade that is later replaced is copied whole, label
+> included, into the grade history (`students.GradeHistoryEntry`); the
+> current grade and its label stay on `StudentSubmission`. See
+> `docs/evidence/epic-i2/PLAN.md`.
 
 **Slicing.** **I-1** = BE-I-04 + `SubmissionGrading` expand step
 (Stage 1, §2.2 option (a)). **I-2** = strictness, regrade, migrating the four

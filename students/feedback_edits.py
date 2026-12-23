@@ -73,6 +73,10 @@ MAX_NUMBER_LENGTH = 20
 CAUSE_REGRADE = "regrade"
 CAUSE_REWRITTEN = "feedback_rewritten"
 CAUSE_APPROVED = "regrade_approved"
+#: Epic I-2: the teacher kept the current result and threw the held one away.
+CAUSE_DISCARDED = "regrade_discarded"
+#: Epic I-2: the teacher restored an earlier grade over these words.
+CAUSE_RESTORED = "earlier_grade_restored"
 
 
 def _text(value):
@@ -283,11 +287,29 @@ def overlay(feedback, formatted_grade, edits):
 # --- reading a submission -----------------------------------------------------
 
 
+def _copied_edits(entry):
+    """Epic I-2: the edits copied into a grade history entry (PLAN §2.8),
+    shaped as edits for the overlay. Its words are one set, so all of them
+    apply to it; the overlay's safety net still checks each original."""
+    from types import SimpleNamespace
+
+    return [
+        SimpleNamespace(
+            section=item["section"], original=item["original"], edited=item["edited"]
+        )
+        for item in entry.feedback_edits or []
+        if isinstance(item, dict) and {"section", "original", "edited"} <= set(item)
+    ]
+
+
 def released_edits(submission):
     """The edits a student is shown, from the prefetched rows when a list
-    loaded them (`prefetch_related("feedback_edits")`)."""
-    from .models import FeedbackWording
+    loaded them (`prefetch_related("feedback_edits")`). For a grade history
+    entry (Epic I-2): the edits copied into it, which were shown with it."""
+    from .models import FeedbackWording, GradeHistoryEntry
 
+    if isinstance(submission, GradeHistoryEntry):
+        return _copied_edits(submission)
     if getattr(submission, "pk", None) is None:
         return []
     return [
@@ -305,7 +327,8 @@ def _shown(submission, feedback):
 
 def shown_feedback(submission, feedback=None):
     """The grading result as shown: `feedback` (the column by default) with
-    the released edits laid over it. Every student surface passes this to
+    the released edits laid over it. `submission` may be a grade history
+    entry (Epic I-2): its own copied edits are laid over its words. Every student surface passes this to
     student_safe_feedback (AutoGrader/tests_student_feedback_guard.py)."""
     if feedback is None:
         feedback = submission.feedback

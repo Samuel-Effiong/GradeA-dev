@@ -206,6 +206,9 @@ LESSON_VARIANT = "lesson"
 REQUEST_TOO_LARGE_REMEDIATION = "Upload fewer files at a time, then try again."
 
 
+#: Epic I-2: what to do when a restore meets a held re-grade.
+RESTORE_HELD_NEXT = "Publish it or discard it, then restore the earlier grade."
+
 REASON_CODES: dict[ReasonCode, ReasonSpec] = {
     ReasonCode.MISSING_STUDENT_NAME: ReasonSpec(
         ErrorClass.USER,
@@ -718,6 +721,18 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         status.HTTP_409_CONFLICT,
         "This submission has a re-grade waiting for your approval.",
         "Publish it or change the grade, then refresh the feedback.",
+        retryable=False,
+        # Epic I-2: POST submissions/{id}/grade-history/{entry}/restore with
+        # a re-grade held. Sent to the SM for approval (2026-12-23).
+        alternative_remediations=(RESTORE_HELD_NEXT,),
+    ),
+    # Epic I-2: POST submissions/{id}/discard-held-result with nothing held.
+    # Sent to the SM for approval (2026-12-23). No remediation.
+    ReasonCode.NO_HELD_REGRADE: ReasonSpec(
+        ErrorClass.USER,
+        status.HTTP_409_CONFLICT,
+        "This submission has no re-grade waiting for your approval.",
+        "",
         retryable=False,
     ),
     # PATCH submissions/{id}/update-grade (owner 4B, 2026-12-03): each

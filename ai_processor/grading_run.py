@@ -45,9 +45,9 @@ above its retry loop, and passes it down as a keyword argument. It never
 travels inside the grading dictionary, which is saved whole as the
 submission's feedback and sent on to another AI call.
 
-FIRST FORM OF THE GRADING RECORD. A later stage improves on it: a table of
-grading runs, built beside re-grading or feedback editing and filled from
-these fields (students/grading_label.py).
+THE GRADING RECORD (BE-I-04). Each grade that is later replaced is copied
+whole, label included, into the grade history (students.GradeHistoryEntry;
+Epic I-2, owner Q1 A, 2026-12-23; students/grading_label.py).
 """
 
 from collections import Counter
