@@ -8,6 +8,7 @@ admin), restore an earlier grade (owner Q2 B), discard a held re-grade.
 """
 
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.admin.sites import AdminSite
@@ -15,6 +16,7 @@ from django.test import RequestFactory
 from django.urls import reverse
 from rest_framework import status
 
+from assignments.tasks import format_grade
 from audit.models import AuditEvent
 from classrooms.tests_final_grade_zero_score import make_user
 from students import services
@@ -30,6 +32,7 @@ from students.models import (
     ReplacedBy,
     StudentSubmission,
 )
+from students.tests_formatting_task_superseded import FORMATTER, the_formatters_reply
 from students.tests_h279_regrade_pending_approval import HeldBase
 from students.tests_manual_grade_formatted_grade import OLD_STATEMENT
 from users.models import UserTypes
@@ -78,8 +81,8 @@ class HistoryBase(HeldBase):
                 )
             )
 
-    def discard(self):
-        self.client.force_authenticate(self.teacher)
+    def discard(self, user=None):
+        self.client.force_authenticate(user or self.teacher)
         return self.client.post(
             reverse(
                 "student-submission-discard-held-result",
@@ -293,6 +296,92 @@ class AnAdminChangeIsKept(HistoryBase):
         self.assertEqual(entry.replaced_by, ReplacedBy.ADMIN_EDIT)
         self.assertEqual(self.row().result_source, GradeSource.ADMIN_EDIT)
 
+    def save_in_admin(self, row, changed):
+        admin = make_user("history-admin-2@example.com", UserTypes.SUPER_ADMIN)
+        request = RequestFactory().post("/")
+        request.user = admin
+        StudentSubmissionAdmin(StudentSubmission, AdminSite()).save_model(
+            request, row, form=SimpleNamespace(changed_data=changed), change=True
+        )
+
+    def test_only_the_changed_fields_are_written_over_the_locked_row(self):
+        form_copy = self.row()  # the admin form's object, read before the lock
+        StudentSubmission.objects.filter(pk=self.submission.pk).update(
+            ai_score=Decimal("6")
+        )
+        form_copy.score = Decimal("5")
+
+        self.save_in_admin(form_copy, ["score"])
+
+        row = self.row()
+        self.assertEqual(row.score, Decimal("5"))
+        self.assertEqual(row.ai_score, Decimal("6"))
+        (entry,) = entries(self.submission)
+        self.assertEqual(entry.ai_score, Decimal("6"))
+
+    def test_changing_the_held_result_drops_the_held_edits(self):
+        self.regrade(3)
+        FeedbackEdit.objects.create(
+            submission_id=self.submission.pk,
+            wording=FeedbackWording.HELD,
+            section="overall:performance_narrative",
+            original="old",
+            edited="new",
+            edited_by=self.teacher,
+        )
+        row = self.row()
+        row.pending_result = None
+        row.pending_graded_at = None
+
+        self.save_in_admin(row, ["pending_result", "pending_graded_at"])
+
+        self.assertIsNone(self.row().pending_result)
+        self.assertFalse(
+            FeedbackEdit.objects.filter(
+                submission_id=self.submission.pk, wording=FeedbackWording.HELD
+            ).exists()
+        )
+        (entry,) = entries(self.submission)
+        self.assertEqual(entry.held_outcome, HeldOutcome.REPLACED_WHILE_HELD)
+        self.assertEqual(entry.score, Decimal("3"))
+
+
+# ---------------------------------------------------------------------------
+# Races (Fixer L4)
+# ---------------------------------------------------------------------------
+
+
+class Races(UnreleasedBase):
+    def test_two_gradings_at_once_leave_one_entry_each(self):
+        # A second grading lands while the first one's AI call is out.
+        self.regrade_through_the_pipeline(5, meanwhile=lambda: self.regrade(3))
+
+        first, second = entries(self.submission)
+        self.assertEqual(first.score, Decimal("7"))
+        self.assertEqual(second.score, Decimal("3"))
+        self.assertEqual(
+            {first.replaced_by, second.replaced_by}, {ReplacedBy.AI_GRADING}
+        )
+        self.assertEqual(self.row().score, Decimal("5"))
+
+    def test_rewording_during_a_grading_copies_the_row_under_the_lock(self):
+        # format_grade read the 7 before its AI call; a grading to 3 lands
+        # meanwhile. The words it replaces are the row's as it is now.
+        def the_ai_call(*args, **kwargs):
+            self.regrade(3)
+            return the_formatters_reply()
+
+        with (
+            patch(FORMATTER, side_effect=the_ai_call),
+            patch.object(format_grade, "update_state"),
+        ):
+            format_grade(str(self.submission.pk), "a prompt")
+
+        scores = [entry.score for entry in entries(self.submission)]
+        self.assertEqual(scores[0], Decimal("7"))
+        self.assertNotIn(Decimal("7"), scores[1:])
+        self.assertEqual(self.row().score, Decimal("3"))
+
 
 # ---------------------------------------------------------------------------
 # The routes
@@ -403,13 +492,75 @@ class ReadingTheHistory(HistoryBase):
 
         self.assertEqual(self.read(admin).status_code, status.HTTP_200_OK)
 
-    def test_another_teacher_a_school_admin_and_the_student_cannot(self):
-        other = make_user("history-other-teacher@example.com", UserTypes.TEACHER)
-        school_admin = make_user("history-school@example.com", UserTypes.SCHOOL_ADMIN)
+    def test_a_bad_id_is_not_found(self):
+        admin = make_user("history-super-bad@example.com", UserTypes.SUPER_ADMIN)
+        admin.is_superuser = True
+        admin.save()
+        self.client.force_authenticate(admin)
+        good = self.history_url()
+        bad = good.replace(str(self.submission.pk), "not-a-uuid")
 
-        self.assertEqual(self.read(other).status_code, status.HTTP_404_NOT_FOUND)
-        self.assertEqual(self.read(school_admin).status_code, status.HTTP_403_FORBIDDEN)
-        self.assertEqual(self.read(self.student).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.get(bad).status_code, status.HTTP_404_NOT_FOUND)
+
+
+class OnlyTheCourseTeacherIsAnswered(HistoryBase):
+    """Fixer M1: anyone else gets 404 on all three routes, and nothing is
+    recorded about them (no denial, no grade change)."""
+
+    def setUp(self):
+        super().setUp()
+        self.hand_edit(9)
+        (self.earlier,) = entries(self.submission)
+
+    def test_another_teacher_a_school_admin_and_the_student_get_404(self):
+        callers = (
+            make_user("history-other-teacher@example.com", UserTypes.TEACHER),
+            make_user("history-school@example.com", UserTypes.SCHOOL_ADMIN),
+            self.student,
+        )
+        events = AuditEvent.objects.count()
+        for user in callers:
+            with self.subTest(user=user.user_type):
+                self.client.force_authenticate(user)
+                read = self.client.get(self.history_url())
+                self.assertEqual(read.status_code, status.HTTP_404_NOT_FOUND)
+                self.assertEqual(
+                    self.restore(self.earlier, user).status_code,
+                    status.HTTP_404_NOT_FOUND,
+                )
+                self.assertEqual(
+                    self.discard(user).status_code, status.HTTP_404_NOT_FOUND
+                )
+
+        # No denial and no grade change is recorded. A POST answered 404 is
+        # still the house's usual STATE_CHANGE row (route, status), as on
+        # every state-changing route; a GET records nothing.
+        recorded = AuditEvent.objects.order_by("occurred_at")[events:]
+        self.assertEqual(
+            sorted(
+                (event.action, event.metadata["route"], event.metadata["http_status"])
+                for event in recorded
+            ),
+            sorted(
+                [
+                    ("STATE_CHANGE", "student-submission-discard-held-result", 404),
+                    ("STATE_CHANGE", "student-submission-grade-history-restore", 404),
+                ]
+                * len(callers)
+            ),
+        )
+        self.assertEqual(self.row().score, Decimal("9"))
+        self.assertEqual(len(entries(self.submission)), 1)
+
+    def test_an_entry_id_that_is_not_a_uuid_is_404(self):
+        self.client.force_authenticate(self.teacher)
+        url = reverse(
+            "student-submission-grade-history-restore",
+            kwargs={"pk": self.submission.pk, "entry_id": self.earlier.pk},
+        ).replace(str(self.earlier.pk), "not-a-uuid")
+
+        self.assertEqual(self.client.post(url).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.row().score, Decimal("9"))
 
 
 class TheStudentsDataHoldsWhatTheyWereShown(HistoryBase):

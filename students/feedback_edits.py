@@ -77,6 +77,8 @@ CAUSE_APPROVED = "regrade_approved"
 CAUSE_DISCARDED = "regrade_discarded"
 #: Epic I-2: the teacher restored an earlier grade over these words.
 CAUSE_RESTORED = "earlier_grade_restored"
+#: Epic I-2: an admin changed the held result these words belong to.
+CAUSE_ADMIN_CHANGED_HELD = "held_result_changed_by_admin"
 
 
 def _text(value):

@@ -2,8 +2,10 @@ from django.contrib import admin
 from django.db import transaction
 
 from . import grade_history
+from .feedback_edits import CAUSE_ADMIN_CHANGED_HELD, drop_feedback_edits
 from .grading_label import LABEL_FIELDS
 from .models import (
+    FeedbackWording,
     GradeHistoryEntry,
     GradeSource,
     HeldOutcome,
@@ -36,13 +38,22 @@ class StudentSubmissionAdmin(admin.ModelAdmin):
         """Epic I-2 (PLAN §2.3, Fixer finding 5): an admin's change of a
         result, or of a held result, is recorded in the grade history like
         any other replacement, under the row lock. Making those fields
-        read-only instead would remove an ability, which needs the owner."""
+        read-only instead would remove an ability, which needs the owner.
+
+        Only the fields the admin changed are written, onto the row as it
+        is under the lock (Fixer L1): the form's object was read before
+        the lock, so a full save could put back what a grading wrote in
+        between. A change of the held result also drops the edits on the
+        held words, as a discard does."""
         if not change:
             return super().save_model(request, obj, form, change)
         with transaction.atomic():
             stored = StudentSubmission.objects.select_for_update().get(pk=obj.pk)
+            changed = _changed_fields(stored, obj, form)
+            if not changed:
+                return None
             if any(
-                getattr(stored, name) != getattr(obj, name)
+                name in changed
                 for name in grade_history.COPIED_FIELDS
                 if name not in LABEL_FIELDS
             ):
@@ -50,10 +61,8 @@ class StudentSubmissionAdmin(admin.ModelAdmin):
                     stored, replaced_by=ReplacedBy.ADMIN_EDIT, actor=request.user
                 )
                 obj.result_source = GradeSource.ADMIN_EDIT
-            if (
-                stored.pending_result is not None
-                and stored.pending_result != obj.pending_result
-            ):
+                changed.append("result_source")
+            if stored.pending_result is not None and "pending_result" in changed:
                 grade_history.record_replaced(
                     stored,
                     held=True,
@@ -61,9 +70,33 @@ class StudentSubmissionAdmin(admin.ModelAdmin):
                     held_outcome=HeldOutcome.REPLACED_WHILE_HELD,
                     actor=request.user,
                 )
-            # What ModelAdmin.save_model does, written out so the grade
-            # history guard sees this write (tests_grade_history_guard).
-            obj.save()
+                drop_feedback_edits(
+                    stored, FeedbackWording.HELD, cause=CAUSE_ADMIN_CHANGED_HELD
+                )
+            for name in changed:
+                setattr(stored, name, getattr(obj, name))
+            stored.save(update_fields=changed)
+            for field in StudentSubmission._meta.concrete_fields:
+                setattr(obj, field.attname, getattr(stored, field.attname))
+        return None
+
+
+def _changed_fields(stored, obj, form):
+    """The model fields (attnames) the admin changed: those of the form's
+    changed fields whose value differs from the locked row. Without a
+    form, every concrete field that differs."""
+    fields = {
+        field.name: field
+        for field in StudentSubmission._meta.concrete_fields
+        if not field.primary_key
+    }
+    names = list(form.changed_data) if form is not None else list(fields)
+    return [
+        fields[name].attname
+        for name in names
+        if name in fields
+        and getattr(stored, fields[name].attname) != getattr(obj, fields[name].attname)
+    ]
 
 
 @admin.register(GradeHistoryEntry)

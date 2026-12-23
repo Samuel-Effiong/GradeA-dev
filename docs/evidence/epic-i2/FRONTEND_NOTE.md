@@ -39,7 +39,7 @@ Who can call it:
 - the course's teacher;
 - the super admin.
 
-A student or a school admin gets 403. Another teacher gets 404.
+Anyone else (a student, a school admin, another teacher) gets 404.
 
 The response is paginated (`count`, `next`, `previous`, `results`), newest
 first. Each item is one earlier grade:
@@ -101,7 +101,13 @@ Refusals:
 - 409 `REGRADE_AWAITING_APPROVAL`: a re-grade is waiting. Publish it or
   discard it first.
 - 400 `SUBMISSION_NOT_GRADED`.
-- 404: the entry does not belong to this submission.
+- 404: the entry does not belong to this submission, the id is not a
+  valid id, or the caller is not the course's teacher.
+
+The restored grade keeps its own `max_points`, the maximum it was marked
+out of (shown on each history item). If the assignment's total has changed
+since, the restored grade still shows the old maximum; the page may want to
+show both before the teacher restores.
 
 No AI call and no credits.
 
@@ -118,7 +124,9 @@ What it does:
 
 It returns 200 with the submission.
 
-Refusal: 409 `NO_HELD_REGRADE` when nothing is waiting.
+Refusals:
+- 409 `NO_HELD_REGRADE` when nothing is waiting.
+- 404: the caller is not the course's teacher.
 
 No AI call and no credits.
 

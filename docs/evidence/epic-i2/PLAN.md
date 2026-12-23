@@ -821,12 +821,19 @@ unless you say otherwise".
 - The "decided unless you say otherwise" list stands.
 
 **Built as planned, with these notes:**
-- Read route refusals: a student or a school admin gets **403** (the route's
-  role check: course teacher or super admin), and another teacher gets
-  **404** (get_object's course scope). This matches the E3 feedback-edits
-  routes. The plan's "404 for students" is replaced by this.
+- Refusals (Fixer M1, after review): on all three routes anyone but the
+  course's teacher (and, for reading, the super admin) gets **404**, as the
+  plan said, and no denial is recorded. The first build answered 403 through
+  `IsTeacher | IsSuperAdmin`, whose denial recorded a student as attempting
+  an admin action.
 - A super admin's read is an `ADMIN_ACTION` event (the `IsSuperAdmin`
-  hook), as every super-admin route is.
+  hook, asked only once the user is a super admin), as every super-admin
+  route is.
+- Ids that are not UUIDs are 404, not 500 (Fixer M2).
+- The admin writes only the fields it changed, onto the locked row, and a
+  change of the held result drops the held words' edits (Fixer L1).
+- A restored grade keeps the entry's `max_points`; if the assignment's
+  total changed since, it shows the old maximum (Fixer L2; frontend note).
 - Restore while a re-grade is held is refused (409
   `REGRADE_AWAITING_APPROVAL`, a new remediation variant) rather than
   discarding the held one silently. Wording sent to the SM.

@@ -88,7 +88,7 @@ from AutoGrader.uploads import (
 from billing.errors import InsufficientCreditsError
 from billing.job_ref import ai_job_schema, with_ai_job_id
 from classrooms.models import EnrollmentStatusType, teacher_course_access_q
-from classrooms.permissions import IsStudent, IsSuperAdmin, IsTeacher
+from classrooms.permissions import IsStudent, IsTeacher
 from tags.assignment_field import assignments_carrying_tags, tags_enabled
 from users.mixins import UserCacheMixin
 from users.models import CustomUser, UserTypes
@@ -578,10 +578,15 @@ class StudentSubmissionViewSet(
         ]:
             # These are teacher actions that consume AI credits
             permission_classes = [IsAuthenticated, IsTeacher, HasCreditBalance]
-        elif self.action == "grade_history":
-            # Epic I-2 (owner Q6 A): the course's teacher (get_object's
-            # course scope) and the super admin.
-            permission_classes = [IsAuthenticated, IsTeacher | IsSuperAdmin]
+        elif self.action in [
+            "grade_history",
+            "restore_grade",
+            "discard_held_result",
+        ]:
+            # Epic I-2 (owner Q6 A; Fixer M1): the view decides - the
+            # course's teacher, and for reading the super admin; anyone
+            # else a 404 with no denial recorded (grade_history_views).
+            permission_classes = [IsAuthenticated]
         else:
             # Everything else (e.g., destroy) is teacher-only. update_grade
             # too: a hand edit spends nothing, so it needs no credit balance

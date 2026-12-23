@@ -16,6 +16,10 @@ Each write must be a recorder site (it copies what it replaces first) or a
 site that deliberately records nothing (it does not replace a result), with
 the reason written down below. A new one fails here until someone decides.
 Migrations are frozen code that runs once and records nothing (PLAN §2.1).
+
+Blind spots (Fixer L3): a full-row `save()` in a module that never names
+StudentSubmission, raw SQL, and a new write added inside a function already
+listed below (the listing is per function, not per write).
 """
 
 from __future__ import annotations

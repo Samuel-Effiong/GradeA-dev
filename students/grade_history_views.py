@@ -6,10 +6,14 @@
     POST /submissions/{id}/discard-held-result                keep the current grade
 
 Reading: the course's teacher (get_object's course scope, as for
-update-grade) and the super admin (owner Q6 A); a school admin and a student
-are refused. The label columns are never returned. Restoring and
-discarding: the course's teacher only. Neither calls an AI or spends a
-credit.
+update-grade) and the super admin (owner Q6 A). Restoring and discarding:
+the course's teacher only. Anyone else is answered 404, as for a paper
+outside their course, and no denial is recorded (Fixer M1: IsSuperAdmin
+would record a student as attempting an admin action). The label columns
+are never returned. Neither route calls an AI or spends a credit.
+
+Ids that are not UUIDs are 404 (Fixer M2): the entry id is matched as a
+UUID in the route, and the super admin's lookup treats a bad id as absent.
 
 Restore applies at once, like update-grade (owner Q2 B): the current grade
 and its edits go to the history first, then the entry's grade and its
@@ -21,6 +25,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -37,6 +42,7 @@ from AutoGrader.reason_codes import (
     CodedError,
     coded_response,
 )
+from classrooms.permissions import IsSuperAdmin
 from users.models import UserTypes
 
 from . import grade_history
@@ -109,14 +115,24 @@ def _is_super_admin(user) -> bool:
     )
 
 
-def _submission_for(view, request):
-    """The course's teacher: get_object (its course scope). The super
-    admin: any submission."""
-    if _is_super_admin(request.user):
+def _submission_for(view, request, *, super_admin=False):
+    """The paper, or None (a 404) for anyone who may not use the route.
+
+    The course's teacher: get_object (its course scope; outside it is a
+    404). The super admin, where `super_admin`: any submission, and
+    IsSuperAdmin is asked only once the user is one, so it records the
+    ADMIN_ACTION grant and never a denial. Anyone else: None, recording
+    nothing."""
+    user = request.user
+    if super_admin and _is_super_admin(user):
         try:
-            return StudentSubmission.objects.get(pk=view.kwargs["pk"])
-        except (StudentSubmission.DoesNotExist, ValueError, TypeError):
+            submission = StudentSubmission.objects.get(pk=view.kwargs["pk"])
+        except (StudentSubmission.DoesNotExist, ValidationError, ValueError, TypeError):
             return None
+        IsSuperAdmin().has_permission(request, view)
+        return submission
+    if getattr(user, "user_type", None) != UserTypes.TEACHER:
+        return None
     return view.get_object()
 
 
@@ -166,7 +182,7 @@ def restore_entry(request, submission, entry_id):
         row = StudentSubmission.objects.select_for_update().get(pk=submission.pk)
         try:
             entry = GradeHistoryEntry.objects.get(pk=entry_id, submission_id=row.pk)
-        except (GradeHistoryEntry.DoesNotExist, ValueError):
+        except (GradeHistoryEntry.DoesNotExist, ValidationError, ValueError):
             return None
         # A held re-grade is decided first (publish or discard), so nothing
         # is thrown away without the teacher choosing it.
@@ -251,8 +267,9 @@ class GradeHistoryMixin:
         ),
         responses={
             200: GradeHistoryEntrySerializer(many=True),
-            403: OpenApiResponse(description="Not the course's teacher"),
-            404: OpenApiResponse(description="Submission not found"),
+            404: OpenApiResponse(
+                description="Submission not found, or not the course's teacher"
+            ),
         },
     )
     @action(
@@ -263,7 +280,7 @@ class GradeHistoryMixin:
     )
     def grade_history(self, request, pk=None):
         view: Any = self  # the submissions viewset
-        submission = _submission_for(view, request)
+        submission = _submission_for(view, request, super_admin=True)
         if submission is None:
             return json_404(request)
         entries = GradeHistoryEntry.objects.filter(
@@ -289,21 +306,29 @@ class GradeHistoryMixin:
         responses={
             200: OpenApiResponse(description="The submission, as update-grade"),
             400: OpenApiResponse(description="SUBMISSION_NOT_GRADED"),
-            404: OpenApiResponse(description="Submission or entry not found"),
+            404: OpenApiResponse(
+                description="Submission or entry not found, or not the "
+                "course's teacher"
+            ),
             409: OpenApiResponse(description="REGRADE_AWAITING_APPROVAL"),
         },
     )
     @action(
         detail=True,
         methods=["POST"],
-        url_path=r"grade-history/(?P<entry_id>[^/.]+)/restore",
+        url_path=(
+            r"grade-history/(?P<entry_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-"
+            r"[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/restore"
+        ),
         url_name="grade-history-restore",
     )
     def restore_grade(self, request, pk=None, entry_id=None):
         from .serializers import StudentSubmissionDetailSerializer
 
         view: Any = self  # the submissions viewset
-        submission = view.get_object()
+        submission = _submission_for(view, request)
+        if submission is None:
+            return json_404(request)
 
         def handler():
             row = restore_entry(request, submission, entry_id)
@@ -328,7 +353,9 @@ class GradeHistoryMixin:
         request=None,
         responses={
             200: OpenApiResponse(description="The submission, as update-grade"),
-            404: OpenApiResponse(description="Submission not found"),
+            404: OpenApiResponse(
+                description="Submission not found, or not the course's teacher"
+            ),
             409: OpenApiResponse(description="NO_HELD_REGRADE"),
         },
     )
@@ -342,7 +369,9 @@ class GradeHistoryMixin:
         from .serializers import StudentSubmissionDetailSerializer
 
         view: Any = self  # the submissions viewset
-        submission = view.get_object()
+        submission = _submission_for(view, request)
+        if submission is None:
+            return json_404(request)
 
         def handler():
             row = discard_held(request, submission)
