@@ -41,7 +41,7 @@ from classrooms.tasks import student_summary_async
 from users.models import CustomUser, UserTypes
 from users.services import get_opted_in_school_admins
 
-from . import grade_history, score_mismatch
+from . import grade_history, held_hand_edits, score_mismatch
 from .exceptions import (
     SUBMISSION_BUSY_FOR_STUDENT,
     SUBMISSION_CLOSED_FOR_STUDENT,
@@ -618,18 +618,36 @@ def promote_pending(submission_id, *, actor, notify=True):
         # Epic I-2: the released result this approval replaces, with its
         # edits, before take_held_result changes the row in memory.
         replaced = grade_history.snapshot(row)
+        # Owner, 2026-12-23 (SM Q1): a held hand edit is released as the
+        # teacher's edit, and refreshes no AI summary (owner, 2026-12-02).
+        by_hand = held_hand_edits.by_hand(row.pending_result)
         if not take_held_result(row):
             return None
         grade_history.write(
-            replaced, replaced_by=ReplacedBy.AI_REGRADE_APPROVED, actor=actor
+            replaced,
+            replaced_by=(
+                ReplacedBy.TEACHER_EDIT if by_hand else ReplacedBy.AI_REGRADE_APPROVED
+            ),
+            actor=actor,
         )
         # Epic E3 (owner Q6, Q7): the old released words go, and their
         # edits with them; the edits made on the held words come in.
         hand_over_held_edits(row)
-        row.result_source = GradeSource.AI_REGRADE_APPROVED
-        row.save(update_fields=(*PROMOTION_FIELDS, "result_source"))
+        fields = (*PROMOTION_FIELDS, "result_source")
+        if by_hand:
+            row.result_source = GradeSource.TEACHER_EDIT
+            # As a hand edit always has: a formatting task queued for the
+            # result before this release no longer writes.
+            row.was_regraded = True
+            row.regraded_at = timezone.now()
+            fields = (*fields, "was_regraded", "regraded_at")
+        else:
+            row.result_source = GradeSource.AI_REGRADE_APPROVED
+        row.save(update_fields=fields)
         tell = notify and row.is_published
-        transaction.on_commit(lambda: _after_promotion(row, actor, tell))
+        transaction.on_commit(
+            lambda: _after_promotion(row, actor, tell, summary=not by_hand)
+        )
     return row
 
 
@@ -684,7 +702,7 @@ def promote_all_pending(queryset, *, actor):
     )
 
 
-def _after_promotion(row, actor, tell):
+def _after_promotion(row, actor, tell, summary=True):
     if tell:
         try:
             notify_student_of_graded_submission(row, is_update=True)
@@ -693,7 +711,8 @@ def _after_promotion(row, actor, tell):
                 "Failed to notify student of a released re-grade",
                 extra={"submission_id": str(row.id)},
             )
-    refresh_student_summary(row, actor)
+    if summary:
+        refresh_student_summary(row, actor)
 
 
 def refresh_student_summary(row, actor):

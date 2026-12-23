@@ -40,6 +40,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import uuid
 from collections import Counter
 
 from .feedback_projection import read_formatted_grade
@@ -409,3 +410,24 @@ def hand_over_held_edits(submission) -> None:
     FeedbackEdit.objects.filter(
         submission_id=submission.pk, wording=FeedbackWording.HELD
     ).update(wording=FeedbackWording.RELEASED)
+
+
+def copy_released_edits_to_held(submission) -> int:
+    """A hand grade edit of a published paper waits for Publish (owner,
+    2026-12-23): its held result keeps the released words, so the edits on
+    them are copied onto it. At Publish, hand_over_held_edits makes the
+    copies the paper's, so the teacher's edits survive (owner ruling 8).
+    Called inside update_grade's transaction. Returns how many."""
+    from .models import FeedbackEdit, FeedbackWording
+
+    copies = []
+    for edit in FeedbackEdit.objects.filter(
+        submission_id=submission.pk, wording=FeedbackWording.RELEASED
+    ):
+        # Every column as it is (its provenance too), as a new row.
+        edit.pk = uuid.uuid4()
+        edit._state.adding = True
+        edit.wording = FeedbackWording.HELD
+        copies.append(edit)
+    FeedbackEdit.objects.bulk_create(copies)
+    return len(copies)

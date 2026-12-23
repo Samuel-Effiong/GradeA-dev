@@ -148,7 +148,7 @@ class APublishedPapersEditWaits(ScoresBase):
         )
         previous = {
             str(e["question_number"]): e["score_awarded"]
-            for e in response.data["feedback"]["question_evaluations"]
+            for e in response.data["question_breakdown"]
         }
         self.assertEqual(previous["3"], 3)
 
@@ -242,7 +242,7 @@ class PublishReleasesAHeldHandEdit(HeldBase):
         row = self.row()
         self.assertEqual(row.score, Decimal("7"))
         self.assertEqual(Decimal(str(row.pending_result["score"])), Decimal("4"))
-        self.assertEqual(self.subjects(), [f"Assignment graded: {TITLE}"])
+        self.assertEqual(self.subjects(), [])
         self.assert_final_grade("70.00")
 
     def assert_released_four(self):
@@ -251,10 +251,7 @@ class PublishReleasesAHeldHandEdit(HeldBase):
         self.assertIsNone(row.pending_result)
         self.assertEqual(row.result_source, GradeSource.TEACHER_EDIT)
         self.assertTrue(row.was_regraded)
-        self.assertEqual(
-            self.subjects(),
-            [f"Assignment graded: {TITLE}", f"Updated grade: {TITLE}"],
-        )
+        self.assertEqual(self.subjects(), [f"Updated grade: {TITLE}"])
         self.summary.delay.assert_not_called()
         entry = GradeHistoryEntry.objects.get()
         self.assertEqual(entry.replaced_by, ReplacedBy.TEACHER_EDIT)
@@ -308,7 +305,7 @@ class AHandEditOfAHeldAIRegrade(HeldBase):
         self.assertEqual(held["feedback"]["h279_mark"], HELD_MARK)
         self.assertEqual(held["result_source"], GradeSource.TEACHER_EDIT)
         self.assertIs(held["on_ai_regrade"], True)
-        self.assertEqual(self.subjects(), [f"Assignment graded: {TITLE}"])
+        self.assertEqual(self.subjects(), [])
 
     def test_the_ai_regrade_goes_to_the_history(self):
         self.hand_edit(4)

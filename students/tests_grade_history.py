@@ -50,6 +50,13 @@ class HistoryBase(HeldBase):
     """A paper graded 7 by the AI and worded (released unless `released`
     is False). Its student opted in to grade emails."""
 
+    def hand_edit(self, score):
+        """A hand edit, then Publish: on a published paper the edit waits
+        for Publish (owner, 2026-12-23; students/tests_held_hand_edits.py)."""
+        response = super().hand_edit(score)
+        self.publish()
+        return response
+
     def edit_released_words(self, text="Edited by the teacher."):
         """An E3 edit on the released words' overall narrative."""
         from students.feedback_edits import sections_of, words_of
@@ -191,15 +198,17 @@ class AHeldReGradeIsKept(HistoryBase):
         self.assertEqual(row.result_source, GradeSource.AI_REGRADE_APPROVED)
 
     def test_a_hand_edit_of_a_held_row_keeps_both_results(self):
+        """Owner, 2026-12-23: the edit changes the held re-grade (which goes
+        in, replaced while held); its Publish replaces the released one."""
         self.regrade(3)
         self.hand_edit(9)
 
-        released, held = entries(self.submission)
+        held, released = entries(self.submission)
         self.assertEqual(released.score, Decimal("7"))
         self.assertEqual(released.replaced_by, ReplacedBy.TEACHER_EDIT)
         self.assertIsNone(released.held_outcome)
         self.assertEqual(held.score, Decimal("3"))
-        self.assertEqual(held.held_outcome, HeldOutcome.APPROVED)
+        self.assertEqual(held.held_outcome, HeldOutcome.REPLACED_WHILE_HELD)
         self.assertEqual(held.replaced_by, ReplacedBy.TEACHER_EDIT)
         self.assertEqual(self.row().result_source, GradeSource.TEACHER_EDIT)
 
@@ -568,7 +577,7 @@ class TheStudentsDataHoldsWhatTheyWereShown(HistoryBase):
         self.edit_released_words("What the student read.")
         self.regrade(3)
         self.regrade(4, mark="second")  # the held 3 goes in, never shown
-        self.hand_edit(9)  # the released 7 and the approved held 4 go in
+        self.hand_edit(9)  # the held 4 (never shown) and the released 7 go in
 
         exported = earlier_grades(self.row())
 

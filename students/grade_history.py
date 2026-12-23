@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from . import held_hand_edits
 from .grading_label import LABEL_FIELDS
 
 #: The result columns copied, by the same name, from the row (or from the
@@ -96,14 +97,16 @@ def snapshot(row, *, held=False):
             return None
         view = held_view(row)
         values = {name: getattr(view, name) for name in COPIED_FIELDS}
-        # The held result is the AI's own: no hand edit is part of it.
-        values["was_regraded"] = False
-        values["regraded_at"] = None
+        # A held hand edit (owner, 2026-12-23) is the teacher's; any other
+        # held result is the AI's own, with no hand edit in it.
+        by_hand = held_hand_edits.by_hand(row.pending_result)
+        values["was_regraded"] = by_hand
+        values["regraded_at"] = row.regraded_at if by_hand else None
         values["graded_at"] = row.pending_graded_at or values["graded_at"]
         return Snapshot(
             submission_id=row.pk,
             values=values,
-            source=GradeSource.AI_GRADING,
+            source=GradeSource.TEACHER_EDIT if by_hand else GradeSource.AI_GRADING,
             was_released=False,
             edits=_edits(row.pk, FeedbackWording.HELD),
         )
