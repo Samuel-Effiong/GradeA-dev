@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
@@ -44,8 +44,7 @@ from classrooms.models import (
     reachable_courses,
 )
 from classrooms.permissions import IsTeacher
-from students.excused_flag import excused_since
-from students.models import StudentSubmission
+from students.excused_flag import enrolled_students
 from users.models import UserTypes
 
 W12_TEMPLATE_NAME_TAKEN = 'You already have a template called "{name}".'
@@ -284,23 +283,8 @@ class ExcusedWorkView(DarkUntilCategories, APIView):
     @docs.excused_list
     def get(self, request, pk):
         """Every student enrolled (not withdrawn) in the assignment's course,
-        by name then id. Two subqueries on one query per page: no query per
-        student (owner, 2026-12-23)."""
-        assignment = self._assignment(request, pk)
-        rows = (
-            StudentCourse.objects.active()
-            .filter(course_id=assignment.course_id)
-            .select_related("student")
-            .annotate(
-                submission_id=Subquery(
-                    StudentSubmission.objects.filter(
-                        student_id=OuterRef("student_id"), assignment_id=assignment.pk
-                    ).values("id")[:1]
-                ),
-                excused_since=excused_since(assignment.pk),
-            )
-            .order_by("student__first_name", "student__last_name", "student_id")
-        )
+        by name then id (owner, 2026-12-23)."""
+        rows = enrolled_students(self._assignment(request, pk))
         paginator = StandardPageNumberPagination()
         page = paginator.paginate_queryset(rows, request, view=self)
         return paginator.get_paginated_response(

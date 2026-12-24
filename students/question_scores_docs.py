@@ -342,6 +342,8 @@ REPLY_EXAMPLE = {
         "flagged_for_review": False,
         "pending_result": None,
         "pending_graded_at": None,
+        "excused": False,
+        "excused_at": None,
         "question_breakdown": [
             {
                 "question_number": 1,

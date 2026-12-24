@@ -141,12 +141,20 @@ class ExcusedFieldsMixin(serializers.Serializer):
     excused = serializers.SerializerMethodField(help_text=EXCUSED_HELP)
     excused_at = serializers.SerializerMethodField(help_text=EXCUSED_AT_HELP)
 
+    def _excused_at(self, obj):
+        # A student's reply drops both keys: never spend a query on them.
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if getattr(user, "user_type", None) == "STUDENT":
+            return None
+        return excused_at_of(obj)
+
     def get_excused(self, obj) -> bool:
-        return excused_at_of(obj) is not None
+        return self._excused_at(obj) is not None
 
     @extend_schema_field(OpenApiTypes.DATETIME)
     def get_excused_at(self, obj):
-        value = excused_at_of(obj)
+        value = self._excused_at(obj)
         return (
             None
             if value is None

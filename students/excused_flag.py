@@ -7,7 +7,7 @@ per row. Students are never sent it.
 
 from django.db.models import OuterRef, Subquery
 
-from .models import ExcusedWork
+from .models import ExcusedWork, StudentSubmission
 
 #: The keys added to a teacher's submission rows.
 EXCUSED_FIELDS = ("excused", "excused_at")
@@ -55,3 +55,26 @@ def excused_at_of(submission):
             .first(),
         )
     return getattr(submission, ANNOTATION)
+
+
+def enrolled_students(assignment):
+    """GET assignments/{id}/excused: every student enrolled (not withdrawn)
+    in the assignment's course, by first name, last name, then id; each
+    annotated with their submission's id and when they were excused (both
+    NULL when none). Two subqueries on one query: no query per student."""
+    from classrooms.models import StudentCourse
+
+    return (
+        StudentCourse.objects.active()
+        .filter(course_id=assignment.course_id)
+        .select_related("student")
+        .annotate(
+            submission_id=Subquery(
+                StudentSubmission.objects.filter(
+                    student_id=OuterRef("student_id"), assignment_id=assignment.pk
+                ).values("id")[:1]
+            ),
+            **{ANNOTATION: excused_since(assignment.pk)},
+        )
+        .order_by("student__first_name", "student__last_name", "student_id")
+    )
