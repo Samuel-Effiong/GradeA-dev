@@ -115,6 +115,8 @@ TEACHER_KEYS = (
     _TEACHER_BASE[: _TEACHER_BASE.index("question_breakdown") + 1]
     + ["manual_override", "feedback_out_of_date", "feedback_edited"]
     + _TEACHER_BASE[_TEACHER_BASE.index("question_breakdown") + 1 :]
+    # Excused flag (owner, 2026-12-23): teacher only, last.
+    + ["excused", "excused_at"]
 )
 
 #: What a student is sent in place of every staff field, whatever the row

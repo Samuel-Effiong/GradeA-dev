@@ -110,6 +110,8 @@ PINNED_READ_ROUTES = (
             "api-root",
             "assignment-detail",
             "assignment-download-pdf",
+            # Excused flag (owner, 2026-12-23): GET lists who is excused.
+            "assignment-excused",
             "assignment-generation-session-detail",
             "assignment-generation-session-list",
             "assignment-list",

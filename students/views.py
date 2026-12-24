@@ -104,6 +104,7 @@ from .exceptions import (
     SubmissionLimitReachedError,
     SubmissionProcessingInProgressError,
 )
+from .excused_flag import with_excused
 from .feedback_edit_views import FeedbackEditsMixin, RefreshFeedbackRequestSerializer
 from .feedback_edits import (
     CAUSE_DISCARDED,
@@ -542,6 +543,10 @@ class StudentSubmissionViewSet(
             # at the maximum (H-16). All three FKs are non-null, so these
             # are inner joins and cannot widen the tenant filter above.
             queryset = queryset.select_related("student", "assignment__course")
+        if user.user_type == UserTypes.TEACHER and self.action in ("list", "retrieve"):
+            # Excused flag (owner, 2026-12-23): one subquery on the same
+            # query, so the teacher's rows carry it with no query per row.
+            queryset = with_excused(queryset)
         return queryset
 
     def get_serializer_class(self):
