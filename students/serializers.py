@@ -14,6 +14,7 @@ from classrooms.models import enrollment_list_key, grade_basis_enrollments
 from dashboard.risk import RiskInputs, StudentRiskEvaluator
 from users.models import CustomUser
 
+from .excused_flag import EXCUSED_AT_HELP, EXCUSED_FIELDS, EXCUSED_HELP, excused_at_of
 from .feedback_edits import has_released_edits, shown_feedback, shown_formatted_grade
 from .feedback_projection import (
     flagged_for_review,
@@ -131,6 +132,26 @@ class SubmissionFlagsMixin(serializers.Serializer):
             user = getattr(request, "user", None)
             return bool(user) and getattr(user, "user_type", None) != "STUDENT"
         return False
+
+
+class ExcusedFieldsMixin(serializers.Serializer):
+    """Excused flag (owner, 2026-12-23): on the teacher's rows only. A
+    serializer that students also receive drops both keys for them."""
+
+    excused = serializers.SerializerMethodField(help_text=EXCUSED_HELP)
+    excused_at = serializers.SerializerMethodField(help_text=EXCUSED_AT_HELP)
+
+    def get_excused(self, obj) -> bool:
+        return excused_at_of(obj) is not None
+
+    @extend_schema_field(OpenApiTypes.DATETIME)
+    def get_excused_at(self, obj):
+        value = excused_at_of(obj)
+        return (
+            None
+            if value is None
+            else serializers.DateTimeField().to_representation(value)
+        )
 
 
 class StudentSerializer(serializers.ModelSerializer):
@@ -298,7 +319,7 @@ def max_points_shown(submission, request):
 
 
 class StudentSubmissionListSerializer(
-    SubmissionFlagsMixin, serializers.ModelSerializer
+    ExcusedFieldsMixin, SubmissionFlagsMixin, serializers.ModelSerializer
 ):
     # H-141: teachers and students both receive this one. It needs the
     # request in its context: the methods named here change the answer
@@ -344,6 +365,8 @@ class StudentSubmissionListSerializer(
             "is_grading_scheduled",
             "upload_mismatch",
             "flagged_for_review",
+            "excused",
+            "excused_at",
         ]
 
         read_only_fields = [
@@ -392,6 +415,8 @@ class StudentSubmissionListSerializer(
         data = super().to_representation(instance)
         request = self.context.get("request")
         if request and request.user.user_type == "STUDENT":
+            for key in EXCUSED_FIELDS:
+                data.pop(key, None)
             data.update(self.STUDENT_REVIEW_FIELD_VALUES)
             data.update(self.STUDENT_SCHEDULE_FIELD_VALUES)
             # H-133: DONE once the grade is released; until then IDLE, what
@@ -435,7 +460,7 @@ class StudentSubmissionListSerializer(
 
 
 class StudentSubmissionDetailSerializer(
-    SubmissionFlagsMixin, serializers.ModelSerializer
+    ExcusedFieldsMixin, SubmissionFlagsMixin, serializers.ModelSerializer
 ):
     # H-141: the teacher's page of a submission. Its student branches are
     # from before the student had a serializer of their own; no student
@@ -505,6 +530,8 @@ class StudentSubmissionDetailSerializer(
             # H-279: a re-grade held for the teacher (staff only).
             "pending_result",
             "pending_graded_at",
+            "excused",
+            "excused_at",
         ]
 
         read_only_fields = [

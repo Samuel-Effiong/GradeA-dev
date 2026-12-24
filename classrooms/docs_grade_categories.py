@@ -248,6 +248,56 @@ patch_policy = extend_schema(
     request=POLICY_BODY,
     responses={200: POLICY, **_course_errors((400, BAD))},
 )
+EXCUSED_LIST_ROW = inline_serializer(
+    "ExcusedListRow",
+    {
+        "student_id": serializers.UUIDField(),
+        "student_name": serializers.CharField(),
+        "has_submission": serializers.BooleanField(
+            help_text="Whether the student handed this assignment in."
+        ),
+        "submission_id": serializers.UUIDField(
+            allow_null=True, help_text="The student's submission; null when none."
+        ),
+        "excused": serializers.BooleanField(
+            help_text="Whether the student is excused from this assignment."
+        ),
+        "excused_at": serializers.DateTimeField(
+            allow_null=True,
+            help_text="When the excuse was made; null when not excused.",
+        ),
+    },
+)
+EXCUSED_LIST_REPLY = inline_serializer(
+    "ExcusedListPage",
+    {
+        "count": serializers.IntegerField(),
+        "next": serializers.URLField(allow_null=True),
+        "previous": serializers.URLField(allow_null=True),
+        "results": many(EXCUSED_LIST_ROW),
+    },
+)
+
+excused_list = extend_schema(
+    tags=[ASSIGNMENTS_TAG],
+    operation_id="assignments_excused_list",
+    summary="List the course's students and whether each is excused",
+    description=f"Every student enrolled in the assignment's course (withdrawn "
+    f"students left out), whether or not they handed the work in, ordered by "
+    f"first name, last name, then id. Shows whether to offer to excuse a student "
+    f"or to take the excuse back. Paginated (`page`, `page_size`, at most 100). "
+    f"{COURSE_WHO} {FLAG_OFF}",
+    parameters=[
+        OpenApiParameter("page", OpenApiTypes.INT, OpenApiParameter.QUERY),
+        OpenApiParameter(
+            "page_size",
+            OpenApiTypes.INT,
+            OpenApiParameter.QUERY,
+            description="At most 100.",
+        ),
+    ],
+    responses={200: EXCUSED_LIST_REPLY, **_course_errors()},
+)
 excuse = extend_schema(
     tags=[ASSIGNMENTS_TAG],
     operation_id="assignments_excused_create",

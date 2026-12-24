@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
@@ -33,6 +33,7 @@ from assignments.models import Assignment
 from audit.emitter import emit
 from audit.enums import AuditAction, AuditOutcome
 from AutoGrader.handlers import json_404
+from AutoGrader.pagination import StandardPageNumberPagination
 from classrooms import docs_grade_categories as docs
 from classrooms import grade_categories, grade_service
 from classrooms.models import (
@@ -43,6 +44,8 @@ from classrooms.models import (
     reachable_courses,
 )
 from classrooms.permissions import IsTeacher
+from students.excused_flag import excused_since
+from students.models import StudentSubmission
 from users.models import UserTypes
 
 W12_TEMPLATE_NAME_TAKEN = 'You already have a template called "{name}".'
@@ -239,22 +242,73 @@ class ExcuseSerializer(serializers.Serializer):
     student = serializers.UUIDField()
 
 
+class EnrolledStudentSerializer(serializers.Serializer):
+    """One enrolled student of the assignment's course, handed in or not."""
+
+    student_id = serializers.UUIDField(source="student.pk")
+    student_name = serializers.SerializerMethodField()
+    has_submission = serializers.SerializerMethodField()
+    submission_id = serializers.UUIDField(allow_null=True)
+    excused = serializers.SerializerMethodField()
+    excused_at = serializers.DateTimeField(source="excused_since", allow_null=True)
+
+    def get_student_name(self, row) -> str:
+        # The submissions list's own `student_name`.
+        return f"{row.student.first_name} {row.student.last_name}"
+
+    def get_has_submission(self, row) -> bool:
+        return row.submission_id is not None
+
+    def get_excused(self, row) -> bool:
+        return row.excused_since is not None
+
+
 @extend_schema(tags=["Assignments"])
 class ExcusedWorkView(DarkUntilCategories, APIView):
-    """POST / DELETE assignments/{id}/excused (student in the body, or
-    ?student= on DELETE): excuse a student from the assignment, or take the
-    excuse back (FR-E-08). The student's grade is recomputed."""
+    """GET / POST / DELETE assignments/{id}/excused (student in the body, or
+    ?student= on DELETE): list the course's students with whether each is
+    excused, excuse a student from the assignment, or take the excuse back
+    (FR-E-08). The student's grade is recomputed."""
 
     permission_classes = (IsAuthenticated, IsTeacher)
-    http_method_names = ["post", "delete", "options"]
+    http_method_names = ["get", "post", "delete", "options"]
 
-    def _target(self, request, pk, data):
-        assignment = get_object_or_404(
+    def _assignment(self, request, pk):
+        return get_object_or_404(
             Assignment.objects.filter(
                 course__in=reachable_courses(request.user)
             ).select_related("course"),
             pk=pk,
         )
+
+    @docs.excused_list
+    def get(self, request, pk):
+        """Every student enrolled (not withdrawn) in the assignment's course,
+        by name then id. Two subqueries on one query per page: no query per
+        student (owner, 2026-12-23)."""
+        assignment = self._assignment(request, pk)
+        rows = (
+            StudentCourse.objects.active()
+            .filter(course_id=assignment.course_id)
+            .select_related("student")
+            .annotate(
+                submission_id=Subquery(
+                    StudentSubmission.objects.filter(
+                        student_id=OuterRef("student_id"), assignment_id=assignment.pk
+                    ).values("id")[:1]
+                ),
+                excused_since=excused_since(assignment.pk),
+            )
+            .order_by("student__first_name", "student__last_name", "student_id")
+        )
+        paginator = StandardPageNumberPagination()
+        page = paginator.paginate_queryset(rows, request, view=self)
+        return paginator.get_paginated_response(
+            EnrolledStudentSerializer(page, many=True).data
+        )
+
+    def _target(self, request, pk, data):
+        assignment = self._assignment(request, pk)
         body = ExcuseSerializer(data=data)
         body.is_valid(raise_exception=True)
         enrollment = (
