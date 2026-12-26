@@ -246,7 +246,11 @@ def run_dashboard_ai_chat(
             exc_info=e,
             extra={"user_id": str(user.id), "task_type": task_type},
         )
-        return coded_response(CodedError(ReasonCode.ASSISTANT_ANSWER_FAILED))
+        response = coded_response(CodedError(ReasonCode.ASSISTANT_ANSWER_FAILED))
+        # The request's audit event names the code, as a raised coded error's
+        # does (users.exceptions): returned here, so the handler never sees it.
+        response._audit_reason_code = ReasonCode.ASSISTANT_ANSWER_FAILED.value
+        return response
     except Exception as e:
         logger.error(
             "Custom AI prompt failed",

@@ -1,5 +1,6 @@
 import logging
 import random
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from functools import partial
 
@@ -21,6 +22,7 @@ from ai_processor.services import (
     ai_processor,
 )
 from audit import history
+from audit.context import trace_context
 from audit.emitter import emit
 from audit.enums import AuditAction, AuditOutcome, ErrorClass, ReasonCode
 from AutoGrader import beat_locks
@@ -366,6 +368,8 @@ def extract_assignment_background_task(
                 "this continues."
             ),
         )
+        # Its ASSIGNMENT_CREATE FAILURE event is pending.drop's, written as
+        # the task ends, under the task's stored trace.
         raise
 
 
@@ -445,7 +449,7 @@ def update_assignment_background_task(
     except Exception as exc:
         if log_error_after_save(processing_task_id, saved, exc):
             raise
-        mark_processing_task_failure(
+        task = mark_processing_task_failure(
             processing_task_id,
             exc,
             meta={
@@ -456,6 +460,14 @@ def update_assignment_background_task(
                 "We couldn't re-extract the updated assignment content. "
                 "Please try again, or contact support if this continues."
             ),
+        )
+        _emit_task_failure(
+            AuditAction.ASSIGNMENT_UPDATE,
+            task,
+            exc,
+            target_type="Assignment",
+            target_id=assignment_id,
+            metadata={"course_id": _task_course_id(task)},
         )
         raise
 
@@ -586,7 +598,7 @@ def extract_answer_background_task(
                 },
             )
             raise self.retry(exc=exc, countdown=3) from exc
-        mark_processing_task_failure(
+        task = mark_processing_task_failure(
             processing_task_id,
             exc,
             meta={"step": "Answer extraction failed", "submission_id": submission_id},
@@ -595,7 +607,66 @@ def extract_answer_background_task(
                 "try again, or contact support if this continues."
             ),
         )
+        _emit_task_failure(
+            AuditAction.SUBMISSION_UPLOAD,
+            task,
+            exc,
+            target_type="StudentSubmission",
+            target_id=submission_id,
+            metadata={"assignment_id": _task_assignment_id(task)},
+        )
         raise
+
+
+def _emit_task_failure(action, task, exc, *, target_type, target_id, metadata):
+    """Error reference (owner OK, 2026-12-26): one FAILURE event for a
+    background item that failed for good, under the item's stored trace_id
+    (the `reference` tasks/status and session-results give), so a super
+    admin finds it. The code is the one stored on the row; the class is that
+    code's spec class, else PROVIDER for a recognised infra fault, else
+    SYSTEM. Ids only in metadata; never the error's text."""
+    if task is None:
+        return
+    code = task.reason_code or None
+    try:
+        spec = REASON_CODES.get(ReasonCode(code)) if code else None
+    except ValueError:
+        spec = None
+    if spec is not None:
+        error_class = spec.error_class
+    elif classify_infra_error(exc) is not None:
+        error_class = ErrorClass.PROVIDER
+    else:
+        error_class = ErrorClass.SYSTEM
+    scope = trace_context(task.trace_id) if task.trace_id else nullcontext()
+    with scope:
+        emit(
+            action,
+            actor=task.requested_by,
+            target_type=target_type,
+            target_id=target_id,
+            outcome=AuditOutcome.FAILURE,
+            error_class=error_class,
+            reason_code=code,
+            metadata={key: value for key, value in metadata.items() if value},
+        )
+
+
+def _task_assignment_id(task):
+    return str(task.assignment_id) if task and task.assignment_id else None
+
+
+def _task_course_id(task):
+    """The course of the task's assignment, when the row names one (a
+    typed create's assignment is not saved until it succeeds)."""
+    if task is None or not task.assignment_id:
+        return None
+    course_id = (
+        Assignment.objects.filter(pk=task.assignment_id)
+        .values_list("course_id", flat=True)
+        .first()
+    )
+    return str(course_id) if course_id else None
 
 
 def _grading_failure_error_class(exc):
@@ -1483,6 +1554,14 @@ def upload_answers_engine_async(
             exc,
             meta={"step": "Answer extraction failed", "assignment_id": assignment_id},
             fallback_message=ANSWER_UPLOAD_FALLBACK,
+        )
+        _emit_task_failure(
+            AuditAction.SUBMISSION_UPLOAD,
+            task,
+            exc,
+            target_type="Assignment",
+            target_id=assignment_id,
+            metadata={"assignment_id": str(assignment_id)},
         )
         if session_id:
             session = BatchUploadSession.objects.get(id=session_id)

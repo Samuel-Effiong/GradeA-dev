@@ -25,6 +25,7 @@ from AutoGrader.reason_codes import (
     is_user_error,
     reason_of,
 )
+from AutoGrader.request_context import reset_request_id, set_request_id
 from AutoGrader.safe_logging import describe_error_for_log
 from billing import cancel_charge
 from billing.errors import InsufficientCreditsError
@@ -93,6 +94,25 @@ def attach_celery_task(processing_task_id, celery_task_id):
     )
 
 
+@contextmanager
+def sent_under_its_trace(processing_task):
+    """Error reference (owner OK, 2026-12-26): send the message under the
+    item's stored trace_id, so the worker runs under it (celery_signals
+    stamps the current request id on the message) and its audit events and
+    logs carry the `reference` the item shows. Inside the request that made
+    the item the two are the same; a queue promotion or a beat task has its
+    own id, or none. An old row with no trace keeps the current id."""
+    trace_id = getattr(processing_task, "trace_id", None)
+    if not trace_id:
+        yield
+        return
+    token = set_request_id(str(trace_id))
+    try:
+        yield
+    finally:
+        reset_request_id(token)
+
+
 def launch_processing_task(
     task_callable, processing_task, *args, _celery_task_id=None, **kwargs
 ):
@@ -104,12 +124,13 @@ def launch_processing_task(
     today's delay()."""
     kwargs["processing_task_id"] = str(processing_task.id)
     try:
-        if _celery_task_id is None:
-            async_result = task_callable.delay(*args, **kwargs)
-        else:
-            async_result = task_callable.apply_async(
-                args=args, kwargs=kwargs, task_id=_celery_task_id
-            )
+        with sent_under_its_trace(processing_task):
+            if _celery_task_id is None:
+                async_result = task_callable.delay(*args, **kwargs)
+            else:
+                async_result = task_callable.apply_async(
+                    args=args, kwargs=kwargs, task_id=_celery_task_id
+                )
     except BROKER_UNAVAILABLE_ERRORS as exc:
         # The broker (Redis) is unreachable. This is not the task failing -
         # it never got dispatched - so the caller gets a clean, typed error

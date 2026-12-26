@@ -2894,6 +2894,7 @@ class TaskViewSet(viewsets.ViewSet):
                             "resource_id": "055eb99a-d9af-4671-ac94-38133376e942",
                             "action": "grade",
                             "additional_ids": {},
+                            "reference": "3b0d5c1e-7a52-4f0e-9d7b-2f1c8e6a4b90",
                         },
                     ),
                     OpenApiExample(
@@ -2906,6 +2907,24 @@ class TaskViewSet(viewsets.ViewSet):
                             "resource_id": "055eb99a-d9af-4671-ac94-38133376e942",
                             "action": "grade",
                             "additional_ids": {},
+                            "reference": "3b0d5c1e-7a52-4f0e-9d7b-2f1c8e6a4b90",
+                        },
+                    ),
+                    OpenApiExample(
+                        "Task Failed Example",
+                        value={
+                            "task_id": "9f7e4a19-b299-41b4-9829-b5490e93c523",
+                            "status": "failed",
+                            "meta": (
+                                "{'step': 'Grading failed', 'error': \"The "
+                                "grading service couldn't finish this item. No "
+                                'credits were charged."}'
+                            ),
+                            "resource_type": "assignment",
+                            "resource_id": "055eb99a-d9af-4671-ac94-38133376e942",
+                            "action": "grade",
+                            "additional_ids": {},
+                            "reference": "3b0d5c1e-7a52-4f0e-9d7b-2f1c8e6a4b90",
                         },
                     ),
                 ],
@@ -2953,6 +2972,10 @@ class TaskViewSet(viewsets.ViewSet):
             "resource_id": context["resource_id"],
             "action": context["action"],
             "additional_ids": context["additional_ids"],
+            # The item's stored trace, never this poll's request id.
+            "reference": (
+                str(processing_task.trace_id) if processing_task.trace_id else None
+            ),
             # B1b-8 (SM Q8-2): a kept upload file's end, for approved hint
             # #16; a student's body drops it (staff_only_keys above).
             "kept_until": KeptUpload.objects.filter(

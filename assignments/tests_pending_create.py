@@ -265,6 +265,19 @@ class OnFailure(PendingBase):
         self.assertEqual(event.reason_code, "ASSIGNMENT_EXTRACTION_FAILED")
         self.assertEqual(event.metadata, {"course_id": str(self.course.id)})
 
+    def test_the_failure_is_recorded_under_the_tasks_reference(self):
+        # Error reference (owner OK, 2026-12-26): tasks/status gives the
+        # row's trace_id as `reference`; the failure event must carry it,
+        # not an id minted where the task ended.
+        from assignments.exceptions import AssignmentExtractionFailedError
+
+        _, row = self.create()
+        self.run_task(AssignmentExtractionFailedError())
+        row.refresh_from_db()
+        self.assertIsNotNone(row.trace_id)
+        event = self.events(AuditOutcome.FAILURE).get()
+        self.assertEqual(event.trace_id, row.trace_id)
+
     def test_an_unreachable_broker_answers_503_and_leaves_nothing(self):
         with patch.object(
             extract_assignment_background_task,
