@@ -745,6 +745,14 @@ class TaskStatusSerializer(CancelChargeFields):
     additional_ids = serializers.DictField(
         child=serializers.CharField(), allow_null=True
     )
+    # Error reference (owner OK, 2026-12-26): the task's stored trace id, the
+    # same `reference` session-results gives the item. A super admin finds
+    # its audit events by it (activity log, trace_id). Null on old rows.
+    reference = serializers.CharField(
+        allow_null=True,
+        help_text="Quote this to support: the task's reference (its audit "
+        "trace id). Null for a task made before references were kept.",
+    )
     # B1b-8 (SM Q8-2): until when an upload's file is kept for a retry
     # (approved hint #16); null when none is kept.
     kept_until = serializers.DateTimeField(

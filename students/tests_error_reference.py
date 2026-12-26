@@ -67,6 +67,8 @@ def super_admin_finds(test, trace_id, action):
         email=f"ref-admin-{uuid4().hex[:8]}@example.com",
         password="testpass123",  # pragma: allowlist secret  # nosec B106
         user_type=UserTypes.SUPER_ADMIN,
+        is_staff=True,
+        is_superuser=True,
     )
     client = APIClient()
     client.force_authenticate(user=admin)
@@ -74,8 +76,9 @@ def super_admin_finds(test, trace_id, action):
         reverse("super-admin-audit-events"), {"trace_id": str(trace_id)}
     )
     test.assertEqual(response.status_code, 200, response.content[:300])
-    rows = response.json()
-    rows = rows.get("results", rows) if isinstance(rows, dict) else rows
+    # {"success", "message", "data"}; a page puts the rows under results.
+    rows = response.json()["data"]
+    rows = rows["results"] if isinstance(rows, dict) else rows
     test.assertIn(action, [row["action"] for row in rows])
 
 

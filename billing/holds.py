@@ -36,9 +36,10 @@ from django.utils import timezone
 
 from ai_processor.exceptions import NOT_CHARGED, ProviderFailureError
 from audit import metrics as audit_metrics
-from audit.context import current_request_actor
+from audit.context import current_request_actor, trace_context
 from audit.emitter import emit
-from audit.enums import AuditAction, ReasonCode
+from audit.enums import AuditAction, AuditOutcome, ReasonCode
+from AutoGrader.reason_codes import REASON_CODES
 from students.exceptions import TaskCancelledError
 from students.models import BackgroundProcessingTask, BackgroundTaskStatus
 
@@ -139,6 +140,43 @@ def _audit(action, job, *, item=None, **metadata):
         school_id=job.school_id,
         metadata=fields,
     )
+
+
+#: What an item the sweep or the backstop fails reads: PROVIDER_FAILURE's
+#: own text, as every other path stores it (no credits are charged for it).
+def provider_failure_text():
+    return ProviderFailureError(params={"credit_clause": NOT_CHARGED}).message
+
+
+def audit_item_swept(job, item, *, credits, reason_label, failed=False):
+    """CREDIT_HOLD_SWEPT for one item, under the item's stored trace_id (the
+    `reference` it shows), not the beat task's: a super admin finds it by
+    that reference (error reference, owner OK 2026-12-26). `failed`: the
+    sweep failed the item with PROVIDER_FAILURE (the backstop), so the event
+    is a FAILURE with that code."""
+    outcome = {}
+    if failed:
+        spec = REASON_CODES[ReasonCode.PROVIDER_FAILURE]
+        outcome = {
+            "outcome": AuditOutcome.FAILURE,
+            "error_class": spec.error_class,
+            "reason_code": ReasonCode.PROVIDER_FAILURE,
+        }
+    with trace_context(item.trace_id) if item.trace_id else contextlib.nullcontext():
+        emit(
+            AuditAction.CREDIT_HOLD_SWEPT,
+            actor=current_request_actor(),
+            target_type="AIJob",
+            target_id=job.pk,
+            school_id=job.school_id,
+            metadata={
+                "job_type": str(job.job_type),
+                "item_id": str(item.pk),
+                "credits": credits,
+                "reason_label": reason_label,
+            },
+            **outcome,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -826,6 +864,7 @@ def _sweep_item(item_pk, job_pk, cutoff, force=False):
                 status=BackgroundTaskStatus.FAILURE,
                 # Retryable; its existing text says no credits were charged.
                 reason_code=ReasonCode.PROVIDER_FAILURE,
+                error=provider_failure_text(),
                 finished_at=timezone.now(),
             )
         # Counted either way: a batch closes once every paper is. Not again
@@ -841,13 +880,7 @@ def _sweep_item(item_pk, job_pk, cutoff, force=False):
             completed_items=F("completed_items") + int(succeeded and not counted),
             failed_items=F("failed_items") + int(not succeeded and not counted),
         )
-        _audit(
-            AuditAction.CREDIT_HOLD_SWEPT,
-            job_row,
-            item=item_row,
-            credits=amount,
-            reason_label="stale",
-        )
+        audit_item_swept(job_row, item_row, credits=amount, reason_label="stale")
     _after_batch_item(job_row)
     return amount
 

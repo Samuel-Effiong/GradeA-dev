@@ -566,6 +566,7 @@ def _backstop_item(job, row_pk, reason_code):
             released_credits=F("released_credits") + amount,
             status=BackgroundTaskStatus.FAILURE,
             reason_code=reason_code,
+            error=holds.provider_failure_text(),
             finished_at=now,
             updated_at=now,
         )
@@ -574,6 +575,11 @@ def _backstop_item(job, row_pk, reason_code):
             failed_items=F("failed_items") + 1,
         )
         audit_metrics.count("credit_hold_backstop", tags={"job_type": job.job_type})
+        # Error reference (owner OK, 2026-12-26): findable by the item's
+        # reference, as the stale-hold sweep's own event.
+        holds.audit_item_swept(
+            job_row, row, credits=amount, reason_label="backstop", failed=True
+        )
         return True
 
 
