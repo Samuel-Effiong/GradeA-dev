@@ -13,9 +13,7 @@ message:
 
 A copy button next to it is welcome but optional.
 
-**The label is a suggestion.** The wording "Reference:" still needs the
-owner's approval. Please don't ship it until it is approved, or ask us to get
-it approved.
+Label approved by the owner (2026-12-26): Reference:
 
 If `reference` is missing or `null`, show nothing extra.
 
