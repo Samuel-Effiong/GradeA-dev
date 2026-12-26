@@ -6,7 +6,7 @@ These tests pin that:
 - tasks/status returns it too (F1);
 - the worker runs under it, however the item was launched (F2);
 - the background failures that wrote no event now write one under it
-  (SUBMISSION_UPLOAD, ASSIGNMENT_CREATE / ASSIGNMENT_UPDATE, the backstop's
+  (SUBMISSION_UPLOAD, ASSIGNMENT_UPDATE, the backstop's
   CREDIT_HOLD_SWEPT);
 - the stale-hold sweep's event carries it (F3);
 - the sweep and the backstop store PROVIDER_FAILURE's own text (F4).
@@ -26,7 +26,6 @@ from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 from ai_processor.exceptions import NOT_CHARGED, ProviderFailureError
-from assignments.exceptions import AssignmentExtractionFailedError
 from audit.models import AuditEvent
 from AutoGrader.request_context import get_request_id, reset_request_id, set_request_id
 from billing.testing.holds import (
@@ -326,29 +325,8 @@ class BackgroundFailureEventTests(TestCase):
         )
         self.assertEqual(event.target_id, submission.id)
 
-    def test_a_typed_create_that_fails_records_assignment_create(self):
-        from assignments import tasks
-
-        task = self.tracked(BackgroundTaskType.ASSIGNMENT_EXTRACTION)
-        with (
-            patch.object(tasks.pending, "load", return_value=self.assignment),
-            patch.object(
-                tasks.AssignmentProcessingService,
-                "update_assignment_from_extraction",
-                side_effect=AssignmentExtractionFailedError(),
-            ),
-        ):
-            _run(
-                tasks.extract_assignment_background_task,
-                str(self.teacher.id),
-                str(self.assignment.id),
-                "typed text",
-                processing_task_id=str(task.id),
-            )
-        event = self.assert_failure_event(
-            task, "ASSIGNMENT_CREATE", "ASSIGNMENT_EXTRACTION_FAILED", "PROVIDER"
-        )
-        self.assertEqual(event.target_id, self.assignment.id)
+    # A typed create's failure event is pending.drop's: its trace is pinned
+    # in assignments.tests_pending_create (OnFailure).
 
     def test_an_update_that_fails_records_assignment_update(self):
         from assignments import tasks

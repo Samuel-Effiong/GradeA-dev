@@ -353,7 +353,7 @@ def extract_assignment_background_task(
         cleanup_cancelled_task_artifacts(processing_task)
         raise
     except Exception as exc:
-        task = mark_processing_task_failure(
+        mark_processing_task_failure(
             processing_task_id,
             exc,
             meta={
@@ -368,14 +368,8 @@ def extract_assignment_background_task(
                 "this continues."
             ),
         )
-        _emit_task_failure(
-            AuditAction.ASSIGNMENT_CREATE,
-            task,
-            exc,
-            target_type="Assignment",
-            target_id=assignment_id,
-            metadata={"course_id": _task_course_id(task)},
-        )
+        # Its ASSIGNMENT_CREATE FAILURE event is pending.drop's, written as
+        # the task ends, under the task's stored trace.
         raise
 
 

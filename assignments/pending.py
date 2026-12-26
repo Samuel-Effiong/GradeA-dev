@@ -19,12 +19,14 @@ before this change has a saved Assignment and no pending row, and still runs.
 """
 
 import logging
+from contextlib import nullcontext
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from audit.context import trace_context
 from audit.emitter import emit
 from audit.enums import AuditAction, AuditOutcome, ErrorClass
 from AutoGrader.reason_codes import REASON_CODES
@@ -260,16 +262,19 @@ def drop(task):
     if task.status != BackgroundTaskStatus.FAILURE:
         return
     spec = REASON_CODES.get(task.reason_code)
-    emit(
-        AuditAction.ASSIGNMENT_CREATE,
-        actor=task.requested_by,
-        target_type="Assignment",
-        target_id=assignment_id,
-        outcome=AuditOutcome.FAILURE,
-        error_class=spec.error_class if spec else ErrorClass.SYSTEM,
-        reason_code=task.reason_code or None,
-        metadata={"course_id": str(course_id)},
-    )
+    # Error reference (owner OK, 2026-12-26): under the task's stored trace,
+    # the `reference` tasks/status gives, whichever worker or sweep ends it.
+    with trace_context(task.trace_id) if task.trace_id else nullcontext():
+        emit(
+            AuditAction.ASSIGNMENT_CREATE,
+            actor=task.requested_by,
+            target_type="Assignment",
+            target_id=assignment_id,
+            outcome=AuditOutcome.FAILURE,
+            error_class=spec.error_class if spec else ErrorClass.SYSTEM,
+            reason_code=task.reason_code or None,
+            metadata={"course_id": str(course_id)},
+        )
 
 
 def _locked(task_id):
