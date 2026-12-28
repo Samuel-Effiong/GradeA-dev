@@ -117,19 +117,26 @@ class TheStudentNote(OverallAdjustBase):
         self.hand_edit({"score": 10})
         cache.clear()
         self.client.force_authenticate(self.student)
+        # (url, whether it carries the feedback). The list carries no
+        # feedback at all; student-assignments names the course's teacher
+        # by design, so the name is checked in the prompt only.
         routes = (
-            reverse("student-submission-detail", kwargs={"pk": self.submission.pk}),
-            reverse("student-submission-list"),
-            reverse("assignment-detail", kwargs={"pk": self.assignment.pk}),
-            reverse("student-assignments"),
+            (
+                reverse("student-submission-detail", kwargs={"pk": self.submission.pk}),
+                True,
+            ),
+            (reverse("student-submission-list"), False),
+            (reverse("assignment-detail", kwargs={"pk": self.assignment.pk}), True),
+            (reverse("student-assignments"), True),
         )
-        for url in routes:
+        for url, carries_feedback in routes:
             with self.subTest(url=url):
                 response = self.client.get(url)
                 self.assertEqual(response.status_code, 200)
                 text = json.dumps(as_plain(response.data))
-                self.assertIn(NOTE, text)
-                for name in (*NEVER_FOR_A_STUDENT, "reconciled", *TEACHER_NAME):
+                if carries_feedback:
+                    self.assertIn(NOTE, text)
+                for name in (*NEVER_FOR_A_STUDENT, "reconciled"):
                     self.assertNotIn(name, text)
 
     def test_a_question_edit_shows_no_note(self):

@@ -98,6 +98,9 @@ PROJECTIONS = {
     "student_safe_feedback",
     "student_safe_formatted_grade",
     "grading_result_for_formatter",
+    # One sentence of numbers for the formatter's prompt after a teacher's
+    # overall-only adjustment (owner, 2026-12-28): never the marker.
+    "formatter_adjustment_line",
 }
 SKIPPED_DIRS = {"migrations", "node_modules", "venv", "docs", "scripts", "__pycache__"}
 

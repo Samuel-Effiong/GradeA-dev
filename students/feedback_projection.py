@@ -34,7 +34,7 @@ import ast
 from ai_processor.extraction_flags import mismatch_in
 
 from .review_state import answers_unreadable, queued_only_for_score_mismatch
-from .score_mismatch import reason_for
+from .score_mismatch import adjusted_numbers, reason_for
 
 #: The fields of one question's evaluation that a student is shown.
 #: Everything else - flag_for_review, graded_by, snapped_from,
@@ -179,8 +179,10 @@ def student_safe_feedback(feedback):
     the percentage; of each question evaluation STUDENT_EVALUATION_FIELDS;
     overall_performance_analysis whole; of recommendations for_student; of
     score_calculation_verification STUDENT_VERIFICATION_FIELDS (the block
-    is left out when missing or not a dictionary); and at the top level
-    STUDENT_TOP_LEVEL_FIELDS (owner, 2026-11-27, option B)."""
+    is left out when missing or not a dictionary); at the top level
+    STUDENT_TOP_LEVEL_FIELDS (owner, 2026-11-27, option B); and, after a
+    teacher's overall-only adjustment, GRADE_ADJUSTMENT_NOTE (owner,
+    2026-12-28): plain words built here, never the marker itself."""
     if not isinstance(feedback, dict):
         return None
 
@@ -212,7 +214,64 @@ def student_safe_feedback(feedback):
         if for_student.get("for_student") is not None:
             safe["recommendations"] = for_student
 
+    adjusted = adjusted_overall(feedback)
+    if adjusted is not None:
+        total, maximum, _ = adjusted
+        safe[GRADE_ADJUSTMENT_NOTE] = STUDENT_ADJUSTMENT_NOTE.format(
+            total=total, max=maximum
+        )
+
     return safe
+
+
+# --- A teacher changed ONLY the overall score (owner, 2026-12-28) ---------
+#: The question scores stay as the AI marked them, so they no longer add up
+#: to the total, and no AI runs on a hand edit (owner, 2026-12-03). The
+#: student is told so in a plain note written without AI, and a feedback
+#: refresh tells the formatter, never who made the change or when. Both
+#: texts approved by the owner on 2026-12-28.
+GRADE_ADJUSTMENT_NOTE = "grade_adjustment_note"
+STUDENT_ADJUSTMENT_NOTE = (
+    "Your teacher adjusted your overall grade to {total} out of {max}. The "
+    "question scores show how each answer was marked, so they may not add "
+    "up to this grade."
+)
+FORMATTER_ADJUSTMENT_LINE = (
+    "Teacher adjustment: the teacher adjusted the overall grade to {total} "
+    "out of {max}. The question scores in the grading result are as "
+    "originally marked and add up to {questions}. Comment on each answer as "
+    "marked, and say plainly that the final grade was adjusted by the "
+    "teacher. Do not change any score, and do not invent a reason for the "
+    "adjustment."
+)
+
+
+def adjusted_overall(feedback):
+    """(total, maximum, questions' sum) as text when a teacher set the
+    overall score by hand (manual_override.reconciled false) and it still
+    doesn't match the question scores; else None. Neither alone is enough:
+    a hand total equal to the sum needs no word, and the AI's own
+    arithmetic slip is not the teacher's adjustment. Worked out from the
+    result it is given: the RELEASED one on a student's route, so a held
+    edit changes nothing the student is shown until Publish."""
+    if not isinstance(feedback, dict):
+        return None
+    marker = feedback.get(TEACHER_OVERRIDE_MARKER)
+    if not isinstance(marker, dict) or marker.get("reconciled") is not False:
+        return None
+    return adjusted_numbers(feedback)
+
+
+def formatter_adjustment_line(feedback):
+    """The line the formatter's prompt gets after an overall-only
+    adjustment, or "" when there is none."""
+    adjusted = adjusted_overall(feedback)
+    if adjusted is None:
+        return ""
+    total, maximum, questions = adjusted
+    return FORMATTER_ADJUSTMENT_LINE.format(
+        total=total, max=maximum, questions=questions
+    )
 
 
 #: What a teacher's change to a grade adds to a result (owner, 2026-12-02):
