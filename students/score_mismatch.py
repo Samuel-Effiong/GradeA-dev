@@ -86,6 +86,24 @@ def numbers(row):
     return _decimal(row.score), _questions_total(row.feedback)
 
 
+def adjusted_numbers(feedback):
+    """(total, maximum, questions' sum) as text, from a grading result's own
+    summary, when its total doesn't match its question scores; else None
+    (a number missing or not a number included). For the plain words about
+    a teacher's overall-only edit (students/feedback_projection.py)."""
+    summary = feedback.get("grading_summary") if isinstance(feedback, dict) else None
+    if not isinstance(summary, dict):
+        return None
+    total, maximum = (
+        _decimal(value) if isinstance(value, (int, float, str)) else None
+        for value in (summary.get("total_score"), summary.get("max_total_points"))
+    )
+    questions = _questions_total(feedback)
+    if None in (total, maximum, questions) or not _differ(total, questions):
+        return None
+    return tuple(str(_number(value)) for value in (total, maximum, questions))
+
+
 def reason_for(row):
     """The review reason of a row whose numbers don't match, else None."""
     found = _mismatch(row)

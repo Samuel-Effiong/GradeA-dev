@@ -113,7 +113,11 @@ from .feedback_edits import (
     hand_over_held_edits,
     has_released_edits,
 )
-from .feedback_projection import grading_result_for_formatter, read_formatted_grade
+from .feedback_projection import (
+    formatter_adjustment_line,
+    grading_result_for_formatter,
+    read_formatted_grade,
+)
 from .grade_history_views import GradeHistoryMixin
 from .grading_gates import ensure_gradable
 from .kept_uploads import DoorFile
@@ -1192,6 +1196,10 @@ class StudentSubmissionViewSet(
     def _queue_formatter(self, submission):
         """Queue the formatter (tracked, so it can be followed and cancelled)
         to word `submission`'s grade as it is now. Returns the Celery task."""
+        # After a teacher's overall-only adjustment, one plain line (owner,
+        # 2026-12-28); otherwise the prompt is exactly as before.
+        line = formatter_adjustment_line(submission.feedback)
+        adjustment = f"        {line}\n\n" if line else "\n"
         user_prompt = f"""
         Student Name: {submission.student.get_full_name()}
         Course: {submission.assignment.course}
@@ -1200,7 +1208,7 @@ class StudentSubmissionViewSet(
         Grading Result:
 
         {grading_result_for_formatter(submission.feedback)}
-
+{adjustment}
         Return a formatted response
         """
         processing_task = create_processing_task(
