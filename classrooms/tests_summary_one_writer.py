@@ -354,8 +354,9 @@ class TheRefreshAfterAGrade(WriterBase):
 
     def test_a_grade_landing_mid_run_is_written_by_the_follow_up(self):
         def grade_lands():
+            # After the click's start stamp, before the follow-up's.
             StudentSubmission.objects.filter(pk=self.submission.pk).update(
-                graded_at=timezone.now() + timedelta(seconds=1)
+                graded_at=timezone.now()
             )
 
         # A click writes; a grade lands while it does, and its follow-up

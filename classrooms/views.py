@@ -76,7 +76,7 @@ from users.permissions import HasCreditBalance
 from users.serializers import CustomUserSerializer
 from users.throttling import RegisterThrottle
 
-from . import services, summary_guard
+from . import services, summary_guard, summary_writer
 from .filters import MyStudentsFilter
 from .models import (  # , Classroom, ClassroomSettings
     COURSE_ACCESS_ENROLLMENT_STATUSES,
@@ -1815,6 +1815,13 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
         stored summary's reply) reads true. When the task ends, both are worked
         out as before, so a failed refresh shows `summary_out_of_date` true
         again.
+
+        The same holds while the system writes this summary by itself (the daily
+        refresh, or the refresh after a grade): `summary_refresh_in_progress` is
+        true, and a call then returns your own `task_id`. It finishes when that
+        summary is saved (no second charge), or writes the summary itself if
+        that run fails (charged as a normal refresh). The finished task's
+        result also carries `summary_refresh_in_progress` (false).
         """,
         parameters=[
             OpenApiParameter(
@@ -1871,7 +1878,9 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
                 summary_out_of_date(enrollment),
                 summary_guard.running_summary_task(
                     request.user, course.id, enrollment.student_id
-                ),
+                )
+                is not None
+                or summary_writer.is_writing(enrollment.student_id, course.id),
             )
             return Response(
                 {
@@ -1920,6 +1929,13 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
                         "step": "Queued for student summary",
                         "student_id": str(enrollment.student.id),
                         "course_id": str(course.id),
+                        # If it waits for another run, that run covered it
+                        # when the summary has changed since (classrooms.tasks).
+                        "summary_seen_at": (
+                            enrollment.ai_summary_generated_at.isoformat()
+                            if enrollment.ai_summary_generated_at
+                            else None
+                        ),
                     },
                 )
                 celery_task_id = str(uuid.uuid4())

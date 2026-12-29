@@ -60,7 +60,7 @@ from billing.job_ref import ai_job_schema, with_ai_job_id
 from billing.models import CONVERSION_FACTOR, CreditBucketType, CreditUsageLog
 from billing.refusals import PERMANENT_AI_REFUSALS, log_refusal, refusal_response
 from billing.services import FEATURE_TO_ANALYTICS_FIELD
-from classrooms import grade_service, summary_guard
+from classrooms import grade_service, summary_guard, summary_writer
 from classrooms.models import (
     Course,
     EnrollmentStatusType,
@@ -1287,6 +1287,11 @@ def _with_summary_refreshes(data, teacher, course_id, refreshing=None):
         return data
     if refreshing is None:
         refreshing = summary_guard.refreshing_student_ids(teacher, course_id)
+    # Any run writing the summary, the automatic ones included: one Redis
+    # round trip, no query (classrooms/summary_writer; empty on a cache fault).
+    refreshing = refreshing | summary_writer.writing_student_ids(
+        course_id, [row.get("student_id") for row in rows]
+    )
     shown = []
     for row in rows:
         row = dict(row)
