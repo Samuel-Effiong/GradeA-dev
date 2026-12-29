@@ -23,6 +23,9 @@ button again by itself. Nothing is stored.
 from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import CharField, Exists, OuterRef
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 from students.models import (
@@ -83,6 +86,16 @@ def refreshing_student_ids(teacher, course_id, now=None):
         )
         if student_id
     }
+
+
+def refreshing_exists(teacher, course_id, student_ref="student_id", now=None):
+    """The same test as running_summary_task, as a subquery on a queryset of
+    enrollments: no query of its own."""
+    return Exists(
+        running_summary_tasks(teacher, course_id, now)
+        .annotate(summary_student=KT("meta__student_id"))
+        .filter(summary_student=Cast(OuterRef(student_ref), output_field=CharField()))
+    )
 
 
 def shown_flags(real_out_of_date, refreshing):
