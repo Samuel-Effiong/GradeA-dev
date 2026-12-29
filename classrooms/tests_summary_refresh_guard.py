@@ -411,6 +411,9 @@ class TwoRequestsAtOnce(TransactionTestCase):
 
                 results, errors = run_concurrently(worker, self.CALLERS, test=self)
                 self.assertEqual(errors, [], f"round {round_number}")
+                self.assertEqual(
+                    BackgroundProcessingTask.objects.count(), 1, f"round {round_number}"
+                )
                 task = BackgroundProcessingTask.objects.get()
                 self.assertEqual(
                     results,

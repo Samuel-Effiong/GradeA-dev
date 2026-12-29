@@ -502,7 +502,16 @@ class TeacherStudentAnalyticsSerializer(serializers.Serializer):
         "courses/{id}/student-summary with `refresh=true`. Once a day, a summary "
         "that is out of date and was written 24 hours ago or more is written "
         "again by itself, charged to the course's teacher; skipped while the "
-        "teacher can't use AI.",
+        "teacher can't use AI. False while your own refresh of this summary is "
+        "running (see `ai_student_summary_refresh_in_progress`); worked out as "
+        "before once it ends, so a failed refresh shows true again.",
+    )
+    ai_student_summary_refresh_in_progress = serializers.BooleanField(
+        read_only=True,
+        help_text="True while your own AI summary task for this student in this "
+        "course is still waiting or running (started less than about 20 minutes "
+        "ago). A call to courses/{id}/student-summary meanwhile starts nothing "
+        "and charges nothing: it answers with the running task's `task_id`.",
     )
     at_risk = serializers.BooleanField(read_only=True)
     tag_average_grade = serializers.FloatField(
