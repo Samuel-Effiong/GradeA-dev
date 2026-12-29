@@ -64,7 +64,11 @@ from dashboard.risk import (
 )
 from students.models import BackgroundTaskType, StudentSubmission
 from students.serializers import StudentListSerializer
-from students.task_tracking import create_processing_task, launch_processing_task
+from students.task_tracking import (
+    attach_celery_task,
+    create_processing_task,
+    launch_processing_task,
+)
 from tags.assignment_field import prefetch_tags
 from users.mixins import UserCacheMixin
 from users.models import CustomUser, UserTypes
@@ -72,7 +76,7 @@ from users.permissions import HasCreditBalance
 from users.serializers import CustomUserSerializer
 from users.throttling import RegisterThrottle
 
-from . import services
+from . import services, summary_guard
 from .filters import MyStudentsFilter
 from .models import (  # , Classroom, ClassroomSettings
     COURSE_ACCESS_ENROLLMENT_STATUSES,
@@ -1801,6 +1805,16 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
         or more is written again by itself, charged to the course's teacher as a
         refresh is; it is skipped while the teacher can't use AI. A first summary is
         never written by itself.
+
+        **One summary at a time.** While your own summary task for this student
+        and course is still waiting or running (and started less than about 20
+        minutes ago), a call that would start one starts nothing and charges
+        nothing: it answers in the same shape, with the running task's
+        `task_id`. Poll that id. While it runs, `summary_out_of_date` reads
+        false and **`summary_refresh_in_progress`** (true or false, in the
+        stored summary's reply) reads true. When the task ends, both are worked
+        out as before, so a failed refresh shows `summary_out_of_date` true
+        again.
         """,
         parameters=[
             OpenApiParameter(
@@ -1853,6 +1867,12 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
 
         # Return cached summary unless refresh is forced
         if enrollment.ai_summary and not force_refresh:
+            out_of_date, refreshing = summary_guard.shown_flags(
+                summary_out_of_date(enrollment),
+                summary_guard.running_summary_task(
+                    request.user, course.id, enrollment.student_id
+                ),
+            )
             return Response(
                 {
                     "student_id": enrollment.student.id,
@@ -1860,44 +1880,67 @@ class CourseViewSet(UserCacheMixin, viewsets.ModelViewSet):
                     "course": course.name,
                     "summary": enrollment.ai_summary,
                     "generated_at": enrollment.ai_summary_generated_at,
-                    "summary_out_of_date": summary_out_of_date(enrollment),
+                    "summary_out_of_date": out_of_date,
+                    "summary_refresh_in_progress": refreshing,
                     "cached": True,
                 },
                 status=status.HTTP_200_OK,
             )
 
-        # Tracked like every other user-facing async endpoint, rather than a
-        # bare .delay(). Three things follow from the tracking row that did
-        # not hold before: the poller in users.views.TaskViewSet can verify
-        # this task belongs to the caller (a bare Celery id has no owner, so
-        # status for it had to be served unauthenticated-by-ownership), the
-        # teacher can cancel a summary that is still running, and a failure
-        # is recorded with a readable message instead of only existing as a
-        # Celery traceback.
-        processing_task = create_processing_task(
-            requested_by=request.user,
-            task_type=BackgroundTaskType.STUDENT_SUMMARY,
-            file_name=f"Summary for {enrollment.student.get_full_name()}",
-            # BackgroundProcessingTask has no student/course FK, so these ids
-            # live here - students.task_context.get_task_context reads them
-            # back out to build this task's context.
-            meta={
-                "step": "Queued for student summary",
-                "student_id": str(enrollment.student.id),
-                "course_id": str(course.id),
-            },
-        )
-        task = launch_processing_task(
-            student_summary_async,
-            processing_task,
-            student_id,
-            str(request.user.id),
-            str(course.id),
-        )
+        # One summary at a time (owner, 2026-12-29; classrooms/summary_guard):
+        # the check and the create are one step under a row lock on the
+        # enrollment, so two requests at the same instant can't both start
+        # one. The new row gets its Celery id before the lock is let go, so
+        # the request that waited answers with an id the poller knows; the
+        # message is sent after the commit, when the worker can read the row.
+        with transaction.atomic():
+            StudentCourse.objects.select_for_update().filter(pk=enrollment.pk).first()
+            running = summary_guard.running_summary_task(
+                request.user, course.id, enrollment.student_id
+            )
+            if running is None:
+                # Tracked like every other user-facing async endpoint, rather
+                # than a bare .delay(). Three things follow from the tracking
+                # row that did not hold before: the poller in
+                # users.views.TaskViewSet can verify this task belongs to the
+                # caller (a bare Celery id has no owner, so status for it had
+                # to be served unauthenticated-by-ownership), the teacher can
+                # cancel a summary that is still running, and a failure is
+                # recorded with a readable message instead of only existing as
+                # a Celery traceback.
+                processing_task = create_processing_task(
+                    requested_by=request.user,
+                    task_type=BackgroundTaskType.STUDENT_SUMMARY,
+                    file_name=f"Summary for {enrollment.student.get_full_name()}",
+                    # BackgroundProcessingTask has no student/course FK, so
+                    # these ids live here - students.task_context.
+                    # get_task_context reads them back out to build this
+                    # task's context.
+                    meta={
+                        "step": "Queued for student summary",
+                        "student_id": str(enrollment.student.id),
+                        "course_id": str(course.id),
+                    },
+                )
+                celery_task_id = str(uuid.uuid4())
+                attach_celery_task(processing_task.id, celery_task_id)
+
+        if running is None:
+            launch_processing_task(
+                student_summary_async,
+                processing_task,
+                student_id,
+                str(request.user.id),
+                str(course.id),
+                _celery_task_id=celery_task_id,
+            )
+        else:
+            # Nothing started, nothing charged: the running task's id.
+            celery_task_id = running.celery_task_id
 
         data = {
             "file_name": "Student summary generation started",
-            "task_id": task.id,
+            "task_id": celery_task_id,
         }
 
         serializer = TaskInfoSerializer(data)

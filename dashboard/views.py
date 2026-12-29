@@ -60,7 +60,7 @@ from billing.job_ref import ai_job_schema, with_ai_job_id
 from billing.models import CONVERSION_FACTOR, CreditBucketType, CreditUsageLog
 from billing.refusals import PERMANENT_AI_REFUSALS, log_refusal, refusal_response
 from billing.services import FEATURE_TO_ANALYTICS_FIELD
-from classrooms import grade_service
+from classrooms import grade_service, summary_guard
 from classrooms.models import (
     Course,
     EnrollmentStatusType,
@@ -1274,6 +1274,31 @@ class SuperAdminDashboardView(viewsets.ViewSet):
 #: Upper bound on any caller-supplied list length on the dashboards, matching
 #: StandardPageNumberPagination.max_page_size.
 MAX_DASHBOARD_LIMIT = 100
+
+
+def _with_summary_refreshes(data, teacher, course_id, refreshing=None):
+    """The student rows with the teacher's running summary refreshes laid
+    over (classrooms/summary_guard): out of date reads false and in progress
+    true while one runs. A copy: the cached answer keeps the real flag.
+    `refreshing`: the student ids already read with the rows (a cache miss);
+    None reads them, in one query (a cache hit)."""
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not rows:
+        return data
+    if refreshing is None:
+        refreshing = summary_guard.refreshing_student_ids(teacher, course_id)
+    shown = []
+    for row in rows:
+        row = dict(row)
+        (
+            row["ai_student_summary_out_of_date"],
+            row["ai_student_summary_refresh_in_progress"],
+        ) = summary_guard.shown_flags(
+            row.get("ai_student_summary_out_of_date"),
+            str(row.get("student_id")) in refreshing,
+        )
+        shown.append(row)
+    return {**data, "results": shown}
 
 
 def _bounded_int_param(request, name, default):
@@ -3869,6 +3894,7 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             [(SCOPE_USER, request.user.id)],
         )
         data = cache.get(cache_key)
+        refreshing = None
 
         if data is None:
             teacher = request.user
@@ -3914,6 +3940,10 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                         filter=Q(student__submissions__assignment__course=course)
                         & expected_q("student__submissions__assignment__"),
                     ),
+                    # Shown, never cached (see the answer below).
+                    summary_refreshing=summary_guard.refreshing_exists(
+                        teacher, course.id
+                    ),
                 )
                 .prefetch_related(
                     Prefetch(
@@ -3935,6 +3965,11 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
             # default, `page_size` capped at 100, 404 for a page that does not
             # exist.
             page = paginator.paginate_queryset(enrollments, request, view=self)
+            refreshing = {
+                str(enrollment.student_id)
+                for enrollment in page
+                if enrollment.summary_refreshing
+            }
             tag_averages = (
                 {}
                 if tagged is None
@@ -4034,6 +4069,8 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                                 for s in student_course_submissions
                             ),
                         ),
+                        # Laid over after the cache (see below).
+                        "ai_student_summary_refresh_in_progress": False,
                         "at_risk": at_risk,
                     }
                 )
@@ -4049,7 +4086,14 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
 
             cache.set(cache_key, data, 60 * 15)
 
-        return Response(data)
+        # One summary at a time (owner, 2026-12-29): the cache keeps the real
+        # out-of-date flag; whether the teacher's own refresh is running is
+        # read on every answer, cached or not: with the rows, or in one query
+        # on a cached answer. A task starting, ending or failing moves no cache
+        # generation, so it is never cached.
+        return Response(
+            _with_summary_refreshes(data, request.user, course_id, refreshing)
+        )
 
     @extend_schema(
         tags=["Teacher Admin"],

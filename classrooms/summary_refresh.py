@@ -29,6 +29,7 @@ from billing.access_control import can_user_access_ai
 from billing.holds import spendable_credits
 from billing.models import CreditWallet
 from billing.refusals import PERMANENT_AI_REFUSALS
+from classrooms import summary_guard
 from classrooms.models import StudentCourse
 from classrooms.summary_freshness import summary_out_of_date
 from students.models import StudentSubmission
@@ -147,6 +148,20 @@ def _still_due(enrollment, now):
     )
 
 
+def _teacher_refresh_running(enrollment, now):
+    """The course's teacher already has a refresh of this summary running
+    (classrooms/summary_guard, owner 2026-12-29): it is not paid twice."""
+    return (
+        summary_guard.running_summary_task(
+            enrollment.course.teacher,
+            enrollment.course_id,
+            enrollment.student_id,
+            now,
+        )
+        is not None
+    )
+
+
 def refresh_one(enrollment_id, now=None):
     """One queued refresh. Returns what became of it: "refreshed",
     "skipped", "refused" (the teacher can't use AI) or "failed"."""
@@ -159,7 +174,11 @@ def refresh_one(enrollment_id, now=None):
         .filter(pk=enrollment_id)
         .first()
     )
-    if enrollment is None or not _still_due(enrollment, now):
+    if (
+        enrollment is None
+        or not _still_due(enrollment, now)
+        or _teacher_refresh_running(enrollment, now)
+    ):
         outcome = "skipped"
     else:
         teacher = enrollment.course.teacher

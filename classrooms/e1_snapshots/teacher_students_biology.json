@@ -45,6 +45,7 @@
     ],
     "ai_student_summary": null,
     "ai_student_summary_out_of_date": false,
+    "ai_student_summary_refresh_in_progress": false,
     "at_risk": true
    },
    {
@@ -78,6 +79,7 @@
     ],
     "ai_student_summary": null,
     "ai_student_summary_out_of_date": false,
+    "ai_student_summary_refresh_in_progress": false,
     "at_risk": true
    },
    {
@@ -127,6 +129,7 @@
     ],
     "ai_student_summary": null,
     "ai_student_summary_out_of_date": false,
+    "ai_student_summary_refresh_in_progress": false,
     "at_risk": true
    }
   ]
