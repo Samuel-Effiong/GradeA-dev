@@ -510,8 +510,11 @@ class TeacherStudentAnalyticsSerializer(serializers.Serializer):
         read_only=True,
         help_text="True while your own AI summary task for this student in this "
         "course is still waiting or running (started less than about 20 minutes "
-        "ago). A call to courses/{id}/student-summary meanwhile starts nothing "
-        "and charges nothing: it answers with the running task's `task_id`.",
+        "ago), or while the system writes it by itself (the daily refresh or the "
+        "refresh after a grade). A call to courses/{id}/student-summary meanwhile "
+        "answers with a `task_id` of yours that finishes when that summary is "
+        "saved (no second charge), or writes the summary itself if that run "
+        "fails (charged as a normal refresh).",
     )
     at_risk = serializers.BooleanField(read_only=True)
     tag_average_grade = serializers.FloatField(

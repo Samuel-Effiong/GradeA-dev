@@ -1,10 +1,12 @@
 from celery import shared_task
+from celery.exceptions import Retry
 from django.utils import timezone
 
 from ai_processor.services import ai_processor
 from AutoGrader import beat_locks
 from AutoGrader.beat_locks import single_instance
 from billing.holds import metered_unit
+from classrooms import summary_writer
 from classrooms.models import Course, StudentCourse
 from classrooms.summary_freshness import summary_out_of_date
 from students.exceptions import TaskCancelledError
@@ -14,6 +16,7 @@ from students.task_tracking import (
     cancellable_final_save,
     ensure_task_not_cancelled,
     finish_saved_task,
+    get_processing_task_by_id,
     log_error_after_save,
     mark_processing_task_cancelled,
     mark_processing_task_failure,
@@ -24,9 +27,57 @@ from students.task_tracking import (
 from users.models import CustomUser
 
 
+def _summary_result(enrollment):
+    """A finished summary task's result: the same keys whether this run wrote
+    the summary or another run's summary covered it."""
+    return {
+        "student_id": str(enrollment.student_id),
+        "student_name": enrollment.student.get_full_name(),
+        "course": enrollment.course.name,
+        "ai_summary": enrollment.ai_summary,
+        "generated_at": enrollment.ai_summary_generated_at,
+        "summary_out_of_date": summary_out_of_date(enrollment),
+        # Finished: nothing of this caller's is running any more.
+        "summary_refresh_in_progress": False,
+    }
+
+
+def _finish_meta(result):
+    return {
+        "step": "Student summary generated",
+        **{
+            key: (value.isoformat() if key == "generated_at" else value)
+            for key, value in result.items()
+        },
+    }
+
+
+def _seen_at(enrollment):
+    written = enrollment.ai_summary_generated_at
+    return written.isoformat() if written else None
+
+
+def _covered_while_waiting(processing_task_id, enrollment):
+    """After a wait, whether the run it waited for has done this run's work.
+    A click: a summary was saved since the click (its row's summary_seen_at).
+    The refresh after a grade: the summary is no longer out of date."""
+    if processing_task_id is None:
+        return not summary_out_of_date(enrollment)
+    row = get_processing_task_by_id(processing_task_id)
+    meta = (row.meta or {}) if row else {}
+    if "summary_seen_at" not in meta:
+        return False
+    return meta["summary_seen_at"] != _seen_at(enrollment)
+
+
 @shared_task(bind=True)
 def student_summary_async(
-    self, student_id, teacher_id, course_id, processing_task_id=None
+    self,
+    student_id,
+    teacher_id,
+    course_id,
+    processing_task_id=None,
+    if_busy="wait",
 ):
     """Generate and store a student's AI course summary.
 
@@ -42,12 +93,44 @@ def student_summary_async(
 
     Every tracking helper below no-ops on a None id, so the second caller
     runs exactly as it did before this was tracked at all.
+
+    One writer at a time (owner, 2026-12-29; classrooms/summary_writer): a run
+    takes the summary's lease before the AI call and lets it go in `finally`.
+    Finding it held, the daily refresh (`if_busy="skip"`) skips; any other run
+    waits (a Celery retry, no worker slot, no hold, no charge; its row stays
+    queued) for at most the run limit, then writes the summary itself unless
+    the run it waited for covered it: a click finishes with that summary, a
+    refresh after a grade stops if the summary is no longer out of date.
     """
     if already_succeeded(processing_task_id):
         return {"status": "SUCCESS", "student_id": str(student_id)}
     saved = False
+    lease = None
     try:
         ensure_task_not_cancelled(processing_task_id)
+        lease = summary_writer.take(student_id, course_id)
+        if lease is None:
+            if if_busy == "skip":
+                raise summary_writer.SummaryBeingWritten()
+            if self.request.retries < summary_writer.max_waits():
+                summary_writer.wait_again(self)
+            # Waited the run limit: the lease is past its time, write anyway.
+        elif self.request.retries:
+            waited_for = (
+                StudentCourse.objects.filter(course_id=course_id, student_id=student_id)
+                .select_related("student", "course")
+                .first()
+            )
+            if waited_for is not None and _covered_while_waiting(
+                processing_task_id, waited_for
+            ):
+                if processing_task_id is None:
+                    return {"status": "SKIPPED", "student_id": str(student_id)}
+                result = _summary_result(waited_for)
+                with cancellable_final_save(processing_task_id):
+                    finish_saved_task(processing_task_id, _finish_meta(result))
+                mark_processing_task_success(processing_task_id)
+                return result
         mark_processing_task_started(
             processing_task_id, meta={"step": "Generating student summary"}
         )
@@ -97,14 +180,7 @@ def student_summary_async(
             # this write.
             with cancellable_final_save(processing_task_id):
                 enrollment.save(update_fields=["ai_summary", "ai_summary_generated_at"])
-                result = {
-                    "student_id": str(student_id),
-                    "student_name": enrollment.student.get_full_name(),
-                    "course": enrollment.course.name,
-                    "ai_summary": summary,
-                    "generated_at": enrollment.ai_summary_generated_at,
-                    "summary_out_of_date": summary_out_of_date(enrollment),
-                }
+                result = _summary_result(enrollment)
                 # The success meta deliberately mirrors the returned dict.
                 # Before this task was tracked, the frontend polled it through
                 # TaskViewSet.task_status's AsyncResult fallback and read the
@@ -113,16 +189,7 @@ def student_summary_async(
                 # instead, so carrying the same keys here keeps that polled
                 # response equivalent. Saved with the summary, or not at all
                 # (owner, 2026-12-13).
-                finish_saved_task(
-                    processing_task_id,
-                    {
-                        "step": "Student summary generated",
-                        **{
-                            key: (value.isoformat() if key == "generated_at" else value)
-                            for key, value in result.items()
-                        },
-                    },
-                )
+                finish_saved_task(processing_task_id, _finish_meta(result))
             saved = True
 
         # It already says SUCCESS: this returns a hold no AI call used.
@@ -130,6 +197,8 @@ def student_summary_async(
 
         return result
 
+    except (Retry, summary_writer.SummaryBeingWritten):
+        raise
     except TaskCancelledError:
         mark_processing_task_cancelled(
             processing_task_id, meta={"step": "Student summary cancelled"}
@@ -150,6 +219,8 @@ def student_summary_async(
             ),
         )
         raise
+    finally:
+        summary_writer.release(lease)
 
 
 @shared_task(bind=True, max_retries=0)

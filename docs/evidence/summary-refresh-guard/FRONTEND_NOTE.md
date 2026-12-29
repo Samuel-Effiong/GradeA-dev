@@ -16,6 +16,13 @@ fix to work.** The changes below are optional and make it look right.
   When the task ends they are worked out as before: after a success the
   summary is up to date; after a failure the flag is true again and the button
   comes back.
+- The same holds while the system writes the summary by itself (the daily
+  refresh, or the refresh after a grade): the flag reads false, the
+  in-progress field true, and a click returns your own task id. It finishes
+  when that summary is saved (no second charge), or writes the summary
+  itself if that run fails (charged as a normal refresh).
+- The finished task's result also carries `summary_refresh_in_progress`
+  (false), beside `summary_out_of_date`.
 - A task still waiting or running after about 20 minutes is treated as stuck:
   it blocks nothing and hides nothing.
 

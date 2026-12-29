@@ -29,7 +29,7 @@ from billing.access_control import can_user_access_ai
 from billing.holds import spendable_credits
 from billing.models import CreditWallet
 from billing.refusals import PERMANENT_AI_REFUSALS
-from classrooms import summary_guard
+from classrooms import summary_guard, summary_writer
 from classrooms.models import StudentCourse
 from classrooms.summary_freshness import summary_out_of_date
 from students.models import StudentSubmission
@@ -198,8 +198,14 @@ def _summarise(student_summary_async, enrollment, teacher):
         # Run here, in this task: the same work, metering and failure rules
         # as the refresh after a grade (no tracking row).
         student_summary_async(
-            str(enrollment.student_id), str(teacher.pk), str(enrollment.course_id)
+            str(enrollment.student_id),
+            str(teacher.pk),
+            str(enrollment.course_id),
+            if_busy="skip",
         )
+    except summary_writer.SummaryBeingWritten:
+        # Another run is writing it now (owner, 2026-12-29): not paid twice.
+        return "skipped"
     except PERMANENT_AI_REFUSALS:
         # The wallet or plan said no between the run and now: quiet, free.
         return "refused"

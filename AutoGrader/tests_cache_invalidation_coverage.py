@@ -706,6 +706,14 @@ RAW_CLIENT_USERS = {
         "test-only isolation: deletes this process's beat-lock keys before "
         "each test; never imported by production code",
     ),
+    "classrooms/summary_writer.py": (
+        1,
+        2,
+        "one writer per AI student summary (owner 2026-12-29): SET NX PX with "
+        "a per-run token and Lua compare-and-delete, as beat_locks; keys under "
+        "the cache's own prefix (lease_key -> cache.make_key). A lease, not a "
+        "response cache; reads (EXISTS, MGET) fail open",
+    ),
 }
 
 _FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
