@@ -67,6 +67,9 @@ CONTENT_FIELDS = (
     "questions",
     "self_assessment",
     "custom_ai_prompt",
+    # Epic I-2 push 2: a copy, and a library entry in or out, carries the
+    # assignment's own strictness level.
+    "strictness",
     "ai_generated",
 )
 

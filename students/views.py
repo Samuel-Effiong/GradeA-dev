@@ -44,6 +44,7 @@ from assignments.exceptions import SubmissionEmptyError
 from assignments.models import Assignment, AssignmentStatus
 from assignments.serializers import (
     DoorBatchUploadResponseSerializer,
+    GradeRequestSerializer,
     ScheduledGradingResponseSerializer,
     ScheduleGradingSerializer,
 )
@@ -53,6 +54,7 @@ from assignments.tasks import (
     extract_answer_background_task,
     formatted_grade_async,
     grade_engine_async,
+    strictness_meta,
     upload_answers_engine_async,
 )
 from assignments.upload_door import (
@@ -182,6 +184,7 @@ from .services import (
     upload_answers_engine,
 )
 from .signals import invalidate_submission_caches
+from .strictness import requested_level
 from .task_tracking import (
     create_processing_task,
     launch_processing_task,
@@ -1016,7 +1019,7 @@ class StudentSubmissionViewSet(
 
     @extend_schema(
         tags=["07 Student Submissions"],
-        request=None,
+        request=GradeRequestSerializer,
         responses={
             HTTP_200_OK: ai_job_schema(StudentSubmissionDetailSerializer),
         },
@@ -1033,6 +1036,8 @@ class StudentSubmissionViewSet(
         # own courses) plus check_object_permissions — using the manager
         # directly here would let any teacher grade any submission by pk.
         submission = self.get_object()
+        # Epic I-2 push 2: an optional level for this run (coded 400).
+        strictness = requested_level(request.data)
 
         try:
             # Epic A S4 (SM R2): the synchronous route records the same one
@@ -1040,7 +1045,11 @@ class StudentSubmissionViewSet(
             # before/after. It names the requester, so it replaces S1's
             # generic event for this request.
             grade_before = history.snapshot(submission)
-            submission = grade_engine(request.user, submission)
+            submission = grade_engine(
+                request.user,
+                submission,
+                **({"strictness": strictness} if strictness else {}),
+            )
             emit_grading_completed(submission, actor=request.user, before=grade_before)
             serializer = StudentSubmissionDetailSerializer(submission)
 
@@ -1070,7 +1079,7 @@ class StudentSubmissionViewSet(
 
     @extend_schema(
         tags=["07 Student Submissions"],
-        request=None,
+        request=GradeRequestSerializer,
         responses={
             HTTP_200_OK: StudentSubmissionDetailSerializer,
         },
@@ -1083,6 +1092,8 @@ class StudentSubmissionViewSet(
     )
     def grade_async(self, request, pk=None):
         submission = self.get_object()
+        # Epic I-2 push 2: an optional level, kept on the tracked task.
+        strictness = requested_level(request.data)
         # 409 RUBRIC_MISSING before anything is queued (S6d).
         ensure_gradable(submission.assignment)
 
@@ -1092,7 +1103,7 @@ class StudentSubmissionViewSet(
             assignment=submission.assignment,
             submission=submission,
             file_name=f"Submission for {submission.student.get_full_name()}",
-            meta={"step": "Queued for grading"},
+            meta={"step": "Queued for grading", **strictness_meta(strictness)},
         )
         task = launch_processing_task(
             grade_engine_async,
@@ -1146,6 +1157,8 @@ class StudentSubmissionViewSet(
 
         serializer = ScheduleGradingSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        # Epic I-2 push 2: a level chosen now is kept with the schedule.
+        strictness = requested_level(request.data)
 
         scheduled_time = serializer.validated_data["schedule_time"]
 
@@ -1176,7 +1189,12 @@ class StudentSubmissionViewSet(
             enabled=True,
             args=json.dumps([str(request.user.id), str(submission.id)]),
             # A second delivery of this message must not grade twice.
-            kwargs=json.dumps({"scheduled_for": scheduled_time.isoformat()}),
+            kwargs=json.dumps(
+                {
+                    "scheduled_for": scheduled_time.isoformat(),
+                    **({"strictness": strictness} if strictness else {}),
+                }
+            ),
         )
 
         submission.scheduled_grading_at = scheduled_time

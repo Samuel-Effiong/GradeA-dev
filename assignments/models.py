@@ -8,6 +8,7 @@ from django.db.models.functions import Now
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from ai_processor.strictness import Strictness
 from users.models import CustomUser
 
 # Create your models here.
@@ -167,6 +168,11 @@ class Assignment(models.Model):
     self_assessment = models.TextField(null=True, blank=True)
 
     custom_ai_prompt = models.TextField(null=True, blank=True)
+    #: Epic I-2 push 2 (BE-I-03): how strictly this assignment is marked.
+    #: Null: not set (the course's, the teacher's, or Standard).
+    strictness = models.CharField(
+        max_length=16, choices=Strictness.choices, null=True, blank=True
+    )
 
     # ASSESSMENT FIELDS
 

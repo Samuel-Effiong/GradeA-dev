@@ -728,15 +728,25 @@ REASON_CODES: dict[ReasonCode, ReasonSpec] = {
         REGRADE_AWAITING_APPROVAL_NEXT,
         retryable=False,
         # Epic I-2: POST submissions/{id}/grade-history/{entry}/restore with
-        # a re-grade held. Sent to the SM for approval (2026-12-23).
+        # a re-grade held. Approved by the owner (2026-12-23).
         alternative_remediations=(RESTORE_HELD_NEXT,),
     ),
     # Epic I-2: POST submissions/{id}/discard-held-result with nothing held.
-    # Sent to the SM for approval (2026-12-23). No remediation.
+    # Approved by the owner (2026-12-23). No remediation.
     ReasonCode.NO_HELD_REGRADE: ReasonSpec(
         ErrorClass.USER,
         status.HTTP_409_CONFLICT,
         "This submission has no re-grade waiting for your approval.",
+        "",
+        retryable=False,
+    ),
+    # Epic I-2 push 2: a strictness that is not lenient, standard or strict,
+    # on a grade route or a setting. Approved by the owner
+    # (W1, 2026-12-27). No remediation: the message says it.
+    ReasonCode.INVALID_STRICTNESS: ReasonSpec(
+        ErrorClass.VALIDATION,
+        status.HTTP_400_BAD_REQUEST,
+        "Choose Lenient, Standard or Strict.",
         "",
         retryable=False,
     ),

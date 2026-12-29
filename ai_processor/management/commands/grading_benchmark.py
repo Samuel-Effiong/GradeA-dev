@@ -112,6 +112,14 @@ class Command(BaseCommand):
             help="Write this run's metrics to the given path.",
         )
         parser.add_argument(
+            "--strictness",
+            choices=["lenient", "standard", "strict"],
+            help="Epic I-2 push 2: grade every paper at this level, with the "
+            "second opinion off (plan §4.6). Live or record mode is billed; "
+            "the owner approves the cost first. Pass --no-history so the "
+            "accuracy history keeps only today's normal runs.",
+        )
+        parser.add_argument(
             "--allow-non-debug",
             action="store_true",
             help="Run outside DEBUG anyway. This creates (or tops up) a "
@@ -152,6 +160,7 @@ class Command(BaseCommand):
             assignment_keys=options.get("assignments"),
             student_keys=options.get("students"),
             progress=None if options["as_json"] else self._progress,
+            strictness=options.get("strictness"),
         )
 
         report = scoring.score_run(run)
@@ -160,6 +169,7 @@ class Command(BaseCommand):
             "mode": mode,
             "generated_at": timezone.now().isoformat(),
             "model_calls": run["model_calls"],
+            "strictness": run.get("strictness"),
             "second_opinion_models": list(
                 getattr(settings, "GRADING_SECOND_OPINION_MODELS", [])
             ),

@@ -50,6 +50,15 @@ FALLBACK_NOT_APPLICABLE = "not_applicable"
 #: release is running.
 RELEASE_NONE = "none"
 
+#: Epic I-2 push 2 (BE-I-03): where the run's strictness level came from and
+#: its text's version, written beside the label by the same save and copied
+#: into every history entry. Not in LABEL_FIELDS, whose six columns the
+#: BE-I-04 tests and docs pin.
+STRICTNESS_LABEL_FIELDS = (
+    "grading_strictness_source",
+    "grading_strictness_version",
+)
+
 #: The six columns, in the order the model declares them.
 LABEL_FIELDS = (
     "grading_prompt_version",

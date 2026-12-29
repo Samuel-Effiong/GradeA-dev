@@ -123,10 +123,10 @@ class TheLabelsShapeTest(_RunCase):
         self.assertEqual(label["grading_config_version"], run.config.version)
         self.assertEqual(label["grading_prompt_version"], run.prompt_version)
 
-    def test_strictness_is_not_yet_set(self):
-        self.assertEqual(
-            self.label()["grading_strictness"], grading_label.STRICTNESS_NOT_YET_SET
-        )
+    def test_strictness_is_the_runs_level(self):
+        # Epic I-2 push 2: a run with no level read is Standard, the system
+        # default; not_yet_set stays only as the column's db_default.
+        self.assertEqual(self.label()["grading_strictness"], "standard")
 
     def test_a_long_model_name_is_cut_to_the_column_not_refused(self):
         self.run_.keep_answers("m" * 400, 1)

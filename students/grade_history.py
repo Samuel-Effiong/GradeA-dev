@@ -29,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from . import held_hand_edits
-from .grading_label import LABEL_FIELDS
+from .grading_label import LABEL_FIELDS, STRICTNESS_LABEL_FIELDS
 
 #: The result columns copied, by the same name, from the row (or from the
 #: held result) into the entry.
@@ -50,6 +50,7 @@ COPIED_FIELDS = (
     "was_regraded",
     "regraded_at",
     *LABEL_FIELDS,
+    *STRICTNESS_LABEL_FIELDS,
 )
 
 

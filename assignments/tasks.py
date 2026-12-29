@@ -833,10 +833,15 @@ def grade_engine_async(
     processing_task_id=None,
     only_if_ungraded=False,
     scheduled_for=None,
+    strictness=None,
 ):
     if already_succeeded(processing_task_id):
         return {"status": states.SUCCESS, "submission_id": submission_id}
     saved = audited = False
+    # Epic I-2 push 2: a level the request chose - in the message (a
+    # scheduled run) or on the tracked task (grade-async, grade-all, a
+    # queued batch item). Anything else is decided when the run starts.
+    strictness = strictness or requested_strictness(processing_task_id)
     started_for = datetime.fromisoformat(scheduled_for) if scheduled_for else None
 
     def finish(graded):
@@ -927,6 +932,7 @@ def grade_engine_async(
                 on_saved=finish,
                 **({"only_if_ungraded": True} if only_if_ungraded else {}),
                 **({"scheduled_for": started_for} if started_for else {}),
+                **({"strictness": strictness} if strictness else {}),
             )
         except SubmissionGradingInProgressError as exc:
             if (
@@ -1975,7 +1981,12 @@ def _refuse_batch_without_rubric(assignment, submissions, session, actor):
 
 @shared_task(bind=True, max_retries=3, throws=(ExpectedUserError,))
 def grade_batch_async(
-    self, user_id, assignment_id, batch_id=None, processing_task_id=None
+    self,
+    user_id,
+    assignment_id,
+    batch_id=None,
+    processing_task_id=None,
+    strictness=None,
 ):
     submissions = StudentSubmission.objects.filter(
         assignment_id=assignment_id, graded_at__isnull=True
@@ -2060,6 +2071,8 @@ def grade_batch_async(
                 else None
             ),
             only_if_ungraded=True,
+            # Epic I-2 push 2: a level chosen when the run was scheduled.
+            strictness=strictness,
         )
 
 
@@ -2074,6 +2087,7 @@ def _dispatch_tracked_grading(
     request=None,
     batch_id=None,
     adopt=(),
+    strictness=None,
 ):
     """Grade each submission as a tracked batch item, as grade-all does
     (FR-A-07 S7a): the session then answers in session-results' per-item
@@ -2111,6 +2125,7 @@ def _dispatch_tracked_grading(
                 first_index,
                 request,
                 adopt,
+                strictness,
             )
     pairs = []
     for item_index, submission in enumerate(submissions, start=first_index):
@@ -2121,7 +2136,7 @@ def _dispatch_tracked_grading(
             assignment=assignment,
             submission=submission,
             file_name=f"Submission for {submission.student.get_full_name()}",
-            meta={"step": "Queued for batch grading"},
+            meta={"step": "Queued for batch grading", **strictness_meta(strictness)},
             item_index=item_index,
         )
         task = _launch_tracked_grading(
@@ -2148,6 +2163,7 @@ def _dispatch_as_batch_job(
     first_index,
     request,
     adopt,
+    strictness=None,
 ):
     """The flag-on batch (plan 08 §3.7): one job, k papers held and launched
     on commit, the rest waiting."""
@@ -2166,7 +2182,10 @@ def _dispatch_as_batch_job(
                     assignment=assignment,
                     submission=submission,
                     file_name=f"Submission for {submission.student.get_full_name()}",
-                    meta={"step": "Queued for batch grading"},
+                    meta={
+                        "step": "Queued for batch grading",
+                        **strictness_meta(strictness),
+                    },
                     item_index=item_index,
                 )
             )
@@ -2817,3 +2836,32 @@ def sweep_pending_assignments(self):
     """Every 15 minutes (owner, 2026-12-13): end the assignments still shown
     as processing whose task stopped (assignments.pending.sweep)."""
     return pending.sweep()
+
+
+# -- Epic I-2 push 2: a request's strictness level on a tracked task --------
+
+#: The key of a tracked task's meta that holds the level a request chose.
+STRICTNESS_META_KEY = "strictness"
+
+
+def strictness_meta(level):
+    """What a tracked task's meta holds for a request's level: nothing when
+    the request chose none, so the other callers' meta is unchanged."""
+    return {STRICTNESS_META_KEY: level} if level else {}
+
+
+def requested_strictness(processing_task_id):
+    """The level a request chose, from its tracked task's meta, or None.
+    Meta is merged on every update, so the level survives a retry and a
+    queued launch."""
+    from ai_processor.strictness import is_level
+
+    if not processing_task_id:
+        return None
+    meta = (
+        BackgroundProcessingTask.objects.filter(pk=processing_task_id)
+        .values_list("meta", flat=True)
+        .first()
+    )
+    level = (meta or {}).get(STRICTNESS_META_KEY) if isinstance(meta, dict) else None
+    return level if is_level(level) else None

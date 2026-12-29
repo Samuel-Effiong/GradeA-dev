@@ -45,6 +45,7 @@
     "school": null,
     "settings": {
       "default_grade_level": null,
+      "default_strictness": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -99,6 +100,7 @@
     "school": null,
     "settings": {
       "default_grade_level": null,
+      "default_strictness": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -153,6 +155,7 @@
     "school": null,
     "settings": {
       "default_grade_level": null,
+      "default_strictness": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -207,6 +210,7 @@
     "school": null,
     "settings": {
       "default_grade_level": null,
+      "default_strictness": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -239,6 +243,7 @@
     "school": null,
     "settings": {
       "default_grade_level": null,
+      "default_strictness": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,
@@ -335,6 +340,7 @@
     "school": null,
     "settings": {
       "default_grade_level": null,
+      "default_strictness": null,
       "id": "<uuid>",
       "notify_assignment_due_reminder": false,
       "notify_at_risk_student_alerts": false,

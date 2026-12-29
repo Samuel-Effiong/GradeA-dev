@@ -54,10 +54,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from ai_processor.grading_config import GradingConfig
+from ai_processor.strictness import Resolved
 from ai_processor.vote import majority_model
 
 #: Kept equal to the words in students/grading_label.py (a test compares
 #: them); not imported, so ai_processor stays free of the students app.
+#: Since Epic I-2 push 2 no run writes it; it stays on older grades.
 STRICTNESS_NOT_YET_SET = "not_yet_set"
 MODEL_DETERMINISTIC = "deterministic"
 MODEL_UNKNOWN = "unknown"
@@ -91,6 +93,9 @@ class GradingRun:
     prompt_version: str
     #: A re-grade: the saved marks are not read. Fresh marks are still saved.
     marks_afresh: bool = False
+    #: Epic I-2 push 2: the level and its source, decided once at the start
+    #: (students/strictness.py). The system default, Standard, unless given.
+    strictness: Resolved = field(default_factory=Resolved)
     #: The model of each freshly marked answer, one item per answer; None
     #: for a model the provider did not name.
     fresh_answers: list = field(default_factory=list)
@@ -102,7 +107,7 @@ class GradingRun:
     second_opinions: list = field(default_factory=list)
 
     @classmethod
-    def start(cls, marks_afresh=False):
+    def start(cls, marks_afresh=False, strictness=None):
         # Local import: ai_processor.services imports this module.
         from ai_processor import services
 
@@ -110,6 +115,7 @@ class GradingRun:
             config=GradingConfig.read(),
             prompt_version=services.GRADING_ASSIGNMENT_PROMPT.version,
             marks_afresh=marks_afresh,
+            strictness=strictness or Resolved(),
         )
 
     # -- gathering ---------------------------------------------------------
@@ -191,10 +197,19 @@ class GradingRun:
         return {
             "grading_prompt_version": self.prompt_version[:VERSION_MAX_LENGTH],
             "grading_config_version": self.config.version,
-            "grading_strictness": STRICTNESS_NOT_YET_SET,
+            "grading_strictness": self.strictness.level,
             "grading_model": self._grading_model()[:MODEL_MAX_LENGTH],
             "grading_fallback_used": fallback_used,
             "grading_release": self.config.release,
+        }
+
+    def strictness_label(self):
+        """Where the level came from and its version (Epic I-2 push 2),
+        written beside the label (students.grading_label
+        .STRICTNESS_LABEL_FIELDS)."""
+        return {
+            "grading_strictness_source": self.strictness.source,
+            "grading_strictness_version": self.strictness.version,
         }
 
     def fresh_backup_used(self):

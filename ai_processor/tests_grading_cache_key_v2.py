@@ -403,8 +403,9 @@ class TheSavedAnswersEnvelopeTest(_PipelineCase):
         self.assertIn("served_model", values[0])
         self.assertIsNone(values[0]["served_model"])
 
-    def test_the_keys_are_version_two(self, mock_execute):
-        self.assertEqual(grading_cache.CACHE_VERSION, "v2")
+    def test_the_keys_are_version_three(self, mock_execute):
+        # Epic I-2 push 2: v3 adds the strictness version to the key.
+        self.assertEqual(grading_cache.CACHE_VERSION, "v3")
 
     def test_an_entry_that_is_not_an_envelope_is_a_miss(self, mock_execute):
         """Whatever sits under a key and is not our envelope (an older

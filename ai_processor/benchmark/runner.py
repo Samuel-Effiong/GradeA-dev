@@ -309,9 +309,15 @@ def execute_benchmark(
     student_keys=None,
     recordings_dir=RECORDINGS_DIR,
     progress=None,
+    strictness=None,
 ):
     """
     Grade every (assignment, student) pair and return the raw run.
+
+    `strictness` (Epic I-2 push 2, plan §4.6): grade every paper at that
+    level, as a request would, with the second opinion off. The second
+    grader only flags, it never changes a score, so it adds cost and nothing
+    to the levels' comparison. None: today's run, unchanged.
 
     `user` must be a TEACHER with an active subscription and a credit
     wallet — see billing/tests/test_execute_graded_task.py's fixture, and
@@ -320,7 +326,14 @@ def execute_benchmark(
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
 
+    from ai_processor.grading_run import GradingRun
     from ai_processor.services import AIProcessor, ai_processor
+    from ai_processor.strictness import Resolved, Strictness, StrictnessSource
+
+    benchmark_settings = _benchmark_settings()
+    if strictness is not None:
+        Strictness(strictness)  # a ValueError for anything else
+        benchmark_settings["GRADING_SECOND_OPINION_ENABLED"] = False
 
     tape = _Tape(mode, recordings_dir)
     # Name-mangled private method: mypy can't see it, but this is the
@@ -328,7 +341,7 @@ def execute_benchmark(
     original = AIProcessor._AIProcessor__ai_model  # type: ignore[attr-defined]
     results = []
 
-    with override_settings(**_benchmark_settings()):
+    with override_settings(**benchmark_settings):
         with patch.object(AIProcessor, "_AIProcessor__ai_model", tape.wrap(original)):
             for assignment, student in iter_cases(assignment_keys, student_keys):
                 specs = submissions_module.answers_for(assignment.key, student.key)
@@ -353,6 +366,17 @@ def execute_benchmark(
                         user,
                         assignment.as_assignment_questions(),
                         answers,
+                        **(
+                            {
+                                "run": GradingRun.start(
+                                    strictness=Resolved(
+                                        strictness, StrictnessSource.REQUEST.value
+                                    )
+                                )
+                            }
+                            if strictness is not None
+                            else {}
+                        ),
                     )
                 except Exception as exc:  # surfaced per-case, never fatal
                     record["error"] = f"{type(exc).__name__}: {exc}"
@@ -368,6 +392,7 @@ def execute_benchmark(
         "results": results,
         "model_calls": tape.calls,
         "total_tokens": tape.tokens,
+        "strictness": strictness,
         "recordings": str(Path(recordings_dir)),
         # Exactly the model calls THIS run made, for the run archive.
         # Filtered by used_keys because in record mode tape.entries also

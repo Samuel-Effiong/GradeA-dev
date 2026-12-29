@@ -26,6 +26,7 @@ from billing.context import (
 )
 from students.serializers import StudentSerializer
 from students.services import get_grade_details
+from students.strictness import StrictnessField
 from tags import services as tag_services
 from tags.assignment_field import tags_enabled
 from tags.models import Tag
@@ -148,6 +149,9 @@ class CourseSerializer(serializers.ModelSerializer):
 
     # Null is accepted and stored as "" (owner, 2026-12-22).
     description = NullAsEmptyTextField(required=False, allow_blank=True)
+    # Epic I-2 push 2 (BE-I-03): how strictly the course's papers are marked
+    # when the assignment sets nothing. Teacher only.
+    strictness = StrictnessField()
 
     class Meta:
         model = Course
@@ -164,6 +168,7 @@ class CourseSerializer(serializers.ModelSerializer):
             "students",
             "assignments",
             "grade_level",
+            "strictness",
         ]
         read_only_fields = ["id", "created_at", "teacher"]
 
@@ -180,7 +185,7 @@ class CourseSerializer(serializers.ModelSerializer):
         }
 
     #: Owner 2026-12-13: the teacher's settings, never in a student's payload.
-    TEACHER_ONLY_FIELDS = ("subject", "grade_level")
+    TEACHER_ONLY_FIELDS = ("subject", "grade_level", "strictness")
 
     def validate_session(self, value):
         """Ensure a course can only be attached to a session the requesting

@@ -33,6 +33,9 @@ ANSWERS_UNREADABLE = "answers_unreadable"
 #: `left_out` of an answers_unreadable reason when nothing could be read.
 ALL_LEFT_OUT = "all"
 AI_REPLY_CORRECTED = "ai_reply_corrected"
+#: Epic I-2 push 2 (BE-I-08, plan §4.5): the AI reported a confidence below
+#: AI_CONFIDENCE_THRESHOLD. Moderate tier; numbers only.
+LOW_CONFIDENCE = "low_confidence"
 
 #: What a teacher reads for a reason about the paper (owner, 2026-12-13).
 #: A reason about one question uses its upload flag's sentence
@@ -43,6 +46,8 @@ ALL_ANSWERS_UNREADABLE_MESSAGE = "The answers on this paper couldn't be read."
 AI_REPLY_CORRECTED_MESSAGE = (
     "The AI's marking had an error that we corrected. Please check this grade."
 )
+#: Approved by the owner (W2, 2026-12-27).
+LOW_CONFIDENCE_MESSAGE = "The AI wasn't confident about this grade. Please check it."
 
 #: The reasons the second AI used to file (before R1). Kept on old rows for
 #: the record; they rank nothing and a teacher is not sent them.
@@ -112,7 +117,7 @@ def _tier_and_key(reason):
     if kind == EXTRACTION_FLAG:
         tier = extraction_flag_tier(reason)
         return tier, review_sort_key(tier, 1.0 if tier == "critical" else None)
-    # ai_reply_corrected, score_mismatch, and any reason this code does not know: moderate,
+    # ai_reply_corrected, score_mismatch, low_confidence, and any reason this code does not know: moderate,
     # nothing measures how far off it may be.
     return "moderate", review_sort_key("moderate", None)
 
@@ -151,7 +156,7 @@ def reason_level(reason):
         )
     if kind == ANSWER_NOT_FOUND_REASON:
         return QUESTION_LEVEL
-    if kind in (AI_REPLY_CORRECTED, SCORE_MISMATCH):
+    if kind in (AI_REPLY_CORRECTED, SCORE_MISMATCH, LOW_CONFIDENCE):
         # The sentence is about the grade as a whole.
         return ASSIGNMENT_LEVEL
     return None
@@ -184,6 +189,8 @@ def reason_message(reason):
         )
     if kind == AI_REPLY_CORRECTED:
         return AI_REPLY_CORRECTED_MESSAGE
+    if kind == LOW_CONFIDENCE:
+        return LOW_CONFIDENCE_MESSAGE
     if kind == SCORE_MISMATCH:
         return score_mismatch.message(reason)
     return None
@@ -266,3 +273,24 @@ def answers_unreadable(reasons):
         isinstance(reason, dict) and reason.get("type") == ANSWERS_UNREADABLE
         for reason in (reasons if isinstance(reasons, list) else [])
     )
+
+
+def reported_confidence(raw):
+    """The AI's own confidence on the 0-100 scale, or None when it is
+    unknown (Epic I-2 push 2, BE-I-08, plan §4.5).
+
+    Unknown: missing, not a number (a bool is not one), or out of range.
+    A float from 0 to 1.0 (a value written with a decimal point, such as
+    0.85) is a fraction and is multiplied by 100; the integers 0 and 1 stay
+    on the 0-100 scale. The stored `grading_confidence` column is not
+    changed by this."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if isinstance(raw, float):
+        if raw != raw:  # NaN
+            return None
+        if 0.0 <= raw <= 1.0:
+            return raw * 100
+    if 0 <= raw <= 100:
+        return float(raw)
+    return None

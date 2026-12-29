@@ -48,6 +48,9 @@ from students.models import StudentSubmission
 from students.services import grade_engine
 from users.models import CustomUser, UserTypes
 
+#: Epic I-2 push 2: a run with no level read is Standard, the system default.
+SYSTEM_DEFAULT_LEVEL = "standard"
+
 MAIN = ai_services.MAIN_MODEL
 BACKUP = ai_services.GRADING_FALLBACK_MODELS[0]
 TABLE = StudentSubmission._meta.db_table
@@ -144,7 +147,7 @@ class TheLabelIsSavedWithTheGradeTest(_GradingCase):
             {
                 "grading_prompt_version": ai_services.GRADING_ASSIGNMENT_PROMPT.version,
                 "grading_config_version": run.config.version,
-                "grading_strictness": grading_label.STRICTNESS_NOT_YET_SET,
+                "grading_strictness": SYSTEM_DEFAULT_LEVEL,
                 "grading_model": MAIN,
                 "grading_fallback_used": grading_label.FALLBACK_NO,
                 "grading_release": run.config.release,
@@ -429,7 +432,7 @@ class TheAuditEntryTest(_GradingCase):
     def test_it_carries_the_settings_version_and_the_strictness(self):
         metadata = self.emitted_metadata(("keep_answers", (MAIN, 1)))
         self.assertRegex(metadata["grading_config_version"], r"\Acfg:[0-9a-f]{12}\Z")
-        self.assertEqual(metadata["strictness"], grading_label.STRICTNESS_NOT_YET_SET)
+        self.assertEqual(metadata["strictness"], SYSTEM_DEFAULT_LEVEL)
         self.assertEqual(
             metadata["prompt_version"], ai_services.GRADING_ASSIGNMENT_PROMPT.version
         )
@@ -485,9 +488,7 @@ class TheAuditEntryTest(_GradingCase):
             _label_in_the_database(self.submission)["grading_fallback_used"],
             grading_label.FALLBACK_YES,
         )
-        self.assertEqual(
-            event.metadata["strictness"], grading_label.STRICTNESS_NOT_YET_SET
-        )
+        self.assertEqual(event.metadata["strictness"], SYSTEM_DEFAULT_LEVEL)
 
 
 class TheBackupMeasurementTest(SimpleTestCase):

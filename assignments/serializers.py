@@ -21,6 +21,7 @@ from students.feedback_projection import (
 )
 from students.flag_serializers import UPLOAD_MISMATCH_HELP, ReviewFlagSerializer
 from students.models import StudentSubmission
+from students.strictness import StrictnessField
 from tags.assignment_field import AssignmentTagsFieldMixin
 from users.models import UserTypes
 
@@ -362,6 +363,8 @@ class AssignmentListSerializer(AssignmentTagsFieldMixin, serializers.ModelSerial
             "scheduled_grading_at",
             "grading_task_name",
             "is_grading_scheduled",
+            # Epic I-2 push 2 (BE-I-03): the assignment's own level, or null.
+            "strictness",
         ]
         read_only_fields = [
             "created_at",
@@ -502,6 +505,8 @@ class AssignmentDetailSerializer(AssignmentTagsFieldMixin, serializers.ModelSeri
             "scheduled_grading_at",
             "grading_task_name",
             "is_grading_scheduled",
+            # Epic I-2 push 2 (BE-I-03): the assignment's own level, or null.
+            "strictness",
         ]
         read_only_fields = [
             "created_at",
@@ -805,6 +810,8 @@ class AssignmentTextSerializer(serializers.Serializer):
     )
     due_date = serializers.DateTimeField(required=False, allow_null=True)
     auto_grade_on_due_date = serializers.BooleanField(required=False, default=False)
+    # Epic I-2 push 2 (BE-I-03): how strictly this assignment is marked.
+    strictness = StrictnessField()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -878,6 +885,7 @@ class AssignmentTextSerializer(serializers.Serializer):
         instance.auto_grade_on_due_date = validated_data.get(
             "auto_grade_on_due_date", instance.auto_grade_on_due_date
         )
+        instance.strictness = validated_data.get("strictness", instance.strictness)
         instance.save()
         return instance
 
@@ -917,8 +925,34 @@ class AssignmentGradeAllSubmissionsSerializer(serializers.Serializer):
     status = serializers.CharField(max_length=255)
 
 
+#: Epic I-2 push 2 (BE-I-03, BE-I-05): the optional level of one grading
+#: request. Checked by students.strictness.requested_level, which refuses
+#: anything else with a coded 400 INVALID_STRICTNESS.
+STRICTNESS_REQUEST_HELP = (
+    "Optional: lenient, standard or strict, for this run only. It wins over "
+    "the assignment's, the course's and the teacher's default level; "
+    "without it the most specific of those is used, else standard. "
+    "Anything else is refused with 400 INVALID_STRICTNESS."
+)
+
+
+class GradeRequestSerializer(serializers.Serializer):
+    """The body of a grade request: optional."""
+
+    strictness = serializers.CharField(
+        required=False, allow_null=True, help_text=STRICTNESS_REQUEST_HELP
+    )
+
+
 class ScheduleGradingSerializer(serializers.Serializer):
     schedule_time = serializers.DateTimeField()
+    strictness = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text=STRICTNESS_REQUEST_HELP
+        + " Kept with the schedule; any other level is decided when the run "
+        "starts.",
+    )
 
 
 class ScheduledGradingResponseSerializer(serializers.Serializer):

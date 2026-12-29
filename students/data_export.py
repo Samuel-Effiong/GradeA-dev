@@ -285,6 +285,9 @@ EXPORT_OMITTED = {
         "grading_prompt_version": _GRADING_RUN,
         "grading_config_version": _GRADING_RUN,
         "grading_strictness": _GRADING_RUN,
+        # Epic I-2 push 2: where the level came from and its prompt version.
+        "grading_strictness_source": _GRADING_RUN,
+        "grading_strictness_version": _GRADING_RUN,
         "grading_model": _GRADING_RUN,
         "grading_fallback_used": _GRADING_RUN,
         "grading_release": _GRADING_RUN,
@@ -342,7 +345,12 @@ EXPORT_OMITTED = {
         "id": "internal row id",
         "user": "the student themselves",
     },
-    "users.Settings": {"id": "internal row id", "user": "the student themselves"},
+    "users.Settings": {
+        "id": "internal row id",
+        "user": "the student themselves",
+        # Epic I-2 push 2: a teacher's marking level; a student has none.
+        "default_strictness": _GRADING_RUN,
+    },
 }
 
 #: What a teacher sees of the student's account (R5).

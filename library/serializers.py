@@ -7,6 +7,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from assignments.models import AssignmentTypes
+from students.strictness import StrictnessField
 from tags import services as tag_services
 from tags.serializers import TagSerializer
 
@@ -30,6 +31,7 @@ _CONTENT = (
     "questions",
     "self_assessment",
     "custom_ai_prompt",
+    "strictness",
     "ai_generated",
 )
 
@@ -107,6 +109,8 @@ class LibraryEntryWriteSerializer(serializers.Serializer):
     custom_ai_prompt = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    # Epic I-2 push 2: the entry's strictness, copied with its content.
+    strictness = StrictnessField()
     ai_generated = serializers.BooleanField(required=False)
     tag_ids = serializers.ListField(
         child=_TagId(),

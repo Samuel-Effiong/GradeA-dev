@@ -8,6 +8,7 @@ from django.db.models.functions import Now
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from ai_processor.strictness import Strictness
 from lessons.models import GradeLevel
 
 
@@ -172,6 +173,11 @@ class Course(models.Model):
     # when not set, never "".
     grade_level = models.CharField(
         max_length=16, choices=GradeLevel.choices, null=True, blank=True
+    )
+    #: Epic I-2 push 2 (BE-I-03): how strictly this course's papers are
+    #: marked when the assignment sets nothing. Null: not set.
+    strictness = models.CharField(
+        max_length=16, choices=Strictness.choices, null=True, blank=True
     )
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
