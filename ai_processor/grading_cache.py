@@ -77,7 +77,9 @@ CACHE_KEY_PREFIX = "grading_answer_cache"
 # v2 (BE-I-04 slice B): the key now holds everything that is sent to the AI
 # for one question, and the stored value is an envelope. Entries written
 # under v1 are never found again; they expire by their own lifetime.
-CACHE_VERSION = "v2"
+# v3 (Epic I-2 push 2): the key holds the run's strictness version. Every
+# answer saved under v2 misses once after the deploy.
+CACHE_VERSION = "v3"
 
 
 #: `graded_by` when the provider did not say which model answered.
@@ -119,6 +121,9 @@ class MatchContext:
     custom_instructions: str
     prompt_version: str
     config_version: str
+    #: Epic I-2 push 2: the level's text version (ai_processor/strictness.py),
+    #: so the same answer at two levels is two keys.
+    strictness_version: str = ""
 
     @classmethod
     def for_run(cls, assignment_model, run, custom_instructions):
@@ -131,6 +136,7 @@ class MatchContext:
             custom_instructions=custom_instructions or "",
             prompt_version=run.prompt_version,
             config_version=run.config.version,
+            strictness_version=run.strictness.version,
         )
 
 
@@ -165,7 +171,11 @@ def build_cache_key(
     transcription_notes=None,
 ):
     """One key per (question as sent, answer as sent, assignment context,
-    prompt version, settings version, intended model).
+    prompt version, settings version, strictness version, intended model).
+
+    The strictness version (Epic I-2 push 2) is the level plus a hash of
+    its prompt text, so a Lenient grade never answers a Strict run and a
+    change to a level's wording starts a fresh cache for that level.
 
     The answer as sent is its text, its `answer_status` and its
     `transcription_notes`: two answers with the same text, one blank and
@@ -199,6 +209,7 @@ def build_cache_key(
         context.assignment_id,
         context.prompt_version,
         context.config_version,
+        context.strictness_version,
         context.assignment_title,
         context.assignment_instructions,
         context.custom_instructions,

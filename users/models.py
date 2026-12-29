@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from encrypted_model_fields.fields import EncryptedCharField
 
+from ai_processor.strictness import Strictness
 from AutoGrader.image_formats import to_profile_webp
 from lessons.models import GradeLevel
 from users.services import OTPManager
@@ -524,6 +525,12 @@ class Settings(models.Model):
     #: grade back here on every request.
     default_grade_level = models.CharField(
         max_length=16, choices=GradeLevel.choices, null=True, blank=True
+    )
+    #: Epic I-2 push 2 (BE-I-03): the teacher's own default strictness,
+    #: used for their courses' runs when neither the assignment nor the
+    #: course sets one. Null: not set (the system default, Standard).
+    default_strictness = models.CharField(
+        max_length=16, choices=Strictness.choices, null=True, blank=True
     )
 
 

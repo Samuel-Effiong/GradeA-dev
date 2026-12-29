@@ -5,6 +5,7 @@ from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from ai_processor.strictness import UNRECORDED
 from students.grading_label import FIRST_FORM_NOTE, UNLABELLED
 
 
@@ -159,8 +160,9 @@ class StudentSubmission(models.Model):
         default=UNLABELLED,
         db_default=UNLABELLED,
         help_text=(
-            "How strictly the work was marked. 'not_yet_set' until the "
-            "strictness scale exists. " + FIRST_FORM_NOTE
+            "How strictly the work was marked: lenient, standard or strict "
+            "(Epic I-2 push 2); 'not_yet_set' on grades made before the scale "
+            "existed. " + FIRST_FORM_NOTE
         ),
     )
     grading_model = models.CharField(
@@ -191,6 +193,26 @@ class StudentSubmission(models.Model):
             "The release of the system that did the grading, or 'none' "
             "when the host does not say. Covers what the settings version "
             "cannot: text and rules written directly in the code. " + FIRST_FORM_NOTE
+        ),
+    )
+    # Epic I-2 push 2 (BE-I-03): where the level came from and its text's
+    # version. 'unrecorded' on rows graded before push 2.
+    grading_strictness_source = models.CharField(
+        max_length=32,
+        default=UNRECORDED,
+        db_default=UNRECORDED,
+        help_text=(
+            "Where the strictness level came from: request, assignment, "
+            "course, teacher_default or system_default. " + FIRST_FORM_NOTE
+        ),
+    )
+    grading_strictness_version = models.CharField(
+        max_length=64,
+        default=UNRECORDED,
+        db_default=UNRECORDED,
+        help_text=(
+            "The level's text version (ai_processor/strictness.py), "
+            "'<level>:<hash>'. " + FIRST_FORM_NOTE
         ),
     )
 
@@ -1183,6 +1205,12 @@ class GradeHistoryEntry(models.Model):
     grading_model = models.CharField(max_length=255, default=UNLABELLED)
     grading_fallback_used = models.CharField(max_length=16, default=UNLABELLED)
     grading_release = models.CharField(max_length=64, default=UNLABELLED)
+    grading_strictness_source = models.CharField(
+        max_length=32, default=UNRECORDED, db_default=UNRECORDED
+    )
+    grading_strictness_version = models.CharField(
+        max_length=64, default=UNRECORDED, db_default=UNRECORDED
+    )
 
     class Meta:
         indexes = [

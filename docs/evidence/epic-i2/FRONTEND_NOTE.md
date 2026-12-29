@@ -134,3 +134,78 @@ No AI call and no credits.
 
 `NO_HELD_REGRADE` (409). `REGRADE_AWAITING_APPROVAL` gets one more
 remediation sentence, for restore. Messages come in the usual coded body.
+
+---
+
+# Marking strictness: frontend note (Epic I-2 push 2)
+
+## What changed
+
+A teacher can choose how strictly the AI marks: `lenient`, `standard` or
+`strict`. The values are codes; the frontend words them (owner-approved
+names: Lenient, Standard, Strict). Lenient and Strict change only how
+partial credit and the benefit of the doubt are judged. Objective
+questions (deterministic marking) and the score arithmetic never change.
+
+**How much the levels move marks.** On the practice set, Lenient raised
+written-answer marks by about 5 points in 100 and Strict lowered them by
+about 1. Objective questions and complete answers are not changed. The UI
+should not promise more than that.
+
+**The most specific level wins**, read once when a grading run starts:
+1. the level sent with the grade request (that run only);
+2. the assignment's level;
+3. the course's level;
+4. the teacher's default (users settings);
+5. else `standard`.
+
+The teacher of the assignment's course is always the one whose default
+counts, whoever starts the run. A scheduled run keeps a level sent with
+the request; any other level is read when the run starts, so a change made
+before then applies.
+
+## Settings fields (all nullable; `null` means "not set here")
+
+| Where | Field |
+|---|---|
+| Assignment create, PATCH and responses (list and detail) | `strictness` |
+| Course create, PATCH and the teacher's responses (not students') | `strictness` |
+| `users/settings/` | `default_strictness` |
+| Department library entry (copied with the content) | `strictness` |
+
+Copying an assignment copies its level. Send `null` (or `""`) to clear.
+
+## Grade routes: optional `strictness` in the body
+
+- POST `submissions/{id}/grade`
+- POST `submissions/{id}/grade-async`
+- POST `submissions/{id}/schedule-grade-async`
+- POST `assignments/{id}/grade-all`
+- POST `assignments/{id}/schedule_grade_all_submission`
+
+Leave it out to use the settings above. It applies to that run only.
+
+## Refusal
+
+`INVALID_STRICTNESS` (400), message "Choose Lenient, Standard or Strict.",
+for any value other than the three codes, null or "", on a grade route or
+a setting. It comes in the usual coded body.
+
+## What is not returned
+
+The level a grade was actually marked at, and where it came from, are
+recorded on the grade and in its history for our own checks. They are
+**not** returned. To show the level before grading, use the settings
+fields above.
+
+## New review reason: `low_confidence`
+
+When the AI's own confidence in a grade is under 80, the submission is put
+in the review queue with a `review_reasons` item:
+
+```json
+{"type": "low_confidence", "confidence": 62, "message": "The AI wasn't confident about this grade. Please check it.", "level": "assignment"}
+```
+
+It is about the paper as a whole (no question number), with moderate
+severity. update-grade and mark-reviewed clear it, like the other reasons.

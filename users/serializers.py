@@ -19,6 +19,7 @@ from AutoGrader.image_formats import ProfileImageField, validate_image_format
 from billing.serializers import CreditWalletSerializer
 from billing.services import AnalyticsService
 from classrooms.models import School
+from students.strictness import StrictnessField
 from users.auth_audit import failure_actor
 from users.exceptions import EnvelopedAuthenticationFailed
 from users.models import (
@@ -37,6 +38,9 @@ logger = logging.getLogger(__name__)
 
 
 class SettingsSerializer(serializers.ModelSerializer):
+    # Epic I-2 push 2 (BE-I-03): the teacher's own default strictness.
+    default_strictness = StrictnessField()
+
     class Meta:
         model = Settings
         fields = [
@@ -51,6 +55,7 @@ class SettingsSerializer(serializers.ModelSerializer):
             "notify_teacher_activity_alerts",
             "notify_at_risk_student_alerts",
             "default_grade_level",
+            "default_strictness",
         ]
         read_only_fields = ["id", "user"]
 

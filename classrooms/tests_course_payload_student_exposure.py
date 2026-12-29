@@ -65,7 +65,8 @@ COURSE_FIELDS = [
 ]
 #: Owner 2026-12-13: the teacher's own setting. A student's payload is
 #: COURSE_FIELDS alone (test_payload_shape_for_students).
-TEACHER_FIELDS = [*COURSE_FIELDS, "grade_level"]
+#: Epic I-2 push 2: the course's marking level, teacher-only too.
+TEACHER_FIELDS = [*COURSE_FIELDS, "grade_level", "strictness"]
 
 
 def make_user(email, user_type, **fields):

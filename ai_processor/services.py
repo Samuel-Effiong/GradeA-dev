@@ -3819,8 +3819,10 @@ Do not include any explanatory text before or after the JSON
         Returns:
             list of question_evaluation dicts from the grading response.
         """
-        system_prompt = GRADING_ASSIGNMENT_PROMPT + self._custom_instructions_block(
-            assignment_model, run
+        system_prompt = (
+            GRADING_ASSIGNMENT_PROMPT
+            + self._strictness_block(run)
+            + self._custom_instructions_block(assignment_model, run)
         )
         assignment_context = self._assignment_context_block(
             assignment_model, batch_number=batch_number, total_batches=total_batches
@@ -4088,8 +4090,10 @@ Do not include any explanatory text before or after the JSON
             dict: The complete final grading JSON matching the output schema
                   defined in GRADING_ASSIGNMENT_PROMPT_5.txt.
         """
-        system_prompt = GRADING_ASSIGNMENT_PROMPT + self._custom_instructions_block(
-            assignment_model, run
+        system_prompt = (
+            GRADING_ASSIGNMENT_PROMPT
+            + self._strictness_block(run)
+            + self._custom_instructions_block(assignment_model, run)
         )
 
         # ── Recalculate score arithmetic in Python — never trust the model ────────
@@ -4512,6 +4516,16 @@ Do not include any explanatory text before or after the JSON
                 "full assignment."
             )
         return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _strictness_block(run=None):
+        """Epic I-2 push 2: the run's strictness level's block, after the
+        grading rules and before the teacher's own instructions. Standard
+        (and a call with no run) adds nothing, so its prompt is today's,
+        byte for byte."""
+        if run is None:
+            return ""
+        return run.strictness.block()
 
     @staticmethod
     def _custom_instructions_block(assignment_model, run=None):
@@ -5163,8 +5177,10 @@ Do not include any explanatory text before or after the JSON
                 f"deterministically) - using single pass grading"
             )
 
-            system_prompt = GRADING_ASSIGNMENT_PROMPT + self._custom_instructions_block(
-                assignment_model, run
+            system_prompt = (
+                GRADING_ASSIGNMENT_PROMPT
+                + self._strictness_block(run)
+                + self._custom_instructions_block(assignment_model, run)
             )
             assignment_context = self._assignment_context_block(assignment_model)
 

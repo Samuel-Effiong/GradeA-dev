@@ -36,6 +36,7 @@ import gzip
 import hashlib
 import json
 import time
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -54,6 +55,15 @@ MODES = (MODE_LIVE, MODE_RECORD, MODE_REPLAY)
 
 class MissingRecordingError(RuntimeError):
     """Replay was asked for a prompt that was never recorded."""
+
+
+class CostCeilingReached(RuntimeError):
+    """A billed call was refused: the run's dollar ceiling would be passed.
+
+    Raised from inside the model call, where the grading code's own retry
+    may catch it; the tape stays stopped, so every later call is refused
+    too and execute_benchmark ends the run after the current paper.
+    """
 
 
 def _content_part_text(item):
@@ -143,12 +153,24 @@ def _fake_response(payload):
 class _Tape:
     """Records and/or replays __ai_model responses."""
 
-    def __init__(self, mode, directory=RECORDINGS_DIR):
+    def __init__(self, mode, directory=RECORDINGS_DIR, cost_ceiling_usd=None):
         self.mode = mode
         self.directory = Path(directory)
         self.entries = {}
         self.tokens = 0
         self.calls = 0
+        # Epic I-2 push 2 (owner, 2026-12-27): a hard dollar stop for a
+        # billed run. The provider's own usage.cost is summed as the run
+        # goes; a call is refused when the total plus the dearest call so
+        # far would pass the ceiling, so the ceiling is never crossed by
+        # more than nothing. A billed reply with no readable cost stops
+        # the run: spend that cannot be counted cannot be capped.
+        self.cost_ceiling_usd = (
+            None if cost_ceiling_usd is None else Decimal(str(cost_ceiling_usd))
+        )
+        self.cost_usd = Decimal("0")
+        self.dearest_call_usd = Decimal("0")
+        self.stopped = None
         # Keys this run actually touched. The entries dict deliberately
         # accumulates across prompt versions (see the merge note below), so
         # by now it holds far more than any single run uses — 223 stored
@@ -229,9 +251,12 @@ class _Tape:
                 self.tokens += payload.get("total_tokens", 0)
                 return _fake_response(payload)
 
+            self._refuse_past_the_ceiling()
             response = original(inner_self, *args, **kwargs)
-            tokens = getattr(getattr(response, "usage", None), "total_tokens", 0) or 0
+            usage = getattr(response, "usage", None)
+            tokens = getattr(usage, "total_tokens", 0) or 0
             self.tokens += tokens
+            cost = self._count_cost(usage)
             # Held in memory for BOTH live and record. Only `record` writes
             # them to disk (see execute_benchmark) — a live run must not
             # silently redefine what replay will serve — but keeping them
@@ -241,6 +266,7 @@ class _Tape:
                 self.entries[key] = {
                     "content": response.choices[0].message.content,
                     "total_tokens": tokens,
+                    "cost_usd": None if cost is None else str(cost),
                     "model": getattr(response, "model", None),
                     # Kept for humans debugging a stale recording; never
                     # read back.
@@ -249,6 +275,31 @@ class _Tape:
             return response
 
         return replacement
+
+    def _refuse_past_the_ceiling(self):
+        if self.cost_ceiling_usd is None:
+            return
+        if self.stopped is None and (
+            self.cost_usd + self.dearest_call_usd > self.cost_ceiling_usd
+        ):
+            self.stopped = (
+                f"ceiling: spent ${self.cost_usd}, the next call could pass "
+                f"${self.cost_ceiling_usd}"
+            )
+        if self.stopped is not None:
+            raise CostCeilingReached(self.stopped)
+
+    def _count_cost(self, usage):
+        from ai_processor.call_record import _cost
+
+        cost = _cost(getattr(usage, "cost", None))
+        if cost is None:
+            if self.cost_ceiling_usd is not None and self.stopped is None:
+                self.stopped = "a billed reply carried no readable cost"
+            return None
+        self.cost_usd += cost
+        self.dearest_call_usd = max(self.dearest_call_usd, cost)
+        return cost
 
 
 def _benchmark_settings():
@@ -309,9 +360,20 @@ def execute_benchmark(
     student_keys=None,
     recordings_dir=RECORDINGS_DIR,
     progress=None,
+    strictness=None,
+    cost_ceiling_usd=None,
 ):
     """
     Grade every (assignment, student) pair and return the raw run.
+
+    `strictness` (Epic I-2 push 2, plan §4.6): grade every paper at that
+    level, as a request would, with the second opinion off. The second
+    grader only flags, it never changes a score, so it adds cost and nothing
+    to the levels' comparison. None: today's run, unchanged.
+
+    `cost_ceiling_usd`: a hard stop for a billed run, in the provider's
+    dollars (usage.cost). Once a call is refused no paper after the
+    current one is graded, and the result's "stopped" says why.
 
     `user` must be a TEACHER with an active subscription and a credit
     wallet — see billing/tests/test_execute_graded_task.py's fixture, and
@@ -320,17 +382,26 @@ def execute_benchmark(
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
 
+    from ai_processor.grading_run import GradingRun
     from ai_processor.services import AIProcessor, ai_processor
+    from ai_processor.strictness import Resolved, Strictness, StrictnessSource
 
-    tape = _Tape(mode, recordings_dir)
+    benchmark_settings = _benchmark_settings()
+    if strictness is not None:
+        Strictness(strictness)  # a ValueError for anything else
+        benchmark_settings["GRADING_SECOND_OPINION_ENABLED"] = False
+
+    tape = _Tape(mode, recordings_dir, cost_ceiling_usd=cost_ceiling_usd)
     # Name-mangled private method: mypy can't see it, but this is the
     # transport seam the whole record/replay design hangs off.
     original = AIProcessor._AIProcessor__ai_model  # type: ignore[attr-defined]
     results = []
 
-    with override_settings(**_benchmark_settings()):
+    with override_settings(**benchmark_settings):
         with patch.object(AIProcessor, "_AIProcessor__ai_model", tape.wrap(original)):
             for assignment, student in iter_cases(assignment_keys, student_keys):
+                if tape.stopped is not None:
+                    break
                 specs = submissions_module.answers_for(assignment.key, student.key)
                 answers = submissions_module.submission_answers_json(
                     assignment.key, student.key
@@ -353,6 +424,17 @@ def execute_benchmark(
                         user,
                         assignment.as_assignment_questions(),
                         answers,
+                        **(
+                            {
+                                "run": GradingRun.start(
+                                    strictness=Resolved(
+                                        strictness, StrictnessSource.REQUEST.value
+                                    )
+                                )
+                            }
+                            if strictness is not None
+                            else {}
+                        ),
                     )
                 except Exception as exc:  # surfaced per-case, never fatal
                     record["error"] = f"{type(exc).__name__}: {exc}"
@@ -368,6 +450,12 @@ def execute_benchmark(
         "results": results,
         "model_calls": tape.calls,
         "total_tokens": tape.tokens,
+        "cost_usd": str(tape.cost_usd),
+        "cost_ceiling_usd": (
+            None if tape.cost_ceiling_usd is None else str(tape.cost_ceiling_usd)
+        ),
+        "stopped": tape.stopped,
+        "strictness": strictness,
         "recordings": str(Path(recordings_dir)),
         # Exactly the model calls THIS run made, for the run archive.
         # Filtered by used_keys because in record mode tape.entries also

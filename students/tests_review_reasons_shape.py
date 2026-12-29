@@ -42,6 +42,7 @@ from students.review_state import (
     ANSWER_NOT_FOUND_REASON,
     ANSWERS_UNREADABLE,
     EXTRACTION_FLAG,
+    LOW_CONFIDENCE,
     SCORE_MISMATCH,
     teacher_review_reasons,
 )
@@ -79,6 +80,7 @@ REASONS: dict[str, dict[str, Any]] = {
         "total_score": 18,
         "questions_total": 15,
     },
+    LOW_CONFIDENCE: {"type": LOW_CONFIDENCE, "confidence": 62},
 }
 CONFIRMED = {"resolved": "confirmed", "by": "t", "at": "2026-12-13T09:00:00+00:00"}
 OVERRIDDEN = {"resolved": "overridden", "by": "t", "at": "2026-12-13T10:00:00+00:00"}
@@ -350,6 +352,10 @@ class ThroughTheRoutesTest(ShapeTestCase, Base):
                 {"question_number": 2, "score_awarded": 2, "max_points": 5},
             ]
         )
+
+    def low_confidence(self):
+        # Epic I-2 push 2 (BE-I-08): the AI's own confidence below 80.
+        return self.graded(grading_confidence=62)
 
     # -- the teacher's routes ---------------------------------------------
 

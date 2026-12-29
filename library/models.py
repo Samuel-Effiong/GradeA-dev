@@ -22,6 +22,7 @@ import uuid
 from django.db import models
 from django.db.models import Q
 
+from ai_processor.strictness import Strictness
 from assignments.models import AssignmentTypes
 from tags.models import Tag
 
@@ -48,6 +49,10 @@ class LibraryEntry(models.Model):
     questions = models.JSONField(null=True, blank=True)
     self_assessment = models.TextField(null=True, blank=True)
     custom_ai_prompt = models.TextField(null=True, blank=True)
+    #: Epic I-2 push 2: an entry carries its assignment's strictness.
+    strictness = models.CharField(
+        max_length=16, choices=Strictness.choices, null=True, blank=True
+    )
     ai_generated = models.BooleanField(default=False)
 
     version = models.PositiveIntegerField(default=1)

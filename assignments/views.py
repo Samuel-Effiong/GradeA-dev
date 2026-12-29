@@ -90,6 +90,7 @@ from lessons import retrieval as lesson_retrieval
 from students.grading_gates import ensure_gradable
 from students.kept_uploads import DoorFile
 from students.models import BackgroundTaskType, BatchUploadSession, BatchUploadType
+from students.strictness import requested_level
 from students.task_tracking import (
     create_processing_task,
     launch_processing_task,
@@ -131,6 +132,7 @@ from .serializers import (  # RubricSerializer,; AssignmentGradeAllSubmissionsSe
     BatchUploadResponseSerializer,
     DoorBatchUploadResponseSerializer,
     GeneratedAssignmentSerializer,
+    GradeRequestSerializer,
     PublishAllGradesResponseSerializer,
     SaveGeneratedAssignmentDraftSerializer,
     ScheduledGradingResponseSerializer,
@@ -599,6 +601,8 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             raw_input_hash=raw_input_hash,
             due_date=due_date,
             auto_grade_on_due_date=auto_grade_on_due_date,
+            # Epic I-2 push 2: the assignment's own level, or null.
+            strictness=serializer.validated_data.get("strictness"),
             **category_fields.picked(serializer.validated_data),
         )
         # Q3 = A2: PUBLISHED waits for the processing that follows.
@@ -691,6 +695,8 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             raw_input_hash=raw_input_hash,
             due_date=due_date,
             auto_grade_on_due_date=auto_grade_on_due_date,
+            # Epic I-2 push 2: the assignment's own level, or null.
+            strictness=serializer.validated_data.get("strictness"),
             **category_fields.picked(serializer.validated_data),
         )
         # Q3 = A2: PUBLISHED waits for the processing that follows.
@@ -791,6 +797,9 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             instance.auto_grade_on_due_date = serializer.validated_data.get(
                 "auto_grade_on_due_date", instance.auto_grade_on_due_date
             )
+            instance.strictness = serializer.validated_data.get(
+                "strictness", instance.strictness
+            )
             category_fields.apply(instance, picked)
             set_status(
                 instance,
@@ -819,6 +828,9 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             )
             instance.auto_grade_on_due_date = serializer.validated_data.get(
                 "auto_grade_on_due_date", instance.auto_grade_on_due_date
+            )
+            instance.strictness = serializer.validated_data.get(
+                "strictness", instance.strictness
             )
             category_fields.apply(instance, picked)
 
@@ -897,6 +909,9 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
         instance.due_date = serializer.validated_data.get("due_date", instance.due_date)
         instance.auto_grade_on_due_date = serializer.validated_data.get(
             "auto_grade_on_due_date", instance.auto_grade_on_due_date
+        )
+        instance.strictness = serializer.validated_data.get(
+            "strictness", instance.strictness
         )
         category_fields.apply(
             instance, category_fields.picked(serializer.validated_data)
@@ -1925,7 +1940,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
     @extend_schema(
         tags=["Assignments"],
-        request=None,
+        request=GradeRequestSerializer,
         responses={
             200: OpenApiResponse(
                 response=BatchUploadResponseSerializer,
@@ -1944,6 +1959,8 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
     def grade_all_submission(self, request, pk=None):
 
         assignment = self.get_object()
+        # Epic I-2 push 2: an optional level for this run (coded 400).
+        strictness = requested_level(request.data)
         # 409 RUBRIC_MISSING before any item is queued (S6d).
         ensure_gradable(assignment)
 
@@ -1969,6 +1986,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             session,
             request=request,
             batch_id=session.id,
+            strictness=strictness,
         )
         tasks_data = [
             {
@@ -2007,6 +2025,8 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
 
         serializer = ScheduleGradingSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        # Epic I-2 push 2: a level chosen now is kept with the schedule.
+        strictness = requested_level(request.data)
 
         scheduled_time = serializer.validated_data["schedule_time"]
 
@@ -2030,7 +2050,7 @@ class AssignmentViewSet(UploadRequestCapMixin, UserCacheMixin, viewsets.ModelVie
             one_off=True,
             enabled=True,
             args=json.dumps([str(request.user.id), str(assignment.id)]),
-            kwargs=json.dumps({}),
+            kwargs=json.dumps({"strictness": strictness} if strictness else {}),
         )
 
         assignment.scheduled_grading_at = scheduled_time

@@ -21,6 +21,7 @@ from ai_processor.extraction_schemas import BLANK, ILLEGIBLE, NOT_FOUND_IN_DOCUM
 from ai_processor.grading_run import GradingRun
 from ai_processor.reading_run import ReadingRun
 from ai_processor.services import (
+    AI_CONFIDENCE_THRESHOLD,
     GRADING_ASSIGNMENT_PROMPT,
     REPLY_CORRECTED,
     ai_processor,
@@ -64,7 +65,7 @@ from .feedback_edits import (
 )
 from .feedback_projection import grading_result_for_formatter
 from .grading_gates import ensure_gradable
-from .grading_label import LABEL_FIELDS, UNLABELLED
+from .grading_label import LABEL_FIELDS, STRICTNESS_LABEL_FIELDS, UNLABELLED
 from .models import (
     BackgroundProcessingTask,
     BackgroundTaskStatus,
@@ -77,8 +78,15 @@ from .models import (
     StudentSubmission,
 )
 from .reading_label import READING_LABEL_FIELDS, apply_reading_label
-from .review_state import ALL_LEFT_OUT, ANSWERS_UNREADABLE, review_state
+from .review_state import (
+    ALL_LEFT_OUT,
+    ANSWERS_UNREADABLE,
+    LOW_CONFIDENCE,
+    reported_confidence,
+    review_state,
+)
 from .signals import invalidate_submission_caches
+from .strictness import resolve as resolve_strictness
 from .task_tracking import (
     cancellable_final_save,
     create_processing_task,
@@ -473,6 +481,8 @@ GRADING_RESULT_FIELDS = (
     # BE-I-04: the grade's label, written by this same UPDATE, so a grade
     # and its label cannot disagree and a grade cannot be missing its label.
     *LABEL_FIELDS,
+    # Epic I-2 push 2: where the level came from and its version.
+    *STRICTNESS_LABEL_FIELDS,
 )
 
 
@@ -932,6 +942,7 @@ def grade_engine(
     only_if_ungraded=False,
     on_saved=None,
     scheduled_for=None,
+    strictness=None,
 ):
     """Grade one paper and save the result. `on_saved(submission)` runs last in
     the transaction that saves it, with the tracked task's row locked: what it
@@ -984,7 +995,9 @@ def grade_engine(
     )
 
     try:
-        return _run_grading_pipeline(user, submission, processing_task_id, on_saved)
+        return _run_grading_pipeline(
+            user, submission, processing_task_id, on_saved, strictness=strictness
+        )
     except BaseException:
         _mark_grading_claim_failed(submission.id)
         raise
@@ -1169,6 +1182,13 @@ def _populate_and_save_grade(
     if mismatch is not None:
         reasons.append(mismatch)
 
+    # Source 7 (Epic I-2 push 2, BE-I-08): the AI said it was not confident,
+    # read from the raw value in its reply (most replies carry none, and
+    # the stored column turns that into 0). Unknown files nothing.
+    confidence = reported_confidence(grading.get("grading_confidence"))
+    if confidence is not None and confidence < AI_CONFIDENCE_THRESHOLD:
+        reasons.append({"type": LOW_CONFIDENCE, "confidence": round(confidence)})
+
     if reasons:
         submission.needs_review = True
         submission.review_reasons = reasons
@@ -1189,7 +1209,7 @@ def _populate_and_save_grade(
     # Epic A S4 (SM note 2): AI grading writes no GRADE_CHANGE. Its
     # before/after go onto the one GRADING_COMPLETED event its caller emits.
     run = run or GradingRun.start()
-    for name, value in run.label().items():
+    for name, value in {**run.label(), **run.strictness_label()}.items():
         setattr(submission, name, value)
     # For emit_grading_completed, which only sees the returned submission:
     # the lists of models are on the run, not on the row. Not a field.
@@ -1240,7 +1260,9 @@ def _formatted_grade_task():
     return celery_app.signature(FORMATTED_GRADE_TASK_NAME)
 
 
-def _run_grading_pipeline(user, submission, processing_task_id, on_saved=None):
+def _run_grading_pipeline(
+    user, submission, processing_task_id, on_saved=None, *, strictness=None
+):
     ensure_task_not_cancelled(processing_task_id)
     answer_json = submission.get_answer()
     submission.ai_graded_at = timezone.now()
@@ -1259,7 +1281,13 @@ def _run_grading_pipeline(user, submission, processing_task_id, on_saved=None):
     # here, above the grading service's retry loop, and handed down. The
     # same run then gives the label that is saved with the grade.
     # A paper that already has a grade is marked afresh (owner, 2026-12-13).
-    run = GradingRun.start(marks_afresh=submission.graded_at is not None)
+    # Epic I-2 push 2: the level, decided once here (students/strictness.py):
+    # the request's, else the assignment's, the course's, the teacher's
+    # default, or Standard.
+    run = GradingRun.start(
+        marks_afresh=submission.graded_at is not None,
+        strictness=resolve_strictness(submission.assignment, strictness),
+    )
 
     with metered_unit(
         processing_task_id=processing_task_id,

@@ -18,6 +18,7 @@ See ai_processor/benchmark/ for the dataset and the metric definitions.
 
 import json
 import logging
+from decimal import Decimal
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -112,6 +113,21 @@ class Command(BaseCommand):
             help="Write this run's metrics to the given path.",
         )
         parser.add_argument(
+            "--strictness",
+            choices=["lenient", "standard", "strict"],
+            help="Epic I-2 push 2: grade every paper at this level, with the "
+            "second opinion off (plan §4.6). Live or record mode is billed; "
+            "the owner approves the cost first. Pass --no-history so the "
+            "accuracy history keeps only today's normal runs.",
+        )
+        parser.add_argument(
+            "--cost-ceiling-usd",
+            type=Decimal,
+            help="Epic I-2 push 2: a hard stop for a billed run, in the "
+            "provider's dollars. No call is made that could pass it; the "
+            "run ends after the current paper and the command fails.",
+        )
+        parser.add_argument(
             "--allow-non-debug",
             action="store_true",
             help="Run outside DEBUG anyway. This creates (or tops up) a "
@@ -152,6 +168,8 @@ class Command(BaseCommand):
             assignment_keys=options.get("assignments"),
             student_keys=options.get("students"),
             progress=None if options["as_json"] else self._progress,
+            strictness=options.get("strictness"),
+            cost_ceiling_usd=options.get("cost_ceiling_usd"),
         )
 
         report = scoring.score_run(run)
@@ -160,6 +178,9 @@ class Command(BaseCommand):
             "mode": mode,
             "generated_at": timezone.now().isoformat(),
             "model_calls": run["model_calls"],
+            "strictness": run.get("strictness"),
+            "cost_usd": run.get("cost_usd"),
+            "stopped": run.get("stopped"),
             "second_opinion_models": list(
                 getattr(settings, "GRADING_SECOND_OPINION_MODELS", [])
             ),
@@ -195,6 +216,9 @@ class Command(BaseCommand):
         # Slow and fragile last, after the operator has already seen the
         # results.
         self._finish_history(recorded)
+
+        if run.get("stopped"):
+            raise CommandError(f"Run stopped early: {run['stopped']}")
 
     # ── run history (Tiers 1-3) ───────────────────────────────────────────
     #

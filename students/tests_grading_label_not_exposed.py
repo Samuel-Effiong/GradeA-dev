@@ -14,7 +14,7 @@ from django.apps import apps
 from django.test import SimpleTestCase
 from rest_framework import serializers as drf
 
-from students.grading_label import LABEL_FIELDS
+from students.grading_label import LABEL_FIELDS, STRICTNESS_LABEL_FIELDS
 from students.models import StudentSubmission
 
 PROJECT_APPS = (
@@ -74,7 +74,9 @@ class NoSerializerExposesTheLabelTest(SimpleTestCase):
                 listed = getattr(serializer_class.Meta, "fields", ())
                 self.assertIsInstance(listed, (list, tuple))
                 fields = set(listed) | set(serializer_class._declared_fields)
-                self.assertEqual(fields & set(LABEL_FIELDS), set())
+                self.assertEqual(
+                    fields & set(LABEL_FIELDS + STRICTNESS_LABEL_FIELDS), set()
+                )
 
     def test_no_submission_serializer_exposes_all_fields_or_excludes(self):
         for serializer_class in _serializer_classes():
@@ -91,4 +93,6 @@ class NoSerializerExposesTheLabelTest(SimpleTestCase):
         for serializer_class in _serializer_classes():
             declared = set(getattr(serializer_class, "_declared_fields", {}))
             with self.subTest(serializer=serializer_class.__qualname__):
-                self.assertEqual(declared & set(LABEL_FIELDS), set())
+                self.assertEqual(
+                    declared & set(LABEL_FIELDS + STRICTNESS_LABEL_FIELDS), set()
+                )

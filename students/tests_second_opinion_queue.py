@@ -64,8 +64,12 @@ def _evaluation(score):
     }
 
 
-def _responder(a_score=15, b_score=15, confidence=50):
-    """Grader A single-pass response + grader B batch response."""
+def _responder(a_score=15, b_score=15, confidence=95):
+    """Grader A single-pass response + grader B batch response.
+
+    Confidence 95 (Epic I-2 push 2): below 80 now files low_confidence;
+    the high-points trigger (15 of 20) still sends these to grader B.
+    """
 
     def respond(**kwargs):
         if kwargs.get("override_model") == B_MODEL:
