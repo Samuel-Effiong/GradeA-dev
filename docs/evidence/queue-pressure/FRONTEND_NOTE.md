@@ -56,11 +56,11 @@ Any other value, an empty one included, is a 400:
   ],
   "features": [
     {"key": "grading", "label": "Grading"},
-    {"key": "assignment_uploads", "label": "Assignment uploads"},
-    {"key": "answer_uploads", "label": "Answer sheet uploads"},
+    {"key": "assignment_uploads", "label": "Assignment Uploads"},
+    {"key": "answer_uploads", "label": "Student Submissions"},
     {"key": "feedback", "label": "Feedback"},
-    {"key": "student_summaries", "label": "Student summaries"},
-    {"key": "lesson_creation", "label": "Lesson creation"}
+    {"key": "student_summaries", "label": "Student Summaries"},
+    {"key": "lesson_creation", "label": "Lesson Creation"}
   ]
 }
 ```

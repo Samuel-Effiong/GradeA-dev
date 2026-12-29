@@ -56,19 +56,19 @@ class Feature:
 
 T = BackgroundTaskType
 #: Ruling 6: the feature filter's groups, in dropdown order (labels approved
-#: by the owner 2026-12-17).
+#: by the owner 2026-12-17; re-approved in title case 2026-12-29).
 FEATURES = {
     "grading": Feature("Grading", (T.SUBMISSION_GRADING, T.BATCH_SUBMISSION_GRADING)),
     "assignment_uploads": Feature(
-        "Assignment uploads",
+        "Assignment Uploads",
         (T.ASSIGNMENT_EXTRACTION, T.ASSIGNMENT_REEXTRACTION, T.BATCH_ASSIGNMENT_UPLOAD),
     ),
     "answer_uploads": Feature(
-        "Answer sheet uploads", (T.ANSWER_EXTRACTION, T.BATCH_ANSWER_UPLOAD)
+        "Student Submissions", (T.ANSWER_EXTRACTION, T.BATCH_ANSWER_UPLOAD)
     ),
     "feedback": Feature("Feedback", (T.FORMATTED_GRADE,)),
-    "student_summaries": Feature("Student summaries", (T.STUDENT_SUMMARY,)),
-    "lesson_creation": Feature("Lesson creation", (T.LESSON_GENERATION,)),
+    "student_summaries": Feature("Student Summaries", (T.STUDENT_SUMMARY,)),
+    "lesson_creation": Feature("Lesson Creation", (T.LESSON_GENERATION,)),
 }
 
 
