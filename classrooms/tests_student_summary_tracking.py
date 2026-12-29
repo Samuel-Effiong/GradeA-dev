@@ -14,6 +14,7 @@ no fallback.
 """
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.urls import reverse
@@ -30,6 +31,14 @@ from students.models import (
 )
 from students.task_context import get_task_context
 from users.models import CustomUser, UserTypes
+
+
+def dispatch_with_its_id(mock_task):
+    """The route gives the task its Celery id up front (one step under the
+    enrollment lock, classrooms/summary_guard.py); Celery answers with it."""
+    mock_task.apply_async.side_effect = lambda *a, task_id=None, **k: SimpleNamespace(
+        id=task_id
+    )
 
 
 class StudentSummaryTaskTrackingTests(APITestCase):
@@ -76,7 +85,7 @@ class StudentSummaryTaskTrackingTests(APITestCase):
 
     @patch("classrooms.views.student_summary_async")
     def test_creates_a_tracked_task_owned_by_the_requesting_teacher(self, mock_task):
-        mock_task.delay.return_value.id = "celery-id-123"
+        dispatch_with_its_id(mock_task)
 
         response = self._request()
 
@@ -86,35 +95,41 @@ class StudentSummaryTaskTrackingTests(APITestCase):
             task_type=BackgroundTaskType.STUDENT_SUMMARY
         )
         self.assertEqual(processing_task.requested_by, self.teacher)
-        self.assertEqual(processing_task.celery_task_id, "celery-id-123")
+        self.assertEqual(processing_task.celery_task_id, str(response.data["task_id"]))
         self.assertEqual(processing_task.status, BackgroundTaskStatus.PENDING)
 
     @patch("classrooms.views.student_summary_async")
     def test_returned_task_id_is_the_celery_id_the_poller_looks_up(self, mock_task):
-        mock_task.delay.return_value.id = "celery-id-123"
+        dispatch_with_its_id(mock_task)
 
         response = self._request()
 
         # The endpoint must hand back the id that task_status resolves
         # against BackgroundProcessingTask.celery_task_id - not the tracking
         # row's own pk, and not an AsyncResult object.
-        self.assertEqual(str(response.data["task_id"]), "celery-id-123")
+        processing_task = BackgroundProcessingTask.objects.get(
+            task_type=BackgroundTaskType.STUDENT_SUMMARY
+        )
+        self.assertEqual(str(response.data["task_id"]), processing_task.celery_task_id)
+        self.assertNotEqual(str(response.data["task_id"]), str(processing_task.pk))
 
     @patch("classrooms.views.student_summary_async")
     def test_the_task_receives_the_processing_task_id(self, mock_task):
-        mock_task.delay.return_value.id = "celery-id-123"
+        dispatch_with_its_id(mock_task)
 
         self._request()
 
         processing_task = BackgroundProcessingTask.objects.get(
             task_type=BackgroundTaskType.STUDENT_SUMMARY
         )
-        _, kwargs = mock_task.delay.call_args
-        self.assertEqual(kwargs["processing_task_id"], str(processing_task.id))
+        _, options = mock_task.apply_async.call_args
+        self.assertEqual(
+            options["kwargs"]["processing_task_id"], str(processing_task.id)
+        )
 
     @patch("classrooms.views.student_summary_async")
     def test_student_and_course_ids_are_recorded_for_context(self, mock_task):
-        mock_task.delay.return_value.id = "celery-id-123"
+        dispatch_with_its_id(mock_task)
 
         self._request()
 
@@ -135,7 +150,7 @@ class StudentSummaryTaskTrackingTests(APITestCase):
     @patch("classrooms.views.student_summary_async")
     def test_the_new_task_is_pollable_through_task_status(self, mock_task):
         """End-to-end: the id this endpoint returns resolves for its owner."""
-        mock_task.delay.return_value.id = "celery-id-123"
+        dispatch_with_its_id(mock_task)
         task_id = self._request().data["task_id"]
 
         status_url = reverse("task-task-status", kwargs={"task_id": str(task_id)})
@@ -147,7 +162,7 @@ class StudentSummaryTaskTrackingTests(APITestCase):
 
     @patch("classrooms.views.student_summary_async")
     def test_another_teacher_cannot_poll_this_summary(self, mock_task):
-        mock_task.delay.return_value.id = "celery-id-123"
+        dispatch_with_its_id(mock_task)
         task_id = self._request().data["task_id"]
 
         intruder = CustomUser.objects.create_user(
@@ -176,6 +191,7 @@ class StudentSummaryTaskTrackingTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertTrue(response.data["cached"])
         mock_task.delay.assert_not_called()
+        mock_task.apply_async.assert_not_called()
         self.assertFalse(
             BackgroundProcessingTask.objects.filter(
                 task_type=BackgroundTaskType.STUDENT_SUMMARY
@@ -186,7 +202,7 @@ class StudentSummaryTaskTrackingTests(APITestCase):
     def test_broker_outage_returns_503_and_marks_the_task_failed(self, mock_task):
         from kombu.exceptions import OperationalError
 
-        mock_task.delay.side_effect = OperationalError("broker down")
+        mock_task.apply_async.side_effect = OperationalError("broker down")
 
         response = self._request()
 
