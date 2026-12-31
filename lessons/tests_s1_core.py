@@ -12,6 +12,7 @@ W6, a save without If-Match with W7. Q18 limits. P0 rows 1, 2, 8, 16.
 
 import datetime
 import importlib
+import json
 import threading
 import uuid
 
@@ -361,7 +362,7 @@ class ApiTests(_LessonWorld):
         self.assertEqual(response.status_code, 200, response.content[:300])
         self.assertEqual(response["ETag"], '"1"')
         body = data(response)
-        self.assertEqual(body["content"], lesson.content)
+        self.assertEqual(json.loads(body["content"]), lesson.content)
         self.assertEqual(body["version"], 1)
         self.assertEqual(body["source"], "UPLOAD")
 
