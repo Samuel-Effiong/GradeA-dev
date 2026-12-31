@@ -702,7 +702,7 @@ class AssignmentDetailStudentSerializer(AssignmentListStudentSerializer):
         submission = self._get_submission(obj)
         return flagged_for_review(submission) if submission else False
 
-    def get_student_submission_raw_input(self, obj):
+    def get_student_submission_raw_input(self, obj) -> str | None:
         # Not the stored column: before release it carries the grade
         # (H-130). Imported here because students.services imports this
         # app's services.
@@ -713,7 +713,7 @@ class AssignmentDetailStudentSerializer(AssignmentListStudentSerializer):
             return answer_document_for_student(submission)
         return None
 
-    def get_assignment_raw_input(self, obj):
+    def get_assignment_raw_input(self, obj) -> str | None:
         """
         Return the full raw_input for teachers.
         For students, regenerate the ProseMirror JSON from the structured
