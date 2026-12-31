@@ -687,9 +687,10 @@ RAW_CLIENT_USERS = {
     ),
     "AutoGrader/response_times.py": (
         1,
-        4,
+        5,
         "API response time (owner 2026-12-17): per-hour histograms in one "
-        "pipeline (HINCRBY bucket, HINCRBY n, EXPIRE, SET NX since) on its own "
+        "pipeline (HINCRBY bucket, HINCRBY n, EXPIRE, SET NX since, SET NX "
+        "kept: the 366-day keep, 2026-12-30) on its own "
         "client with 50 ms timeouts, written after the response is sent. "
         "Counters, not a response cache; the cache API has no hash increment",
     ),
