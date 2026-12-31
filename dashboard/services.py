@@ -1099,20 +1099,9 @@ class TeacherAIContextService:
         course_by_id = {course.id: course for course in courses}
         course_ids = list(course_by_id)
 
-        # Per-assignment aggregates over the ONE `submissions` relation, so
-        # nothing is multiplied by a second join.
+        # Their submission figures are added in _add_assignment_figures.
         assignments = list(
             Assignment.objects.filter(course_id__in=course_ids)
-            .annotate(
-                submission_total=Count("submissions"),
-                graded_total=Count(
-                    "submissions",
-                    filter=Q(submissions__score_percentage__isnull=False),
-                ),
-                average_score=grade_service.mean_percentage(
-                    "submissions__score_percentage"
-                ),
-            )
             .values(
                 "id",
                 "title",
@@ -1122,9 +1111,6 @@ class TeacherAIContextService:
                 "due_date",
                 "created_at",
                 "extraction_confidence",
-                "submission_total",
-                "graded_total",
-                "average_score",
             )
             .order_by("-created_at", "id")
         )
@@ -1149,16 +1135,41 @@ class TeacherAIContextService:
                 "assignment_id",
                 "assignment__course_id",
                 "submission_date",
+                "graded_at",
                 "score_percentage",
                 "grading_confidence",
                 "score",
                 "points",
             )
         )
+        self._add_assignment_figures(assignments, enrolments, submissions)
 
         return self._assemble(
             now, courses, course_by_id, assignments, enrolments, submissions
         )
+
+    @staticmethod
+    def _add_assignment_figures(assignments, enrolments, submissions):
+        """Each assignment's submissions, graded work and average, as its own
+        page shows them (TeacherAdminDashboardView.assignments; owner,
+        2026-12-31): only students still active in the course, graded means a
+        score and a grading time, and the points-weighted average. Worked out
+        from the rows already read, so it costs no query and no join can
+        count a submission twice."""
+        active = {(row["student_id"], row["course_id"]) for row in enrolments}
+        submitted: Counter = Counter()
+        graded = defaultdict(list)
+        for row in submissions:
+            if (row["student_id"], row["assignment__course_id"]) not in active:
+                continue
+            submitted[row["assignment_id"]] += 1
+            if row["score"] is not None and row["graded_at"] is not None:
+                graded[row["assignment_id"]].append((row["score"], row["points"]))
+        for assignment in assignments:
+            scored = graded[assignment["id"]]
+            assignment["submission_total"] = submitted[assignment["id"]]
+            assignment["graded_total"] = len(scored)
+            assignment["average_score"] = grade_service.points_weighted(scored)
 
     def _assemble(
         self, now, courses, course_by_id, assignments, enrolments, submissions
