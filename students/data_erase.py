@@ -14,6 +14,9 @@ Two scopes, decided by who asks (one place, `ERASE_CALLERS`):
   teacher owns: the course-scoped entries in those courses only. The account
   and everything else stay; the risk alert is left as it is (E-Q3).
 
+Either way, the questions and answers that name the student go from their
+teachers' chats (ai_processor.chat_privacy; owner, 2026-12-31).
+
 The activity log and credit records are never touched (KEEP_RECORD; D1,
 D4). Everything runs in one transaction with the student's row locked, so
 a failure anywhere leaves nothing changed. The rulings are in
@@ -30,6 +33,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from ai_processor.chat_privacy import delete_turns_naming
 from audit.emitter import emit
 from audit.enums import AuditAction
 from AutoGrader.reason_codes import CodedError
@@ -127,6 +131,24 @@ def _refusal(student):
     return None
 
 
+def _chat_teachers(student, scope):
+    """Whose chats may name the student: a teacher's erase, the owners of the
+    courses in scope; a full one, every teacher whose course they were in."""
+    Course = apps.get_model("classrooms.Course")
+    if scope.course_ids is not None:
+        courses = Course.objects.filter(pk__in=scope.course_ids)
+    else:
+        enrolled = StudentCourse.objects.filter(student=student)
+        submitted = apps.get_model("students.StudentSubmission").objects.filter(
+            student=student
+        )
+        courses = Course.objects.filter(
+            Q(pk__in=enrolled.values("course_id"))
+            | Q(pk__in=submitted.values("assignment__course_id"))
+        )
+    return set(courses.values_list("teacher_id", flat=True)) - {None}
+
+
 def _delete_entries(student, scope):
     """Delete the student's rows of every DELETE entry in scope; return
     how many rows were deleted (cascades not counted)."""
@@ -185,7 +207,9 @@ def erase_student(student_id, scope, *, by, request=None):
             code = _refusal(student)
             if code is not None:
                 raise CodedError(code)
-        item_count = _delete_entries(student, scope)
+        # First: the enrollments below are how the teachers are found.
+        item_count = delete_turns_naming(student, _chat_teachers(student, scope))
+        item_count += _delete_entries(student, scope)
         if scope.kind == "full":
             wallets = apps.get_model("billing.CreditWallet").objects.filter(
                 user=student

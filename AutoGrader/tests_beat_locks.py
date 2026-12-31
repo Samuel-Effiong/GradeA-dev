@@ -443,7 +443,8 @@ class RealTaskSkipTests(TestCase):
         # 27: the sweep of typed creates that stopped (owner 2026-12-13).
         # 28: the daily refresh of out-of-date summaries (owner 2026-12-15).
         # 29: the monthly delete of old sign-in days (owner 2026-12-16, 7A).
-        self.assertEqual(len(beta_guarded), 29)
+        # 30: the daily delete of teacher chats past 12 months (owner 2026-12-31).
+        self.assertEqual(len(beta_guarded), 30)
         for task, lock in guarded:
             with self.subTest(task):
                 assert lock is not None

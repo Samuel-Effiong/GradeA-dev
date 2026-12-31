@@ -240,3 +240,12 @@ def weekly_grading_benchmark_live(self):
     except BenchmarkRefused as exc:
         return _refused(MODE_LIVE, exc)
     return _escalate(MODE_LIVE, report, diff)
+
+
+@shared_task(bind=True, max_retries=0)
+@single_instance(max_hold=beat_locks.DAILY)
+def delete_old_teacher_chat_messages(self):
+    """Teacher chats are kept 12 months (ai_processor.chat_privacy)."""
+    from ai_processor.chat_privacy import delete_old_teacher_chats
+
+    return f"Teacher chat messages past 12 months: deleted {delete_old_teacher_chats()}"
