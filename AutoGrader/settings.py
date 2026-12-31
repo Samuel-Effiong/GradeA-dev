@@ -332,14 +332,16 @@ CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
 CORS_ALLOW_CREDENTIALS = False
 
-# Library defaults plus Idempotency-Key, sent by browsers to POST /api/v1/submissions-credit-estimate (upload quote).
-CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
+# Library defaults plus Idempotency-Key, sent by browsers to POST /api/v1/submissions-credit-estimate (upload quote),
+# and If-Match, needed to save lessons, library entries and feedback edits (428 without it).
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key", "if-match")
 
 # Browsers hide all response headers from cross-origin JS by default except
 # a small CORS-safelisted set; X-Request-ID isn't in it, so it must be
 # explicitly exposed for a frontend to read it and surface it in a support
-# ticket ("attach this id when reporting a bug").
-CORS_EXPOSE_HEADERS = ["X-Request-ID"]
+# ticket ("attach this id when reporting a bug"). ETag is the version to send
+# back in If-Match, and Retry-After is how long to wait on a 429 or 503.
+CORS_EXPOSE_HEADERS = ["X-Request-ID", "ETag", "Retry-After"]
 
 
 # Transport security. Applied only in prod so that local development over
