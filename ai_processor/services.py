@@ -31,7 +31,9 @@ from PIL import Image
 
 from ai_processor.answer_fence import escape_fence_tag
 from ai_processor.call_estimates import call_headroom
+from ai_processor.chat_reply import clean_chat_reply
 from ai_processor.fence import neutralize_markers
+from ai_processor.models import AssistantType
 from ai_processor.tools import compress_image_for_upload, encode_image, perform_search
 from audit.emitter import resolve_trace_id
 from billing import holds as credit_holds
@@ -1250,7 +1252,7 @@ def _wrap_dashboard_context_as_untrusted(context_text: str) -> str:
     return (
         f"{DASHBOARD_CONTEXT_SECURITY_NOTE}\n\n"
         "<untrusted_context_data>\n"
-        f"{context_text}\n"
+        f"{neutralize_markers(context_text)}\n"
         "</untrusted_context_data>"
     )
 
@@ -1259,7 +1261,7 @@ def _wrap_dashboard_question_as_untrusted(question: str) -> str:
     return (
         f"{DASHBOARD_QUESTION_SECURITY_NOTE}\n\n"
         "<untrusted_user_question>\n"
-        f"{question}\n"
+        f"{neutralize_markers(question)}\n"
         "</untrusted_user_question>"
     )
 
@@ -6292,10 +6294,13 @@ Now, respond to the following teacher's instruction using the rules above
 
         if role == UserTypes.SUPER_ADMIN:
             system_prompt_file = "SUPERADMIN_CUSTOM_PROMPT_2.txt"
+            assistant_type = AssistantType.SUPER_ADMIN_ANALYTICS
         elif role == UserTypes.SCHOOL_ADMIN:
             system_prompt_file = "SCHOOLADMIN_CUSTOM_PROMPT.txt"
+            assistant_type = AssistantType.SCHOOL_ADMIN_ANALYTICS
         elif role == UserTypes.TEACHER:
             system_prompt_file = "TEACHER_CUSTOM_PROMPT_2.txt"
+            assistant_type = AssistantType.TEACHER_ADMIN_ANALYTICS
         else:
             raise ValueError(f"Invalid role: {role}")
 
@@ -6334,7 +6339,10 @@ Now, respond to the following teacher's instruction using the rules above
         except Exception as e:
             raise Exception(f"Error during AI model: {str(e)}") from e
 
-        if content:
+        # Before the empty check: a reply with nothing left after cleaning is
+        # no answer, so it is tried again and not charged.
+        content = clean_chat_reply(content, assistant_type)
+        if content and content.strip():
             return content
         else:
             raise UnusableReplyError("content cannot be empty")

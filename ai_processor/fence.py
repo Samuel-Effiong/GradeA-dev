@@ -8,11 +8,12 @@ Lesson generation fences the teacher's material between
 generation fences the teacher's instruction between `>>> USER PROMPT START`
 and `>>> USER PROMPT END`, (E4) a reference lesson between
 `<<<LESSON DATA START>>>` and `<<<LESSON DATA END>>>`, and a fetched web page
-inside `<untrusted_external_content>` tags. Text that carries one of those
-markers could close its fence early and have what follows read as
-instructions. `neutralize_markers` runs on every piece of teacher-, lesson-
-or page-supplied text before it goes into a message, so no such text can
-rebuild a marker:
+inside `<untrusted_external_content>` tags; the dashboard chats put their
+figures inside `<untrusted_context_data>` and the question inside
+`<untrusted_user_question>` (Epic H). Text that carries one of those markers
+could close its fence early and have what follows read as instructions.
+`neutralize_markers` runs on every piece of teacher-, lesson- or page-supplied
+text before it goes into a message, so no such text can rebuild a marker:
 
 1. Any run of three or more brackets becomes "(" / ")" (one for one), so no
    marker's brackets survive, whatever its words. A bracket is `<` or `>`,
@@ -21,8 +22,8 @@ rebuild a marker:
    2026-12-03). The parentheses are outside that set, so the output never
    holds a run itself, and a second pass changes nothing.
 2. The marker words (TEACHER DATA, LESSON DATA, USER PROMPT, then START or
-   END), and the fetched-page wrapper's tag name (untrusted_external_content,
-   SM S3), in any case, with any spaces, line breaks, underscores, hyphens,
+   END), and the wrappers' tag names (untrusted_external_content, SM S3;
+   untrusted_context_data, untrusted_user_question), in any case, with any spaces, line breaks, underscores, hyphens,
    dots or colons between them (or none), become NEUTRAL. A letter or digit
    right next to them stops the match; an underscore does not.
 3. Matching runs on a detection copy of the text: each character in its
@@ -48,7 +49,7 @@ _SEP = r"[\s_\-.:]*"
 _WORDS = re.compile(
     r"(?<![A-Za-z0-9])(?:"
     rf"(?:TEACHER{_SEP}DATA|LESSON{_SEP}DATA|USER{_SEP}PROMPT){_SEP}(?:START|END)"
-    rf"|UNTRUSTED{_SEP}EXTERNAL{_SEP}CONTENT"
+    rf"|UNTRUSTED{_SEP}(?:EXTERNAL{_SEP}CONTENT|CONTEXT{_SEP}DATA|USER{_SEP}QUESTION)"
     r")(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
