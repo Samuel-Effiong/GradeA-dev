@@ -94,7 +94,7 @@ class LessonUploadView(DarkUntilEnabled, APIView):
         "or PDF pages), FILE_TYPE_UNSUPPORTED (not PDF or Word, decided by "
         "the bytes), FILE_UNREADABLE, LESSON_FILE_NO_TEXT (a scan), "
         "LESSON_TOO_LARGE, LESSON_LIMIT_REACHED. The ETag header holds the "
-        "new lesson's version.",
+        "new lesson's version." + docs.CONTENT_READ,
         request={"multipart/form-data": LessonUploadSerializer},
         responses={
             201: UPLOAD_REPLY,
