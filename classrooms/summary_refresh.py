@@ -23,6 +23,7 @@ import logging
 from datetime import timedelta
 
 from django.db.models import Exists, OuterRef, Q
+from django.db.models.lookups import GreaterThan
 from django.utils import timezone
 
 from billing.access_control import can_user_access_ai
@@ -32,6 +33,7 @@ from billing.refusals import PERMANENT_AI_REFUSALS
 from classrooms import summary_guard, summary_writer
 from classrooms.models import StudentCourse
 from classrooms.summary_freshness import summary_out_of_date
+from students.held_hand_edits import released_regraded_at_sql
 from students.models import StudentSubmission
 from users.models import CustomUser, UserTypes
 
@@ -57,7 +59,9 @@ def due_enrollments(now):
     newer_grade = StudentSubmission.objects.filter(
         student_id=OuterRef("student_id"),
         assignment__course_id=OuterRef("course_id"),
-    ).filter(Q(graded_at__gt=written) | Q(regraded_at__gt=written))
+    ).filter(
+        Q(graded_at__gt=written) | GreaterThan(released_regraded_at_sql(), written)
+    )
     return (
         StudentCourse.objects.active()
         .filter(

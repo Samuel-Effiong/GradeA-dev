@@ -133,6 +133,7 @@ from dashboard.units import grade_by_unit, unit_tags_of
 from students.confidence import average_confidence_from
 from students.feedback_edits import shown_feedback
 from students.feedback_projection import student_safe_feedback
+from students.held_hand_edits import released_regraded_at
 from students.models import StudentSubmission
 from students.services import get_grade_details, get_letter_grade_from_gpa
 from tags.assignment_field import assignments_carrying_tags, tags_enabled
@@ -4070,7 +4071,7 @@ class TeacherAdminDashboardView(viewsets.ViewSet):
                         "ai_student_summary_out_of_date": grades_changed_since(
                             enrollment.ai_summary_generated_at,
                             (
-                                (s.graded_at, s.regraded_at)
+                                (s.graded_at, released_regraded_at(s))
                                 for s in student_course_submissions
                             ),
                         ),

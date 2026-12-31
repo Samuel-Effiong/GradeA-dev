@@ -105,6 +105,9 @@ class Refresh(UnchargedMixin):
         )
         return enrollment
 
+    def saved(self, hours_ago):
+        return (self.now - timedelta(hours=hours_ago)).isoformat()
+
     def sweep(self, *replies):
         """One scheduled run; every task it queues then runs here, in order."""
 
@@ -339,12 +342,31 @@ class Refresh(UnchargedMixin):
             self.enrol("r4", graded_hours_ago=60, regraded_hours_ago=30),
             self.enrol("r5", graded_hours_ago=None, regraded_hours_ago=60),
         ]
+        # A held hand edit (owner, 2026-12-31): the row's own regrade time is
+        # the edit's, and the released one is kept in the held result.
+        held = {"result_source": "teacher_edit"}
+        expected = {}
+        for name, pending, out_of_date in (
+            ("h1", {**held, "released_regraded_at": None}, False),
+            ("h2", {**held, "released_regraded_at": self.saved(60)}, False),
+            ("h3", {**held, "released_regraded_at": self.saved(30)}, True),
+            ("h4", held, True),
+        ):
+            enrollment = self.enrol(name, graded_hours_ago=60, regraded_hours_ago=2)
+            StudentSubmission.objects.filter(student=enrollment.student).update(
+                pending_result=pending
+            )
+            expected[name] = out_of_date
+            cases.append(enrollment)
         due = set(
             summary_refresh.due_enrollments(self.now).values_list("pk", flat=True)
         )
         for enrollment in cases:
             with self.subTest(enrollment.student.first_name):
                 self.assertEqual(enrollment.pk in due, summary_out_of_date(enrollment))
+                name = enrollment.student.first_name
+                if name in expected:
+                    self.assertEqual(enrollment.pk in due, expected[name])
 
     def test_logs_carry_counts_only(self):
         enrollment = self.enrol("Zelda")

@@ -590,7 +590,12 @@ def _hold_if_released(submission) -> bool:
     submission.is_published = stored.is_published
     submission.pending_result = payload
     submission.pending_graded_at = held_at
-    submission.save(update_fields=HELD_SAVE_FIELDS)
+    fields = HELD_SAVE_FIELDS
+    if held_hand_edits.keeps_released_time(stored.pending_result):
+        # The hand edit this replaces is gone, and its time with it.
+        submission.regraded_at = held_hand_edits.released_regraded_at(stored)
+        fields = (*fields, "regraded_at")
+    submission.save(update_fields=fields)
     submission._held = True
     return True
 
@@ -694,9 +699,11 @@ def discard_pending(submission_id, *, actor):
             actor=actor,
         )
         drop_feedback_edits(row, FeedbackWording.HELD, cause=CAUSE_DISCARDED)
+        # A discarded hand edit takes its time with it.
+        row.regraded_at = held_hand_edits.released_regraded_at(row)
         row.pending_result = None
         row.pending_graded_at = None
-        row.save(update_fields=["pending_result", "pending_graded_at"])
+        row.save(update_fields=["pending_result", "pending_graded_at", "regraded_at"])
         # One GRADE_CHANGE, ids only: the released grade did not change, the
         # held one was discarded (PLAN §2.4).
         emit(

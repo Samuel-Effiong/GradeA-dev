@@ -13,14 +13,26 @@ history guard knows (students/tests_grade_history_guard.py).
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from django.core.serializers.json import DjangoJSONEncoder
+from django.db.models import Case, DateTimeField, F, When
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast
 
 #: The audit event's `source` for a hand edit saved as the held result, and
 #: for one that brought a hand-only hold back to the released numbers.
 HELD_EDITED = "held_grade_edited"
 HELD_CLEARED = "held_grade_cleared"
+
+#: Where a held hand edit keeps the `regraded_at` the row had before it
+#: (null: none). The row's own is the edit's time while it is held, for the
+#: formatting task's guard (H-145); the released grade's is this one (owner,
+#: 2026-12-31: a held edit does not make the AI summary out of date). A hold
+#: made before that day, or by an AI re-grade, has no such key. Internal:
+#: never sent (students/serializers.py TeacherPendingResultField).
+RELEASED_REGRADED_AT = "released_regraded_at"
 
 
 def by_hand(pending_result) -> bool:
@@ -42,16 +54,46 @@ def on_ai_regrade(pending_result) -> bool:
     return bool(pending_result.get("on_ai_regrade", True))
 
 
-def payload(edited, *, on_ai: bool) -> dict:
+def keeps_released_time(pending_result) -> bool:
+    """Whether the held result carries the released grade's regrade time. A
+    saved null counts: that grade was never changed by hand."""
+    return isinstance(pending_result, dict) and RELEASED_REGRADED_AT in pending_result
+
+
+def released_regraded_at(row):
+    """When the grade `row` has released was last changed by hand, or None.
+    released_regraded_at_sql is the same rule in a query."""
+    if not keeps_released_time(row.pending_result):
+        return row.regraded_at
+    saved = row.pending_result[RELEASED_REGRADED_AT]
+    return None if saved is None else datetime.fromisoformat(saved)
+
+
+def released_regraded_at_sql():
+    """released_regraded_at of a submission, in SQL."""
+    return Case(
+        When(
+            pending_result__has_key=RELEASED_REGRADED_AT,
+            then=Cast(KT(f"pending_result__{RELEASED_REGRADED_AT}"), DateTimeField()),
+        ),
+        default=F("regraded_at"),
+        output_field=DateTimeField(),
+    )
+
+
+def payload(edited, *, on_ai: bool, regraded_at) -> dict:
     """The held result for `edited` (the in-memory copy update_grade
     changed), as JSON, as _hold_if_released stores an AI one, marked as the
-    teacher's (owner ruling 2)."""
+    teacher's (owner ruling 2). `regraded_at`: the released grade's, kept."""
     from .models import GradeSource
     from .services import HELD_RESULT_FIELDS
 
     values = {name: getattr(edited, name) for name in HELD_RESULT_FIELDS}
     values["result_source"] = GradeSource.TEACHER_EDIT
     values["on_ai_regrade"] = on_ai
+    # As text, whole: the encoder cuts a time to milliseconds, and the time
+    # put back must be the released stamp's exactly (services.take_held_result).
+    values[RELEASED_REGRADED_AT] = regraded_at.isoformat() if regraded_at else None
     return json.loads(json.dumps(values, cls=DjangoJSONEncoder))
 
 

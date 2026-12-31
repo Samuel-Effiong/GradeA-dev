@@ -14,6 +14,7 @@ from classrooms.models import enrollment_list_key, grade_basis_enrollments
 from dashboard.risk import RiskInputs, StudentRiskEvaluator
 from users.models import CustomUser
 
+from . import held_hand_edits
 from .excused_flag import EXCUSED_AT_HELP, EXCUSED_FIELDS, EXCUSED_HELP, excused_at_of
 from .feedback_edits import has_released_edits, shown_feedback, shown_formatted_grade
 from .feedback_projection import (
@@ -80,7 +81,14 @@ class TeacherPendingResultField(serializers.Field):
         super().__init__(**kwargs)
 
     def to_representation(self, value):
-        if not isinstance(value, dict) or "review_reasons" not in value:
+        if not isinstance(value, dict):
+            return value
+        value = {
+            key: held
+            for key, held in value.items()
+            if key != held_hand_edits.RELEASED_REGRADED_AT
+        }
+        if "review_reasons" not in value:
             return value
         return {
             **value,

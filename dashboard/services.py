@@ -1149,7 +1149,13 @@ class TeacherAIContextService:
         )
 
     @staticmethod
-    def _add_assignment_figures(assignments, enrolments, submissions):
+    def _is_graded(row):
+        """Graded as an assignment's page counts it: a score and a grading
+        time. The assignments' rows and the courses' rows both ask this."""
+        return row["score"] is not None and row["graded_at"] is not None
+
+    @classmethod
+    def _add_assignment_figures(cls, assignments, enrolments, submissions):
         """Each assignment's submissions, graded work and average, as its own
         page shows them (TeacherAdminDashboardView.assignments; owner,
         2026-12-31): only students still active in the course, graded means a
@@ -1163,7 +1169,7 @@ class TeacherAIContextService:
             if (row["student_id"], row["assignment__course_id"]) not in active:
                 continue
             submitted[row["assignment_id"]] += 1
-            if row["score"] is not None and row["graded_at"] is not None:
+            if cls._is_graded(row):
                 graded[row["assignment_id"]].append((row["score"], row["points"]))
         for assignment in assignments:
             scored = graded[assignment["id"]]
@@ -1189,13 +1195,26 @@ class TeacherAIContextService:
 
         submitted_ids = defaultdict(set)
         dated_scores = defaultdict(list)
+        # The course's own row counts the students still active in it, and
+        # graded work by the assignments' rule, so it agrees with their rows
+        # and with its "students" (owner, 2026-12-31).
+        active = {(row["student_id"], row["course_id"]) for row in enrolments}
         submissions_by_course = defaultdict(int)
         graded_scores_by_course = defaultdict(list)
         graded_scored_by_course = defaultdict(list)  # D1: the same rows
         for submission in submissions:
             key = (submission["student_id"], submission["assignment__course_id"])
             submitted_ids[key].add(submission["assignment_id"])
-            submissions_by_course[submission["assignment__course_id"]] += 1
+            if key in active:
+                submissions_by_course[submission["assignment__course_id"]] += 1
+                if self._is_graded(submission):
+                    graded_scored_by_course[submission["assignment__course_id"]].append(
+                        (submission["score"], submission["points"])
+                    )
+                    if submission["score_percentage"] is not None:
+                        graded_scores_by_course[
+                            submission["assignment__course_id"]
+                        ].append(float(submission["score_percentage"]))
             if submission["score_percentage"] is not None:
                 score = float(submission["score_percentage"])
                 dated_scores[key].append(
@@ -1205,12 +1224,6 @@ class TeacherAIContextService:
                         submission["score"],
                         submission["points"],
                     )
-                )
-                graded_scores_by_course[submission["assignment__course_id"]].append(
-                    score
-                )
-                graded_scored_by_course[submission["assignment__course_id"]].append(
-                    (submission["score"], submission["points"])
                 )
 
         students = []
@@ -1254,7 +1267,7 @@ class TeacherAIContextService:
 
         course_rows = []
         for course in courses:
-            scores = graded_scores_by_course[course.id]
+            scored = graded_scored_by_course[course.id]
             course_rows.append(
                 {
                     "course": course.name,
@@ -1266,9 +1279,9 @@ class TeacherAIContextService:
                     "published_assignments": published_by_course[course.id],
                     "due_assignments": due_by_course[course.id],
                     "submissions": submissions_by_course[course.id],
-                    "graded_submissions": len(scores),
+                    "graded_submissions": len(scored),
                     "average_score": grade_service.average_grade(
-                        scores, graded_scored_by_course[course.id]
+                        graded_scores_by_course[course.id], scored
                     ),
                     "at_risk_students": at_risk_by_course[course.id],
                 }

@@ -127,3 +127,70 @@ class ChatAssignmentAverageTests(Builder, APITestCase):
         self.assertEqual(
             count_queries(lambda: TeacherAIContextService().build(self.teacher)), 4
         )
+
+    # The course's own row (owner, 2026-12-31): the same students and the same
+    # graded rule as its assignments' rows.
+
+    def assert_course(self, *, students, submissions, graded, average, plain_mean=None):
+        """`plain_mean`: the average while grade categories are off, when it
+        is not the points-weighted one (D1, the rule of every course average)."""
+        for flag in (False, True):
+            with self.subTest(categories=flag):
+                with override_settings(GRADE_CATEGORIES_ENABLED=flag):
+                    built = TeacherAIContextService().build(self.teacher)
+                row = next(
+                    r for r in built["courses"] if r["course"] == self.biology.name
+                )
+                self.assertEqual(
+                    (
+                        row["students"],
+                        row["submissions"],
+                        row["graded_submissions"],
+                        row["average_score"],
+                    ),
+                    (
+                        students,
+                        submissions,
+                        graded,
+                        average if flag or plain_mean is None else plain_mean,
+                    ),
+                )
+                listed = [
+                    r
+                    for r in built["recent_assignments"]
+                    if r["course"] == self.biology.name
+                ]
+                self.assertEqual(
+                    (
+                        sum(r["submissions"] for r in listed),
+                        sum(r["graded"] for r in listed),
+                    ),
+                    (submissions, graded),
+                )
+
+    def test_the_course_row_leaves_out_a_withdrawn_students_work(self):
+        essay = self.assignment(self.biology, title="Essay", total_points=100)
+        sam, gone = self.pupil(), self.pupil(EnrollmentStatusType.WITHDRAWN)
+        self.enrol(gone, self.course(self.teacher))
+        self.mark(sam, 80)
+        self.mark(sam, 60, assignment=essay)
+        self.mark(gone, 5)
+        self.assert_course(students=1, submissions=2, graded=2, average=70.0)
+
+    def test_the_course_row_counts_graded_work_as_its_assignments_do(self):
+        self.mark(self.pupil(), 80)
+        self.submit(self.quiz, self.pupil())
+        waiting = self.mark(self.pupil(), 10)
+        StudentSubmission.objects.filter(pk=waiting.pk).update(graded_at=None)
+        self.assert_course(students=3, submissions=3, graded=1, average=80.0)
+
+    def test_the_course_row_weighs_papers_by_their_points(self):
+        self.mark(self.pupil(), 14, out_of=75)
+        self.mark(self.pupil(), 90)
+        self.assert_course(
+            students=2, submissions=2, graded=2, average=59.43, plain_mean=54.34
+        )
+
+    def test_a_course_with_only_withdrawn_work_has_no_average(self):
+        self.mark(self.pupil(EnrollmentStatusType.WITHDRAWN), 5)
+        self.assert_course(students=0, submissions=0, graded=0, average=None)

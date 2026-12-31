@@ -1550,9 +1550,17 @@ class StudentSubmissionViewSet(
                         drop_feedback_edits(
                             row, FeedbackWording.HELD, cause=CAUSE_DISCARDED
                         )
+                        # As if the edit never was, its time included.
+                        row.regraded_at = held_hand_edits.released_regraded_at(row)
                         row.pending_result = None
                         row.pending_graded_at = None
-                        row.save(update_fields=["pending_result", "pending_graded_at"])
+                        row.save(
+                            update_fields=[
+                                "pending_result",
+                                "pending_graded_at",
+                                "regraded_at",
+                            ]
+                        )
                         held_hand_edits.emit(
                             row, request.user, held_hand_edits.HELD_CLEARED
                         )
@@ -1573,7 +1581,9 @@ class StudentSubmissionViewSet(
                             actor=request.user,
                         )
                     row.pending_result = held_hand_edits.payload(
-                        submission, on_ai=on_ai
+                        submission,
+                        on_ai=on_ai,
+                        regraded_at=held_hand_edits.released_regraded_at(row),
                     )
                     # As a hand edit always has: a formatting task queued for
                     # the result before this edit no longer writes.
