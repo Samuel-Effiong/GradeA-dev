@@ -71,9 +71,9 @@
    "status": "PUBLISHED",
    "type": "ESSAY",
    "due_date": "2026-09-15T12:00:00Z",
-   "submissions": 6,
-   "graded": 5,
-   "average_score": 46.4,
+   "submissions": 5,
+   "graded": 4,
+   "average_score": 55.5,
    "extraction_confidence": 80
   },
   {
@@ -105,8 +105,8 @@
    "type": "OBJECTIVE",
    "due_date": "2026-09-25T12:00:00Z",
    "submissions": 5,
-   "graded": 5,
-   "average_score": 76.67,
+   "graded": 4,
+   "average_score": 76.0,
    "extraction_confidence": 80
   },
   {
@@ -172,9 +172,9 @@
    "status": "PUBLISHED",
    "type": "ESSAY",
    "due_date": "2026-09-15T12:00:00Z",
-   "submissions": 6,
-   "graded": 5,
-   "average_score": 46.4,
+   "submissions": 5,
+   "graded": 4,
+   "average_score": 55.5,
    "extraction_confidence": 80
   },
   {
@@ -206,8 +206,8 @@
    "type": "OBJECTIVE",
    "due_date": "2026-09-25T12:00:00Z",
    "submissions": 5,
-   "graded": 5,
-   "average_score": 76.67,
+   "graded": 4,
+   "average_score": 76.0,
    "extraction_confidence": 80
   }
  ],

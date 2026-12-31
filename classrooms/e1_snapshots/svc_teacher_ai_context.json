@@ -62,7 +62,7 @@
    "due_date": "2026-10-05T12:00:00Z",
    "submissions": 3,
    "graded": 3,
-   "average_score": 46.67,
+   "average_score": 45.0,
    "extraction_confidence": 80
   },
   {
@@ -71,20 +71,9 @@
    "status": "PUBLISHED",
    "type": "ESSAY",
    "due_date": "2026-09-15T12:00:00Z",
-   "submissions": 6,
-   "graded": 5,
-   "average_score": 47.4,
-   "extraction_confidence": 80
-  },
-  {
-   "title": "A4 Zero",
-   "course": "Algebra",
-   "status": "PUBLISHED",
-   "type": "SHORT-ANSWER",
-   "due_date": "2026-10-10T12:00:00Z",
-   "submissions": 1,
-   "graded": 1,
-   "average_score": 50.0,
+   "submissions": 5,
+   "graded": 4,
+   "average_score": 55.5,
    "extraction_confidence": 80
   },
   {
@@ -116,8 +105,19 @@
    "type": "OBJECTIVE",
    "due_date": "2026-09-25T12:00:00Z",
    "submissions": 5,
-   "graded": 5,
-   "average_score": 74.0,
+   "graded": 4,
+   "average_score": 76.0,
+   "extraction_confidence": 80
+  },
+  {
+   "title": "A4 Zero",
+   "course": "Algebra",
+   "status": "PUBLISHED",
+   "type": "SHORT-ANSWER",
+   "due_date": "2026-10-10T12:00:00Z",
+   "submissions": 1,
+   "graded": 1,
+   "average_score": null,
    "extraction_confidence": 80
   },
   {
@@ -163,7 +163,7 @@
    "due_date": "2026-10-05T12:00:00Z",
    "submissions": 3,
    "graded": 3,
-   "average_score": 46.67,
+   "average_score": 45.0,
    "extraction_confidence": 80
   },
   {
@@ -172,20 +172,9 @@
    "status": "PUBLISHED",
    "type": "ESSAY",
    "due_date": "2026-09-15T12:00:00Z",
-   "submissions": 6,
-   "graded": 5,
-   "average_score": 47.4,
-   "extraction_confidence": 80
-  },
-  {
-   "title": "A4 Zero",
-   "course": "Algebra",
-   "status": "PUBLISHED",
-   "type": "SHORT-ANSWER",
-   "due_date": "2026-10-10T12:00:00Z",
-   "submissions": 1,
-   "graded": 1,
-   "average_score": 50.0,
+   "submissions": 5,
+   "graded": 4,
+   "average_score": 55.5,
    "extraction_confidence": 80
   },
   {
@@ -217,8 +206,8 @@
    "type": "OBJECTIVE",
    "due_date": "2026-09-25T12:00:00Z",
    "submissions": 5,
-   "graded": 5,
-   "average_score": 74.0,
+   "graded": 4,
+   "average_score": 76.0,
    "extraction_confidence": 80
   }
  ],

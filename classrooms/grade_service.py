@@ -126,6 +126,15 @@ def _on_scale(raw_grade):
     return clamped.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def one_decimal(grade):
+    """`grade` as text with one decimal, as the screens show it: JavaScript's
+    toFixed(1), which rounds the number as stored (a float) and sends an
+    exact half up. Python's f"{x:.1f}" sends an exact half to the even
+    digit: 62.25 is 62.3 on screen and would be 62.2."""
+    stored = Decimal(float(grade))
+    return str(stored.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
 # --- Epic E2: categories, relative weights, excused and missing work ---------
 
 

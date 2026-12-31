@@ -6402,6 +6402,7 @@ Now, respond to the following teacher's instruction using the rules above
             str: A 3–5 sentence plain-text summary paragraph
         """
         from assignments.models import Assignment
+        from classrooms import grade_service
         from classrooms.models import StudentCourse
         from students.models import StudentSubmission
 
@@ -6427,7 +6428,6 @@ Now, respond to the following teacher's instruction using the rules above
 
         # --- Build per-assignment breakdown ---
         assignment_details = []
-        scores = []
 
         for assignment in assignments:
             submission = submission_map.get(assignment.id)
@@ -6438,12 +6438,10 @@ Now, respond to the following teacher's instruction using the rules above
                     if submission.score_percentage is not None
                     else None
                 )
-                if score_pct is not None:
-                    scores.append(score_pct)
 
                 assignment_details.append(
                     f"- {assignment.title!r}: SUBMITTED | "
-                    f"Score: {submission.score}/{assignment.total_points} "
+                    f"Score: {submission.score}/{grade_service.weight_of(submission)} "
                     f"({f'{score_pct:.1f}%' if score_pct is not None else 'ungraded'}) | "
                     f"Grading Confidence: {submission.grading_confidence}% | "
                     f"{'Regraded by teacher' if submission.was_regraded else 'Not regraded'}"
@@ -6451,7 +6449,22 @@ Now, respond to the following teacher's instruction using the rules above
             else:
                 assignment_details.append(f"- {assignment.title!r}: NOT SUBMITTED")
 
-        avg_score = round(sum(scores) / len(scores), 1) if scores else None
+        # The student card's average_grade: the same rows (every submission
+        # with a percentage) through the same helpers, so the summary never
+        # states another figure than the card (owner, 2026-12-31).
+        card_rows = (
+            grade_service.risk_score_row(submission)
+            for submission in submission_map.values()
+            if submission.score_percentage is not None
+        )
+        average = grade_service.points_weighted(
+            (score, points) for _, _, score, points in card_rows
+        )
+        average_text = (
+            f"{grade_service.one_decimal(average)}%"
+            if average is not None
+            else "No graded submissions yet"
+        )
         submission_rate = (
             round((total_submitted / total_assignments) * 100)
             if total_assignments
@@ -6468,7 +6481,7 @@ Now, respond to the following teacher's instruction using the rules above
 ## Performance Summary
 - Total Assignments in Course: {total_assignments}
 - Assignments Submitted: {total_submitted} ({submission_rate}% submission rate)
-- Average Score (graded submissions): {f"{avg_score}%" if avg_score is not None else "No graded submissions yet"}
+- Average Score (graded submissions): {average_text}
 
 ## Assignment Breakdown
 {chr(10).join(assignment_details) if assignment_details else "No assignments have been created for this course yet."}
