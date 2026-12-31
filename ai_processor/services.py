@@ -6441,7 +6441,7 @@ Now, respond to the following teacher's instruction using the rules above
 
                 assignment_details.append(
                     f"- {assignment.title!r}: SUBMITTED | "
-                    f"Score: {submission.score}/{assignment.total_points} "
+                    f"Score: {submission.score}/{grade_service.weight_of(submission)} "
                     f"({f'{score_pct:.1f}%' if score_pct is not None else 'ungraded'}) | "
                     f"Grading Confidence: {submission.grading_confidence}% | "
                     f"{'Regraded by teacher' if submission.was_regraded else 'Not regraded'}"
