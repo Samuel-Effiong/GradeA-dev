@@ -180,3 +180,26 @@ class StudentSummaryAverageTests(APITestCase):
                 StudentSubmission.objects.all().delete()
                 self.paper(score, 10_000)
                 self.assert_same(card, shown)
+
+    # --- the breakdown lines (owner, 2026-12-31) ----------------------------
+
+    def line(self, submission):
+        (line,) = [
+            text
+            for text in self.prompt().splitlines()
+            if text.startswith(f"- {submission.assignment.title!r}:")
+        ]
+        return line
+
+    def test_a_line_shows_what_the_paper_was_graded_out_of(self):
+        paper = self.paper(14, 70, out_of=75)
+        self.assertIn("| Score: 14.00/75 (18.7%) |", self.line(paper))
+
+    def test_a_line_falls_back_to_the_assignments_total(self):
+        paper = self.paper(14, 70)
+        self.assertIn("| Score: 14.00/70 (20.0%) |", self.line(paper))
+
+    def test_an_ungraded_line_reads_as_before(self):
+        paper = self.paper(None, 50)
+        StudentSubmission.objects.filter(pk=paper.pk).update(score=0)  # the default
+        self.assertIn("| Score: 0.00/50 (ungraded) |", self.line(paper))
