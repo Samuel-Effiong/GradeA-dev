@@ -1,9 +1,9 @@
 # Timing & Load page: frontend note (queue pressure chart and headline cards)
 
 New chart for the super admin analytics page. Owner decisions: 2026-12-17.
-It shows how many AI tasks are running and waiting right now. For each hour
-or day, it also shows the most that were running and waiting at the same
-moment.
+It shows how many AI tasks are running and waiting right now. For each hour,
+day, week or month, it also shows the most that were running and waiting at
+the same moment.
 
 ## Endpoint
 
@@ -16,6 +16,13 @@ Both parameters are optional.
 - `7d`: 168 hourly points, ending with the current UTC hour.
 - `30d`: 30 daily points, ending today (UTC).
 - `60d`: 60 daily points, ending today (UTC).
+- `90d`: 90 daily points, ending today (UTC).
+- `6m`: 26 weekly points, ending with the current week. A week starts on
+  Monday at 00:00 UTC.
+- `12m`: 12 monthly points, ending with the current month. These are
+  calendar months in UTC, so they are 28 to 31 days long.
+
+The last three were added on 2026-12-30.
 
 `feature`: one of the `key` values in `features` (below). With it, only that
 feature's tasks are counted. Leave it out to count every AI task.
@@ -25,8 +32,8 @@ Any other value, an empty one included, is a 400:
 ```json
 {
   "success": false,
-  "message": "Window: must be one of 24h, 7d, 30d, 60d.",
-  "error": {"field_errors": {"window": ["must be one of 24h, 7d, 30d, 60d."]}}
+  "message": "Window: must be one of 24h, 7d, 30d, 60d, 90d, 6m, 12m.",
+  "error": {"field_errors": {"window": ["must be one of 24h, 7d, 30d, 60d, 90d, 6m, 12m."]}}
 }
 ```
 
@@ -67,11 +74,15 @@ Any other value, an empty one included, is a 400:
 
 - `currently_processing` and `currently_queued`: the header numbers, the
   tasks running and waiting at `as_of`.
-- `series`: one point per bucket (`bucket` is `"hour"` or `"day"`), oldest
-  first. Every bucket is there, and a bucket with nothing is `0`.
+- `series`: one point per bucket, oldest first. Every bucket is there, and a
+  bucket with nothing is `0`.
+  - `bucket` is `"hour"` (24h, 7d), `"day"` (30d, 60d, 90d), `"week"` (6m)
+    or `"month"` (12m).
   - `start` is the bucket's start in UTC. Turn it into the viewer's local
-    time for the axis.
-  - The last bucket is the current hour or day, so it is still filling.
+    time for the axis. For `"week"` it is a Monday; for `"month"` it is the
+    1st.
+  - The last bucket is the current hour, day, week or month, so it is still
+    filling.
 - `peak_queued` and `peak_processing`: the **most** tasks waiting, or
   running, at the same moment in that bucket. A peak is not a total, so
   don't add buckets together. The two lines are separate peaks and may come
@@ -104,7 +115,8 @@ below for the top of the page, and the chart above.
 
 `window` and `feature` take the chart's values and give the same 400s. Here
 `window` defaults to `60d` (the chart's default stays `24h`). The cards cover
-the window's whole span (`start` to `end`).
+the window's whole span (`start` to `end`). For `6m` that is the 26 weeks,
+and for `12m` the 12 calendar months.
 
 ## Response
 
@@ -140,9 +152,15 @@ the window's whole span (`start` to `end`).
   - Cancelled jobs and files refused for credits are left out.
   - `percent` has 2 decimals.
 - `api_response_time`: API requests timed in the window, filled from
-  `measured_since` on (when timing began). Every field is `null` when no
-  request was timed. See docs/evidence/api-response-time/FRONTEND_NOTE.md
-  for its fields and how to show it.
+  `measured_since` on. Every field is `null` when no request was timed. See
+  docs/evidence/api-response-time/FRONTEND_NOTE.md for its fields and how to
+  show it.
+  - This card starts at `measured_since`, not at the window's `start`, when
+    `measured_since` is the later of the two. On `90d`, `6m` and `12m` that
+    will be the case for a long time.
+  - Hourly figures are kept 366 days. Hours timed before the 366-day
+    keep went live were kept 60 days, so they drop out after 60 days.
+    `measured_since` always says where the card's numbers really start.
 - Times are seconds with 1 decimal.
   - `p50_seconds` is the median job.
   - `p95_seconds` is a real job's time: 95% of the jobs took that long or

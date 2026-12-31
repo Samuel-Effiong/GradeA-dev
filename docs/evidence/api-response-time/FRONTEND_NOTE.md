@@ -26,7 +26,7 @@ The figures above are made up for illustration.
 - `p50_ms`: the median, for a smaller second line if wanted.
 - `count`: how many API requests the figures are based on.
 - `measured_since`: when timing began (the first request timed after the
-  deploy). If it is after the start of the window, the figures cover only
+  deploy) or, when later, the oldest hour still kept. If it is after the start of the window, the figures cover only
   part of it; you may show a hint such as "measured since 18 Dec". It is
   null only if the read could not get it.
 - The whole object is `null` when no request was timed in the window (for
@@ -44,5 +44,6 @@ The figures above are made up for illustration.
   150, 200, 300, 500, 750 ms, 1, 1.5, 2, 3, 5, 7.5, 10, 15, 30 s), so they
   are accurate to within the bucket they fall in. A P95 of 30 s or more is
   shown as 30000.
-- Hourly figures are kept 60 days, which covers the 60d window. Until 60
-  days have been timed, the card covers only the time since `measured_since`.
+- Hourly figures are kept 366 days, which covers the 12m window (hours timed
+  before the 366-day keep went live were kept 60 days). Until the whole window has been
+  timed and kept, the card covers only the time since `measured_since`.

@@ -32,16 +32,21 @@ PROCESSING_CAP = timedelta(hours=2)
 @dataclass(frozen=True)
 class Window:
     bucket: str
-    step: timedelta
+    #: The bucket's length; None for calendar months, which have none.
+    step: timedelta | None
     buckets: int
 
 
-#: Ruling 5A; 60d added by the owner 2026-12-17.
+#: Ruling 5A; 60d added by the owner 2026-12-17; 90d, 6m (weeks from Monday)
+#: and 12m (calendar months) 2026-12-30. In dropdown order.
 WINDOWS = {
     "24h": Window("hour", timedelta(hours=1), 24),
     "7d": Window("hour", timedelta(hours=1), 168),
     "30d": Window("day", timedelta(days=1), 30),
     "60d": Window("day", timedelta(days=1), 60),
+    "90d": Window("day", timedelta(days=1), 90),
+    "6m": Window("week", timedelta(days=7), 26),
+    "12m": Window("month", None, 12),
 }
 #: The chart's default; the cards' is CARDS_DEFAULT_WINDOW (owner 2026-12-17).
 DEFAULT_WINDOW = "24h"
@@ -72,17 +77,35 @@ FEATURES = {
 }
 
 
-def bounds(window, now):
-    """[start, end) of the window: whole buckets, the last one the current
-    UTC hour or day."""
+def _months_on(first, months):
+    """The first instant of the month `months` after the one `first` opens."""
+    index = first.year * 12 + first.month - 1 + months
+    return first.replace(year=index // 12, month=index % 12 + 1)
+
+
+def edges(window, now):
+    """The window's bucket edges, oldest first: each bucket's start, then the
+    end of the last one. Whole buckets, the last one the current UTC hour,
+    day, week (from Monday) or calendar month."""
     spec = WINDOWS[window]
     now = now.astimezone(UTC)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    steps = range(1 - spec.buckets, 2)
+    if spec.step is None:
+        return [_months_on(day.replace(day=1), k) for k in steps]
     if spec.bucket == "hour":
         last = now.replace(minute=0, second=0, microsecond=0)
+    elif spec.bucket == "week":
+        last = day - timedelta(days=day.weekday())
     else:
-        last = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    start = last - spec.step * (spec.buckets - 1)
-    return start, last + spec.step
+        last = day
+    return [last + spec.step * k for k in steps]
+
+
+def bounds(window, now):
+    """[start, end) of the window: its first and last edge."""
+    marks = edges(window, now)
+    return marks[0], marks[-1]
 
 
 # Rules 1a-1c as SQL over a row aliased `task`, with the parameters of

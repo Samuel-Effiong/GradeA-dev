@@ -1890,13 +1890,17 @@ CREDIT_USAGE_EXAMPLE = {
 QUEUE_PRESSURE_DESCRIPTION = """\
 AI Processing Load & Queue Pressure (owner, 2026-12-17): how many AI tasks
 (grading, uploads, feedback, summaries, lesson creation) are running and
-waiting right now, and for each UTC hour or day of the window the most that
-were running and waiting at the same moment (the peak, not a snapshot).
+waiting right now, and for each bucket of the window (a UTC hour, day, week
+or month) the most that were running and waiting at the same moment (the
+peak, not a snapshot).
 
 **window**: `24h` (default) is the 24 UTC hours ending with the current one,
-`7d` the 168 hours ending with the current one, `30d` and `60d` the 30 or 60
-UTC days ending today (daily buckets). Oldest first, every bucket present (0 when none); the last bucket is
-still running. Any other value is a 400.
+`7d` the 168 hours ending with the current one, `30d`, `60d` and `90d` the
+30, 60 or 90 UTC days ending today (daily buckets), `6m` the 26 weeks ending
+with the current one (a week starts Monday 00:00 UTC; `bucket` is `week`),
+`12m` the 12 calendar months ending with the current one (UTC; `bucket` is
+`month`). Oldest first, every bucket present (0 when none); the last bucket
+is still running. Any other value is a 400.
 
 **feature**: optional; one of the keys in `features` counts that feature's
 tasks only. Any other value is a 400.
@@ -1939,8 +1943,9 @@ TIMING_CARDS_DESCRIPTION = """\
 Timing & Load headline cards (owner, 2026-12-17): four numbers for the top of
 the page, over a window of `queue-pressure` (its `window` and `feature`
 values, the same 400s). Here **window** defaults to `60d`, the 60 UTC days
-ending today (the chart's default stays `24h`). A card with no jobs has null
-numbers and a count of 0.
+ending today (the chart's default stays `24h`). The cards cover the window's
+whole span, `start` to `end`: for `6m` the 26 weeks, for `12m` the 12
+calendar months. A card with no jobs has null numbers and a count of 0.
 
 - **grading_turnaround**: grading jobs that succeeded in the window, from
   the request to the result. Always grading: `feature` does not change it.
@@ -1953,9 +1958,11 @@ numbers and a count of 0.
   the window, in milliseconds: `p50_ms`, `p95_ms` (estimated within fixed time
   buckets; 30 s or more shows 30000) and `count`. Not timed: health checks,
   the API docs, Stripe webhooks, CORS preflights, file and streaming
-  downloads. Each hour is kept 60 days. `measured_since` is when timing
-  began: after the window's start, the numbers cover only part of it (until
-  60 days have been timed). Every field is null when no request was timed.
+  downloads. Each hour is kept 366 days (hours timed before that keep went
+  live were kept 60 days). `measured_since` is where the numbers start: when timing
+  began or, when later, the oldest hour still kept. After the window's
+  start, the numbers cover only part of the window. Every field is null when
+  no request was timed.
 
 Times are seconds with 1 decimal. `p95_seconds` is a real job's time: 95% of
 the jobs took that long or less. A job retried by hand is left out of both

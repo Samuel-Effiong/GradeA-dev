@@ -6,19 +6,23 @@ written to Redis only from the request_finished signal, which the response's
 close() sends after the WSGI server has sent the body, so Redis can never
 add to what a client waits for. Each write is one non-transactional
 pipeline: HINCRBY of the time's bucket and of the hour's count `n` in the
-UTC hour's hash (atomic across workers), and EXPIRE 60 days. The first
-write also sets `since` (SET NX, no expiry). No database writes; nothing of
-the request or response is read.
+UTC hour's hash (atomic across workers), and EXPIRE 366 days. The first
+write also sets `since` and `kept` (SET NX, no expiry). No database writes;
+nothing of the request or response is read.
 
 Failure: writes use a dedicated client with 50 ms connect and socket
-timeouts (django-redis's has none); the card's read, which may fetch 1440
-hours, uses its own with 2 s. Any error is swallowed, logged at most
+timeouts (django-redis's has none); the card's read, which may fetch 8784
+hours, uses its own with 2 s a round trip. Any error is swallowed, logged at most
 once a minute, and recording pauses 60 s, so a down Redis costs one short
 try a minute per process.
 
 Read side: summary(start, end) merges the hours whose start is in
-[start, end) in one round trip and returns {p50_ms, p95_ms, count,
+[start, end), READ_CHUNK_HOURS to a round trip (60 days is one, 12 months
+six; each has the 2 s to itself), and returns {p50_ms, p95_ms, count,
 measured_since}; None when nothing was recorded (or Redis can't be read).
+An hour that has expired, or was never written, reads as empty.
+measured_since is `since` or, when later, the oldest hour still kept
+(kept_from): a long window must not claim hours that have expired.
 A percentile is interpolated inside its bucket; the open top bucket
 (30 s and over) reports 30000.
 """
@@ -39,12 +43,18 @@ BUCKET_BOUNDS_MS = (
     5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 1500,
     2000, 3000, 5000, 7500, 10000, 15000, 30000,
 )  # fmt: skip
-#: Owner 2026-12-17: 60 days, the cards' longest window (was 31).
-KEEP = timedelta(days=60)
+#: Owner 2026-12-30: 366 days, so the cards' longest window (12m) can fill
+#: (was 60, then the longest).
+KEEP = timedelta(days=366)
+#: Hours written before `kept` was first set got the old 60-day expiry.
+LEGACY_KEEP = timedelta(days=60)
 TIMEOUT_SECONDS = 0.05
 #: The read is a super admin's card, never on a user's request; 60 days is
 #: 1440 hashes in one round trip, too much for 50 ms on a busy Redis.
 READ_TIMEOUT_SECONDS = 2.0
+#: Hours read per round trip. 12 months of full hours in one measured 0.6 s
+#: (1.3 s at worst) on a local Redis, too near the 2 s; 1500 took 0.15 s.
+READ_CHUNK_HOURS = 1500
 PAUSE_SECONDS = 60
 LOG_EVERY_SECONDS = 60
 
@@ -111,6 +121,11 @@ def _since_key():
     return f"{key_prefix()}since"
 
 
+def _kept_key():
+    """Set by the first write that used the 366-day KEEP."""
+    return f"{key_prefix()}kept"
+
+
 def _failed(action, error, pause=True):
     """Pause recording (a write) and log, at most once a minute."""
     global _paused_until, _last_log
@@ -148,7 +163,9 @@ def record(ms, now=None):
         pipe.hincrby(key, str(bucket_index(ms)), 1)
         pipe.hincrby(key, "n", 1)
         pipe.expire(key, int(KEEP.total_seconds()))
-        pipe.set(_since_key(), now.astimezone(UTC).isoformat(), nx=True)
+        stamp = now.astimezone(UTC).isoformat()
+        pipe.set(_since_key(), stamp, nx=True)
+        pipe.set(_kept_key(), stamp, nx=True)
         pipe.execute()
     except Exception as error:  # noqa: BLE001 - must never break a request
         _failed("record", error)
@@ -208,15 +225,38 @@ def measured_since():
     return datetime.fromisoformat(value.decode()) if value else None
 
 
+def kept_from(since, kept, now):
+    """The oldest moment whose hour is surely still in Redis. Hours expire
+    KEEP after their last write; those written before `kept` (the first
+    write with the 366-day KEEP) expire after LEGACY_KEEP, and once they
+    are all gone the numbers start at `kept`."""
+    if kept is None or since < kept:
+        legacy = now - LEGACY_KEEP
+        if kept is None or legacy <= kept:
+            return max(since, legacy)
+        return max(kept, now - KEEP)
+    return max(since, now - KEEP)
+
+
+def _stamp(value):
+    return datetime.fromisoformat(value.decode()) if value else None
+
+
 def summary(start, end):
     """{p50_ms, p95_ms, count, measured_since} of the hours starting in
     [start, end); None when nothing was recorded or Redis can't be read."""
     try:
+        keys = [hour_key(hour) for hour in _hours(start, end)]
+        hours = []
+        for first in range(0, len(keys), READ_CHUNK_HOURS):
+            pipe = reader().pipeline(transaction=False)
+            for key in keys[first : first + READ_CHUNK_HOURS]:
+                pipe.hgetall(key)
+            hours += pipe.execute()
         pipe = reader().pipeline(transaction=False)
-        for hour in _hours(start, end):
-            pipe.hgetall(hour_key(hour))
         pipe.get(_since_key())
-        *hours, since = pipe.execute()
+        pipe.get(_kept_key())
+        since, kept = pipe.execute()
     except Exception as error:  # noqa: BLE001 - a card, not an outage
         _failed("summary", error, pause=False)
         return None
@@ -228,9 +268,16 @@ def summary(start, end):
     count = sum(counts)
     if not count:
         return None
+    since, kept = _stamp(since), _stamp(kept)
+    if since:
+        # Only when it falls inside the window: a window that is covered in
+        # full keeps saying when timing began.
+        oldest = kept_from(since, kept, datetime.now(UTC))
+        if oldest > start:
+            since = max(since, oldest)
     return {
         "p50_ms": percentile(counts, 50),
         "p95_ms": percentile(counts, 95),
         "count": count,
-        "measured_since": datetime.fromisoformat(since.decode()) if since else None,
+        "measured_since": since,
     }

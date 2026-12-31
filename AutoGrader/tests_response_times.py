@@ -210,11 +210,11 @@ class SummaryTests(Clean):
         self.assertEqual(body["measured_since"], first)
         later = NOW + timedelta(days=100)
         with freeze_time(later):
-            body = self.rt.summary(later - timedelta(days=365), later)
+            body = self.rt.summary(later - timedelta(days=380), later)
         self.assertEqual(body["count"], 1)
         self.assertEqual(body["measured_since"], later - timedelta(days=366))
 
-    def test_12_months_is_one_round_trip(self):
+    def test_12_months_is_a_few_round_trips(self):
         self.rt.record(40.0)
         real = self.rt.reader()
         calls = []
@@ -225,10 +225,12 @@ class SummaryTests(Clean):
             return pipeline(*args, **kwargs)
 
         with mock.patch.object(real, "pipeline", side_effect=counting_pipeline):
-            self.rt.summary(NOW - timedelta(days=366), NOW)
-        self.assertEqual(len(calls), 1)
+            body = self.rt.summary(NOW - timedelta(days=366), NOW + timedelta(hours=1))
+        # 8785 hours, 1500 to a trip, and one for the two dates.
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(body["count"], 1)
 
-    def test_60_days_is_one_round_trip(self):
+    def test_60_days_of_hours_is_one_round_trip(self):
         self.rt.record(40.0)
         real = self.rt.reader()
         calls = []
@@ -240,7 +242,7 @@ class SummaryTests(Clean):
 
         with mock.patch.object(real, "pipeline", side_effect=counting_pipeline):
             self.rt.summary(NOW - timedelta(days=60), NOW)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)  # the hours; the two dates
 
 
 @freeze_time(NOW)
