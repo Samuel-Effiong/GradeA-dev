@@ -48,13 +48,6 @@ SKIP_PREFIXES = ("docs/evidence/", "ai_processor/benchmark/")
 ALLOWED = {
     (
         "ai_processor/services.py",
-        "generate_student_summary",
-        "G5",
-    ): "Lane 1, reclassify when the Fixes Worker's B1a lands. A plain mean of "
-    "percentages (round 1) written into the AI summary prompt text; it is "
-    "not shown as a grade figure. Out of E1a's lane.",
-    (
-        "ai_processor/services.py",
         "_finalize_grading_result",
         "G4",
     ): "Lane 1. One submission's own percentage (its score over its own "
