@@ -31,6 +31,7 @@ from PIL import Image
 
 from ai_processor.answer_fence import escape_fence_tag
 from ai_processor.call_estimates import call_headroom
+from ai_processor.chat_call import CHAT_BACKUP_MODELS, time_limit, tool_text
 from ai_processor.chat_reply import clean_chat_reply
 from ai_processor.fence import neutralize_markers
 from ai_processor.models import AssistantType
@@ -1426,6 +1427,7 @@ class AIProcessor:
         task_type=None,
         max_tokens=None,
         reasoning=None,
+        chat=None,
     ):
         """The one place a provider call leaves the app (S5, FR-A-03 /
         NFR-OBS-04). Every call carries the server trace id as X-Request-ID
@@ -1436,9 +1438,13 @@ class AIProcessor:
         step_run = require_step_scope(task_type)
         main_model = override_model or MAIN_MODEL
         if sub_models is None:
-            sub_models = DEFAULT_FALLBACK_MODELS
+            sub_models = (
+                DEFAULT_FALLBACK_MODELS if chat is None else [*CHAT_BACKUP_MODELS]
+            )
 
-        if response_schema:
+        if chat is not None:
+            response_format = None
+        elif response_schema:
             response_format = {"type": "json_schema", "json_schema": response_schema}
         elif tool_schemas or respond_format:
             response_format = {"type": "json_object"}
@@ -1484,6 +1490,18 @@ class AIProcessor:
             # guard test); every other call sends none and runs at the
             # provider's default, as before.
             request["extra_body"]["reasoning"] = reasoning
+        client, limit = self.client, contextlib.nullcontext()
+        if chat is not None:
+            # Epic H: see ai_processor/chat_call.py.
+            del request["response_format"]
+            request["extra_body"]["provider"]["require_parameters"] = True
+            if tool_schemas and chat.tools_off:
+                request["tool_choice"] = "none"
+            client = client.with_options(
+                timeout=httpx.Timeout(chat.seconds, connect=min(10.0, chat.seconds)),
+                max_retries=0,
+            )
+            limit = time_limit(chat.seconds)
 
         started = time.monotonic()
         outcome = "ok"
@@ -1495,7 +1513,8 @@ class AIProcessor:
             # inferred from the kind of exception that comes later.
             if step_run is not None:
                 step_run.mark_call_left()
-            response = self.client.chat.completions.create(**request)
+            with limit:
+                response = client.chat.completions.create(**request)
             if step_run is not None:
                 step_run.mark_reply_received(getattr(response, "model", None))
             served_model = getattr(response, "model", None) or main_model
@@ -5884,6 +5903,7 @@ Now, respond to the following teacher's instruction using the rules above
         prompt_version,
         max_tokens=None,
         reasoning=None,
+        chat=None,
     ):
         """The only way into the provider call: access control, billing and
         the call itself. `prompt_version` is required (S5, NFR-OBS-04): every
@@ -6029,6 +6049,7 @@ Now, respond to the following teacher's instruction using the rules above
                 task_type=task_type,
                 **({"max_tokens": max_tokens} if max_tokens else {}),
                 **({"reasoning": reasoning} if reasoning else {}),
+                **({"chat": chat} if chat else {}),
             )
             return response
 
@@ -6042,7 +6063,11 @@ Now, respond to the following teacher's instruction using the rules above
         call_record.note_billed(target_teacher)
         ensure_task_not_cancelled(processing_task_id)
         estimated_cost = self.estimate_messages_cost(
-            user_prompt, system_prompt, messages, task_type=task_type
+            user_prompt,
+            system_prompt,
+            messages,
+            task_type=task_type,
+            **({"tool_schemas": tool_schemas} if chat else {}),
         )
         call_record.note_estimate(estimated_cost)
         upload_quotes.note_gate_for_task(processing_task_id, estimated_cost)
@@ -6088,6 +6113,7 @@ Now, respond to the following teacher's instruction using the rules above
                 task_type=task_type,
                 **({"max_tokens": max_tokens} if max_tokens else {}),
                 **({"reasoning": reasoning} if reasoning else {}),
+                **({"chat": chat} if chat else {}),
             )
             note_if_reply_cut_off(response, task_type)
         except BaseException:
@@ -6166,7 +6192,7 @@ Now, respond to the following teacher's instruction using the rules above
         return (tiles_wide * tiles_high * 170) + 85
 
     def estimate_messages_cost(
-        self, user_prompt, system_prompt, messages, task_type=None
+        self, user_prompt, system_prompt, messages, task_type=None, tool_schemas=None
     ):
         """What a call carrying these prompts and messages is estimated at:
         the counted input plus the headroom of the call's task_type
@@ -6175,8 +6201,11 @@ Now, respond to the following teacher's instruction using the rules above
         THE ONE PLACE the gate in execute_graded_task and the door of the
         upload routes (assignments.upload_door, H-180) both ask, so the
         two cannot differ for the same content.
+
+        `tool_schemas` (the teacher chat only): also counts the tool
+        descriptions and the tool requests in `messages`.
         """
-        total_prompt = ""
+        total_prompt = tool_text(tool_schemas, messages) if tool_schemas else ""
         image_bytes = []
         pdf_bytes = []
         counted_images = []  # pages already counted (call_estimates)

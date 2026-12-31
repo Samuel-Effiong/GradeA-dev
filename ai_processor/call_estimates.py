@@ -48,6 +48,9 @@ CALL_HEADROOM = {
     # input on the real lesson calls (grok-4.3, to 2026-12-02). The cap plus
     # that gap, rounded up, keeps the estimate an upper bound.
     "generate_lesson": 20_500,
+    # Epic H: a chat reply is capped at 3,000 tokens, hidden reasoning
+    # included, plus the same gap between counted and billed input.
+    "teacher_chat": 3_500,
 }
 FALLBACK_CALL_HEADROOM = 20_000
 

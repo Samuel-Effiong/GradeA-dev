@@ -83,6 +83,7 @@ _COST_MAX = Decimal("999999.99999999")
 #: exception class name -> closed error class, looked up along the MRO
 _ERROR_CLASSES = {
     "TimeoutError": CallErrorClass.TIMEOUT,
+    "ChatCallTimeoutError": CallErrorClass.TIMEOUT,
     "APITimeoutError": CallErrorClass.TIMEOUT,
     "Timeout": CallErrorClass.TIMEOUT,
     "ReadTimeout": CallErrorClass.TIMEOUT,
