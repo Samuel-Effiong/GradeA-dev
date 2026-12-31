@@ -126,13 +126,14 @@ class RecordingTests(Clean):
             self.hour_counts(datetime(2026, 12, 17, 16, tzinfo=UTC))[b"n"], b"1"
         )
 
-    def test_an_hour_is_kept_60_days(self):
-        """Owner 2026-12-17: 60 days, so the cards' 60d window is covered."""
-        self.assertEqual(self.rt.KEEP, timedelta(days=60))
+    def test_an_hour_is_kept_366_days(self):
+        """Owner 2026-12-30: 366 days, so the cards' 12m window can fill
+        (was 60, the 60d window)."""
+        self.assertEqual(self.rt.KEEP, timedelta(days=366))
         self.rt.record(10.0)
         ttl = self.rt.client().ttl(self.rt.hour_key(NOW))
-        self.assertGreater(ttl, 60 * 86_400 - 60)
-        self.assertLessEqual(ttl, 60 * 86_400)
+        self.assertGreater(ttl, 366 * 86_400 - 60)
+        self.assertLessEqual(ttl, 366 * 86_400)
 
     def test_test_cleanup_covers_every_kept_hour(self):
         """isolate_timings deletes every hour a test could have written: the
@@ -173,7 +174,63 @@ class SummaryTests(Clean):
     def test_nothing_recorded_is_none(self):
         self.assertIsNone(self.rt.summary(NOW - timedelta(days=1), NOW))
 
-    def test_60_days_is_one_round_trip(self):
+    def test_12_months_reads_old_hours_as_empty(self):
+        self.rt.record(40.0)
+        self.rt.record(70.0, now=NOW - timedelta(days=200))
+        body = self.rt.summary(datetime(2026, 1, 1, tzinfo=UTC), NOW)
+        self.assertEqual(body["count"], 2)
+        self.assertEqual(body["measured_since"], NOW)
+
+    def test_measured_since_is_no_older_than_what_is_kept(self):
+        """Hours written before the keep went from 60 to 366 days still
+        expire after 60: a long window says where its numbers really start."""
+        since = NOW - timedelta(days=100)
+        self.rt.client().set(self.rt._since_key(), since.isoformat())
+        changed = NOW - timedelta(days=10)
+        self.rt.record(40.0, now=changed)  # the first write with the long keep
+        self.rt.record(50.0)
+        year = timedelta(days=365)
+        # Old hours are still inside their 60 days.
+        body = self.rt.summary(NOW - year, NOW + timedelta(hours=1))
+        self.assertEqual(body["measured_since"], NOW - timedelta(days=60))
+        # A window that starts later is covered in full: as before.
+        body = self.rt.summary(NOW - timedelta(days=30), NOW + timedelta(hours=1))
+        self.assertEqual(body["measured_since"], since)
+        # Later every old hour is gone: the numbers start at the change.
+        with freeze_time(NOW + timedelta(days=90)):
+            body = self.rt.summary(NOW - timedelta(days=200), NOW + timedelta(days=90))
+        self.assertEqual(body["count"], 2)
+        self.assertEqual(body["measured_since"], changed)
+
+    def test_measured_since_moves_with_the_366_days(self):
+        first = NOW - timedelta(days=300)
+        self.rt.record(40.0, now=first)
+        self.rt.record(50.0)
+        body = self.rt.summary(first - timedelta(days=30), NOW + timedelta(hours=1))
+        self.assertEqual(body["measured_since"], first)
+        later = NOW + timedelta(days=100)
+        with freeze_time(later):
+            body = self.rt.summary(later - timedelta(days=380), later)
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["measured_since"], later - timedelta(days=366))
+
+    def test_12_months_is_a_few_round_trips(self):
+        self.rt.record(40.0)
+        real = self.rt.reader()
+        calls = []
+        pipeline = real.pipeline
+
+        def counting_pipeline(*args, **kwargs):
+            calls.append(1)
+            return pipeline(*args, **kwargs)
+
+        with mock.patch.object(real, "pipeline", side_effect=counting_pipeline):
+            body = self.rt.summary(NOW - timedelta(days=366), NOW + timedelta(hours=1))
+        # 8785 hours, 1500 to a trip, and one for the two dates.
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(body["count"], 1)
+
+    def test_60_days_of_hours_is_one_round_trip(self):
         self.rt.record(40.0)
         real = self.rt.reader()
         calls = []
@@ -185,7 +242,7 @@ class SummaryTests(Clean):
 
         with mock.patch.object(real, "pipeline", side_effect=counting_pipeline):
             self.rt.summary(NOW - timedelta(days=60), NOW)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)  # the hours; the two dates
 
 
 @freeze_time(NOW)

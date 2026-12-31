@@ -11,9 +11,9 @@ the test ends.
 The prefix sits under this process's test cache prefix (gaplus-t<pid>:), so
 the dead-prefix sweep (AutoGrader/redis_test_hygiene.py) also covers a run
 cut short. The keys are deleted by exact name, never by walking the
-keyspace (AutoGrader/tests_no_wildcard_invalidation.py): the `since` key and
-every hour of the 61 days up to the end of the test (tests write at their
-frozen or real "now").
+keyspace (AutoGrader/tests_no_wildcard_invalidation.py): the `since` and
+`kept` keys and every hour of the 367 days up to the end of the test (tests
+write at their frozen or real "now", or earlier).
 """
 
 import uuid
@@ -24,8 +24,8 @@ from django.test import override_settings
 
 from AutoGrader import response_times
 
-#: Hours deleted after a test: the 60-day keep, plus a day and an hour.
-_HOURS_BACK = 61 * 24
+#: Hours deleted after a test: the 366-day keep, plus a day and an hour.
+_HOURS_BACK = 367 * 24
 _HOURS_AHEAD = 1
 
 
@@ -41,7 +41,7 @@ def isolate_timings(test):
 
 def _delete_keys(prefix):
     now = datetime.now(UTC)
-    keys = [f"{prefix}since"] + [
+    keys = [f"{prefix}since", f"{prefix}kept"] + [
         f"{prefix}{now - timedelta(hours=h):%Y%m%d%H}"
         for h in range(-_HOURS_AHEAD, _HOURS_BACK + 1)
     ]

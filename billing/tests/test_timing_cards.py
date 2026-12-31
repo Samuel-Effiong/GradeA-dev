@@ -19,6 +19,7 @@ began has no known queue start (rule 1a), so it is in neither time card.
     python manage.py test billing.tests.test_timing_cards
 """
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
@@ -41,7 +42,7 @@ from users.models import CustomUser, UserTypes
 NOW = datetime(2026, 12, 17, 12, 30, tzinfo=UTC)
 URL = "beta-chart-timing-cards"
 PW = "Timing-Cards-Pw-1!"
-BAD_WINDOW = {"window": ["must be one of 24h, 7d, 30d, 60d."]}
+BAD_WINDOW = {"window": ["must be one of 24h, 7d, 30d, 60d, 90d, 6m, 12m."]}
 BAD_FEATURE = {
     "feature": [
         "must be one of grading, assignment_uploads, answer_uploads, feedback, "
@@ -56,6 +57,17 @@ S = BackgroundTaskStatus
 
 def at(hour, minute=0, day=17):
     return datetime(2026, 12, day, hour, minute, tzinfo=UTC)
+
+
+#: sha256 of the whole response for the four first windows over the rows of
+#: the byte-for-byte test, taken at beta 5624a56b1 before the long windows
+#: were added.
+GOLDEN = {
+    "24h": ("a339df834d60df4adc382c295db9c696" "2b5cdeb1e494c3b2e61191cd69102b1f"),
+    "7d": ("2b489c1f41967dca0d1641c05b26e156" "aa1c8dc61e7daf3266b71e47c9d02368"),
+    "30d": ("29e14d3037db03b0f044922b2abd1fdb" "3200d0361538fab624886f8e3e0919a7"),
+    "60d": ("931b68853718f8f7056a9f45187c599d" "3ee7e0c40f2550235c6f65c7e33e682a"),
+}
 
 
 class TimingCardsTests(APITestCase):
@@ -187,7 +199,8 @@ class TimingCardsTests(APITestCase):
     def test_any_other_window_or_feature_is_a_400(self):
         for query, errors in (
             ("?window=1h", BAD_WINDOW),
-            ("?window=90d", BAD_WINDOW),
+            ("?window=3m", BAD_WINDOW),
+            ("?window=1y", BAD_WINDOW),
             ("?window=", BAD_WINDOW),
             ("?feature=uploads", BAD_FEATURE),
             ("?feature=", BAD_FEATURE),
@@ -307,6 +320,91 @@ class TimingCardsTests(APITestCase):
         ) as hook:
             self.cards()
         hook.assert_called_once_with(at(0, day=18) - timedelta(days=60), at(0, day=18))
+
+    # --- the long windows (owner 2026-12-30) --------------------------------
+
+    def test_the_long_windows_match_the_chart(self):
+        for window, start, end in (
+            ("90d", "2026-09-19T00:00:00Z", "2026-12-18T00:00:00Z"),
+            ("6m", "2026-06-22T00:00:00Z", "2026-12-21T00:00:00Z"),
+            ("12m", "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"),
+        ):
+            with self.subTest(window):
+                body = self.cards(f"?window={window}")
+                self.assertEqual(
+                    (body["window"], body["start"], body["end"]), (window, start, end)
+                )
+
+    def test_the_long_windows_cover_their_whole_span(self):
+        def on(month, day, hour=9, year=2026):
+            return datetime(year, month, day, hour, tzinfo=UTC)
+
+        self.took(at(9), 60)
+        self.took(on(9, 19, 0) + timedelta(minutes=2), 60)  # 90d's first day
+        self.took(on(9, 18, 23), 60)  # the day before 90d
+        self.took(on(6, 22), 60, status=S.FAILURE)  # 6m's first Monday
+        self.took(on(6, 21, 23), 60)  # the Sunday before 6m
+        self.took(on(1, 1, 0) + timedelta(minutes=2), 60)  # 12m's first day
+        self.took(on(12, 31, 23, year=2025), 60)  # the day before 12m
+        for window, turnarounds, waits, wins, losses in (
+            ("60d", 1, 1, 1, 0),
+            ("90d", 2, 2, 2, 0),
+            ("6m", 3, 4, 3, 1),
+            ("12m", 5, 6, 5, 1),
+        ):
+            with self.subTest(window):
+                got = self.cards(f"?window={window}")["cards"]
+                self.assertEqual(got["grading_turnaround"]["count"], turnarounds)
+                self.assertEqual(got["queue_wait"]["count"], waits)
+                self.assertEqual(got["success_rate"]["success_count"], wins)
+                self.assertEqual(got["success_rate"]["failure_count"], losses)
+
+    def test_12m_in_january_reaches_back_to_february(self):
+        self.took(datetime(2026, 2, 28, 23, 59, tzinfo=UTC), 60)
+        self.took(datetime(2026, 1, 31, 23, 59, tzinfo=UTC), 60)
+        with freeze_time(datetime(2027, 1, 15, 12, 30, tzinfo=UTC)):
+            body = self.cards("?window=12m")
+        self.assertEqual(
+            (body["start"], body["end"]),
+            ("2026-02-01T00:00:00Z", "2027-02-01T00:00:00Z"),
+        )
+        self.assertEqual(body["cards"]["grading_turnaround"]["count"], 1)
+
+    def test_the_long_windows_ask_the_hook_for_their_span(self):
+        for window, start, end in (
+            ("90d", at(0, day=18) - timedelta(days=90), at(0, day=18)),
+            ("6m", datetime(2026, 6, 22, tzinfo=UTC), at(0, day=21)),
+            ("12m", datetime(2026, 1, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC)),
+        ):
+            with (
+                self.subTest(window),
+                mock.patch(
+                    "billing.timing_cards.api_response_time", return_value=None
+                ) as hook,
+            ):
+                self.cards(f"?window={window}")
+                hook.assert_called_once_with(start, end)
+
+    # --- the first four windows are unchanged --------------------------------
+
+    def test_the_first_four_windows_answer_byte_for_byte_as_before(self):
+        self.took(at(9), 60)
+        self.took(at(10), 600)
+        self.took(at(9, day=16), 45, task_type=T.FORMATTED_GRADE)
+        self.took(at(9, day=12), 90, status=S.FAILURE)
+        self.took(
+            at(9, day=11), 90, status=S.FAILURE,
+            reason_code=ReasonCode.INSUFFICIENT_CREDITS.value,
+        )  # fmt: skip
+        self.took(at(9, day=3), 30, retry_count=1)
+        self.took(at(9, day=1) - timedelta(days=30), 75)
+        self.waited(at(12), 20, task_type=T.LESSON_GENERATION)
+        self.task(at(8, day=14), status=S.CANCELLED, updated=at(9, day=14))
+        for window, digest in GOLDEN.items():
+            with self.subTest(window):
+                response = self.client.get(reverse(URL) + f"?window={window}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(hashlib.sha256(response.content).hexdigest(), digest)
 
     # --- cost -----------------------------------------------------------
 

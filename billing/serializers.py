@@ -2116,8 +2116,10 @@ class QueuePressureQuerySerializer(serializers.Serializer):
         allow_blank=True,
         error_messages={"invalid_choice": WINDOW_CHOICES_TEXT},
         help_text="24h (default): the 24 UTC hours ending with this one. 7d: "
-        "the 168 UTC hours ending with this one. 30d and 60d: the 30 or 60 "
-        "UTC days ending today.",
+        "the 168 UTC hours ending with this one. 30d, 60d and 90d: the 30, 60 "
+        "or 90 UTC days ending today. 6m: the 26 weeks (from Monday, UTC) "
+        "ending with this week. 12m: the 12 calendar months (UTC) ending with "
+        "this month.",
     )
     feature = serializers.ChoiceField(
         choices=list(task_timing.FEATURES),
@@ -2149,9 +2151,11 @@ class TimingCardsQuerySerializer(QueuePressureQuerySerializer):
         default=task_timing.CARDS_DEFAULT_WINDOW,
         allow_blank=True,  # see QueuePressureQuerySerializer.window
         error_messages={"invalid_choice": WINDOW_CHOICES_TEXT},
-        help_text="60d (default) or 30d: the 60 or 30 UTC days ending today. "
-        "24h: the 24 UTC hours ending with this one. 7d: the 168 UTC hours "
-        "ending with this one.",
+        help_text="60d (default), 30d or 90d: the 60, 30 or 90 UTC days "
+        "ending today. 24h: the 24 UTC hours ending with this one. 7d: the 168 "
+        "UTC hours ending with this one. 6m: the 26 weeks (from Monday, UTC) "
+        "ending with this week. 12m: the 12 calendar months (UTC) ending with "
+        "this month.",
     )
 
     feature = serializers.ChoiceField(
@@ -2186,10 +2190,15 @@ class QueuePressureFeatureSerializer(serializers.Serializer):
 
 class QueuePressureResponseSerializer(serializers.Serializer):
     window = serializers.CharField()
-    bucket = serializers.ChoiceField(choices=["hour", "day"])
+    bucket = serializers.ChoiceField(
+        choices=["hour", "day", "week", "month"],
+        help_text="hour (24h, 7d), day (30d, 60d, 90d), week (6m: from Monday "
+        "00:00 UTC) or month (12m: a calendar month, UTC).",
+    )
     start = serializers.DateTimeField(help_text="The first bucket's start (UTC).")
     end = serializers.DateTimeField(
-        help_text="The end of the last bucket, the current hour or day (UTC)."
+        help_text="The end of the last bucket, the current hour, day, week or "
+        "month (UTC)."
     )
     as_of = serializers.DateTimeField(help_text="When the numbers were taken.")
     filters = QueuePressureFiltersSerializer()
@@ -2239,8 +2248,9 @@ class TimingCardApiSerializer(serializers.Serializer):
     )
     measured_since = serializers.DateTimeField(
         allow_null=True,
-        help_text="When timing began (the first request timed). After the "
-        "window's start: the numbers cover only part of the window.",
+        help_text="When timing began (the first request timed) or, when "
+        "later, the oldest hour still kept. After the window's start: the "
+        "numbers cover only part of the window.",
     )
 
 
@@ -2268,7 +2278,8 @@ class TimingCardsResponseSerializer(serializers.Serializer):
     window = serializers.CharField()
     start = serializers.DateTimeField(help_text="The window's start (UTC).")
     end = serializers.DateTimeField(
-        help_text="The window's end, the end of the current hour or day (UTC)."
+        help_text="The window's end, the end of the current hour, day, week "
+        "or month (UTC)."
     )
     as_of = serializers.DateTimeField(help_text="When the numbers were taken.")
     filters = QueuePressureFiltersSerializer()
