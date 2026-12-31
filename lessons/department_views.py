@@ -111,7 +111,8 @@ def _upload_doc(tag, summary):
         tags=[tag],
         summary=summary,
         description="As POST /lessons/upload, but the draft belongs to the "
-        "department. 403 also for DEPARTMENT_EDIT_RESTRICTED (editing off).",
+        "department. 403 also for DEPARTMENT_EDIT_RESTRICTED (editing off)."
+        + docs.CONTENT_READ,
         request={"multipart/form-data": LessonUploadSerializer},
         responses={
             201: UPLOAD_REPLY,
@@ -182,6 +183,7 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
             "content and tags; the ETag header carries its version. Another "
             "author's draft, a personal lesson, a lesson of another department "
             "or school, or an unknown id: 404, the same body for each."
+            + docs.CONTENT_READ
         ),
         responses={200: LessonSerializer, 403: docs.FORBIDDEN, 404: docs.NOT_FOUND},
     )
@@ -196,7 +198,7 @@ class AdminDepartmentLessonDetailView(DepartmentLessonsDark, GenericAPIView):
             "the version you read: a newer version gives 412 with who saved it "
             "and when, no header gives 428. The owner and department cannot be "
             "changed here. Another author's draft or a lesson the admin cannot "
-            "see: 404."
+            "see: 404." + docs.CONTENT_SAVE
         ),
         parameters=[docs.IF_MATCH],
         request=docs.LessonUpdateSerializer,

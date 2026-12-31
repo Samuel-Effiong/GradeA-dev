@@ -69,6 +69,11 @@ IN_USE = OpenApiResponse(
     "(params.affected_count, a number only); send the delete again with "
     "expected_tag_count. Or TAG_CHANGED_SINCE_CHECK: the count changed.",
 )
+CONTENT_READ = " content is text: the document as a JSON string."
+CONTENT_SAVE = (
+    " content may be sent as text (a JSON string, as a read sends it) or as "
+    "the document object; the reply always has text."
+)
 DEPARTMENT_NOTE = (
     " A department lesson is reachable here by the department's live members "
     "(a draft by its author only)."
@@ -93,7 +98,7 @@ LESSON_VIEWS = {
         tags=[TEACHER_TAG],
         summary="Read a lesson (teacher)",
         description="The lesson with its content and tags. The ETag header "
-        "holds its version, for If-Match on save." + DEPARTMENT_NOTE,
+        "holds its version, for If-Match on save." + CONTENT_READ + DEPARTMENT_NOTE,
         responses={200: LessonSerializer, 403: FORBIDDEN, 404: NOT_FOUND},
     ),
     "partial_update": extend_schema(
@@ -103,6 +108,7 @@ LESSON_VIEWS = {
         "If-Match must name the version the edit was made from: an older one "
         "is 412 LESSON_EDIT_CONFLICT (who saved last, and when), none is 428 "
         "LESSON_VERSION_REQUIRED. Owner, version and source cannot be changed."
+        + CONTENT_SAVE
         + DEPARTMENT_NOTE,
         parameters=[IF_MATCH],
         request=LessonUpdateSerializer,
@@ -131,7 +137,7 @@ LESSON_VIEWS = {
         description="A deep copy into the teacher's own lessons: a draft at "
         'version 1, titled "<title> (copy)", with the same tags. No credits. '
         "With department_id, the copy goes to that department instead "
-        "(sharing; tags are matched by name in the department).",
+        "(sharing; tags are matched by name in the department)." + CONTENT_READ,
         request=inline_serializer(
             "LessonCopyRequest",
             {
@@ -223,7 +229,7 @@ def version_detail_doc(tag, summary):
         tags=[tag],
         summary=summary,
         description="One kept version of the lesson, with its title, content "
-        "and status at the time." + _VERSION_404,
+        "and status at the time." + CONTENT_READ + _VERSION_404,
         responses={200: LessonVersionSerializer, 403: FORBIDDEN, 404: NOT_FOUND},
     )
 
@@ -236,7 +242,7 @@ def version_restore_doc(tag, summary):
         "as a new version, through the normal save: If-Match must name the "
         "lesson's current version (an older one is 412 LESSON_EDIT_CONFLICT, "
         "none is 428 LESSON_VERSION_REQUIRED). The status stays as it is and "
-        "no earlier version changes. No body." + _VERSION_404,
+        "no earlier version changes. No body." + CONTENT_READ + _VERSION_404,
         request=None,
         parameters=[IF_MATCH],
         responses={

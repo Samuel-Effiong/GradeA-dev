@@ -12,6 +12,7 @@ restoring its write rule; anyone else gets the house 404 (P0 row 31).
 
 import datetime
 import importlib
+import json
 import threading
 from unittest import mock
 
@@ -265,7 +266,7 @@ class ApiTests(_DeptWorld):
         lesson = self.make()
         response = client(self.editor).get(member_url(lesson, 1))
         self.assertEqual(response.status_code, 200, response.content[:300])
-        self.assertEqual(data(response)["content"], doc())
+        self.assertEqual(json.loads(data(response)["content"]), doc())
         self.assertEqual(data(response)["status"], "DRAFT")
 
     def test_restore_by_api_needs_if_match(self):

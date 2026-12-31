@@ -1,7 +1,11 @@
 """D/F2: the lesson API's shapes. Explicit field lists: an owner's id, email
 or anything about their courses never reaches a response (P0 row 16)."""
 
+import json
+
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework.utils import json as strict_json
 
 from tags.serializers import TagSerializer
 
@@ -21,6 +25,66 @@ _ROW = (
     "last_edited_at",
     "created_at",
 )
+
+#: A saved string nested deeper than this is refused: the database takes
+#: several thousand levels, then fails. A real lesson has a few dozen.
+MAX_CONTENT_LEVELS = 1000
+
+
+@extend_schema_field(
+    {
+        "type": "string",
+        "description": "The document as text (a JSON string), as an "
+        "assignment's raw_input. Parse it to get the document.",
+        "example": '{"type": "doc", "content": []}',
+    }
+)
+class LessonContentField(serializers.JSONField):
+    """Lesson content on read: the stored document as a JSON string, the way
+    an assignment sends raw_input (owner, 2026-12-31)."""
+
+    def to_representation(self, value):
+        return json.dumps(value)
+
+
+@extend_schema_field(
+    {
+        "oneOf": [
+            {"type": "string", "example": '{"type": "doc", "content": []}'},
+            {"type": "object", "additionalProperties": {}},
+        ],
+        "description": "The document: as text (a JSON string, the shape a read "
+        "sends), or as the object itself.",
+    }
+)
+class LessonContentInputField(serializers.JSONField):
+    """Lesson content on save: the document as a JSON string, or the document
+    itself. A string that gives no document is passed on as it is, so the
+    service refuses it with its one sentence, after the version check."""
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            return super().to_internal_value(data)
+        try:
+            document = strict_json.loads(data)
+            strict_json.dumps(document)  # 1e999 parses, as infinity
+        except (ValueError, RecursionError):
+            return data
+        return data if _too_deep(document) else document
+
+
+def _too_deep(document):
+    level = [document]
+    for _ in range(MAX_CONTENT_LEVELS):
+        level = [
+            child
+            for node in level
+            if isinstance(node, (dict, list))
+            for child in (node.values() if isinstance(node, dict) else node)
+        ]
+        if not level:
+            return False
+    return True
 
 
 class LessonListSerializer(serializers.ModelSerializer):
@@ -94,6 +158,7 @@ class LessonDownloadQuerySerializer(serializers.Serializer):
 class LessonSerializer(serializers.ModelSerializer):
     """One lesson, with its content and tags."""
 
+    content = LessonContentField(read_only=True)
     tags = serializers.SerializerMethodField()
 
     class Meta:
@@ -110,7 +175,7 @@ class LessonUpdateSerializer(serializers.Serializer):
     here, so a body naming them changes nothing (P0 row 27)."""
 
     title = serializers.CharField(required=False, max_length=255)
-    content = serializers.JSONField(required=False)
+    content = LessonContentInputField(required=False)
     status = serializers.ChoiceField(choices=LessonStatus.choices, required=False)
     grade_level = serializers.ChoiceField(
         choices=GradeLevel.choices, required=False, allow_null=True
@@ -134,6 +199,8 @@ class LessonVersionListSerializer(serializers.ModelSerializer):
 
 class LessonVersionSerializer(serializers.ModelSerializer):
     """One kept version, with its content."""
+
+    content = LessonContentField(read_only=True)
 
     class Meta:
         model = LessonVersion
