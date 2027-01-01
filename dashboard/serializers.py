@@ -2,7 +2,8 @@ from django.contrib.humanize.templatetags.humanize import naturaltime
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from ai_processor.models import ChatMessage, ChatSession
+from ai_processor.chat_reply import clean_chat_reply
+from ai_processor.models import ChatMessage, ChatSession, RoleType
 from assignments.models import Assignment
 from classrooms.models import Course
 from dashboard import tag_performance
@@ -1082,10 +1083,22 @@ class CustomAIReply(serializers.Serializer):
 
 
 class DashboardChatMessageSerializer(serializers.ModelSerializer):
+    """A reply is cleaned again as it is read: rows saved before Epic H slice 1
+    were not cleaned, and are not rewritten. The user's own message is plain
+    text, returned as typed; a page must never render it as HTML."""
+
     class Meta:
         model = ChatMessage
         fields = ["id", "role", "content", "timestamp"]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.role != RoleType.USER:
+            data["content"] = clean_chat_reply(
+                data["content"], instance.session.assistant_type
+            )
+        return data
 
 
 class DashboardChatSessionSerializer(serializers.ModelSerializer):

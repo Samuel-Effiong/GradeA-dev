@@ -1124,6 +1124,7 @@ class GuardTests(TestCase):
                 "grade_assignment": 8_000,
                 "formatted_grade": 4_000,
                 "student_summary": 3_000,
+                "teacher_chat": 3_500,
             },
         )
         self.assertEqual(call_estimates.FALLBACK_CALL_HEADROOM, 20_000)

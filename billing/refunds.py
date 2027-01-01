@@ -77,7 +77,7 @@ def unreturned_charges(spent):
 
 
 @contextlib.contextmanager
-def billing_refund_scope(*, reason="task failed"):
+def billing_refund_scope(*, reason="task failed", keep_on_failure=False):
     """
     Refund every credit charge registered inside this block if the block
     raises.
@@ -95,6 +95,8 @@ def billing_refund_scope(*, reason="task failed"):
 
     A block ended by the user's cancel isn't a failure: its charges stand
     (billing.cancel_charge), and go up to the outer scope in the same way.
+    So do those of a block with `keep_on_failure` (metered_unit's
+    charge_on_failure), whatever ends it.
     """
     from . import cancel_charge
 
@@ -113,7 +115,10 @@ def billing_refund_scope(*, reason="task failed"):
             if cancelled is not exc:
                 raise cancelled from exc
             raise
-        _refund_all(ids, reason=reason)
+        if not keep_on_failure:
+            _refund_all(ids, reason=reason)
+        elif outer is not None:
+            outer.extend(ids)
         raise
     else:
         if outer is not None:

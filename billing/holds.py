@@ -1192,9 +1192,10 @@ class Unit:
     def absorb(self, child):
         self.tally += child.tally
 
-    def cancel_root(self):
-        """The user stopped the work: what the AI had done is charged, as a
-        finished run's is. Nothing used: nothing charged."""
+    def end_charged(self):
+        """The work was cut short, by the user or (charge_on_failure) by a
+        failure: what the AI had done is charged, as a finished run's is.
+        Nothing used: nothing charged."""
         if self.job is None or self.tally <= 0:
             self.fail_root()
             return 0
@@ -1244,7 +1245,9 @@ def _record_analytics(teacher, amount, feature):
 
 
 @contextlib.contextmanager
-def metered_unit(*, processing_task_id=None, reason="task failed"):
+def metered_unit(
+    *, processing_task_id=None, reason="task failed", charge_on_failure=False
+):
     """A billed multi-call operation (decision 2: a failed AI call is not
     charged; a cancelled one is, for what it used: billing.cancel_charge).
     With the flag off it is billing_refund_scope.
@@ -1254,14 +1257,17 @@ def metered_unit(*, processing_task_id=None, reason="task failed"):
 
     While draining (B1b-9 Q9-1) a root keeps the holds path only for a HELD
     task row; any other root runs flag-off, and a unit nested in a flag-off
-    root stays flag-off."""
+    root stays flag-off.
+
+    charge_on_failure (owner, 2026-12-31): a root that fails is charged for
+    the calls that finished. Only the teacher chat may ask for it."""
     with cancel_charge.running_task(processing_task_id):
-        with _metered(processing_task_id, reason) as unit:
+        with _metered(processing_task_id, reason, charge_on_failure) as unit:
             yield unit
 
 
 @contextlib.contextmanager
-def _metered(processing_task_id, reason):
+def _metered(processing_task_id, reason, charge_on_failure):
     from .refunds import billing_refund_scope, refund_scope_open
 
     parent = _active_unit.get()
@@ -1275,7 +1281,9 @@ def _metered(processing_task_id, reason):
         else:
             unit.enter(processing_task_id)
     if flag_off:
-        with billing_refund_scope(reason=reason) as ids:
+        with billing_refund_scope(
+            reason=reason, keep_on_failure=charge_on_failure
+        ) as ids:
             yield ids
         return
 
@@ -1288,12 +1296,18 @@ def _metered(processing_task_id, reason):
             if parent is not None:
                 parent.absorb(unit)
             else:
-                cancel_charge.note_credits(unit.cancel_root())
+                cancel_charge.note_credits(unit.end_charged())
             cancelled = cancel_charge.as_cancelled(exc)
             if cancelled is not exc:
                 raise cancelled from exc
             raise
-        if parent is None:
+        if parent is None and charge_on_failure:
+            try:
+                unit.end_charged()
+            except Exception:
+                # The caller must see what ended the unit, not this.
+                logger.exception("A failed unit's calls could not be charged")
+        elif parent is None:
             unit.fail_root()
             if unit.late_door_row is not None and isinstance(
                 exc, InsufficientCreditsError

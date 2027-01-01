@@ -1272,6 +1272,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "classrooms.tasks.refresh_out_of_date_summaries",
         "schedule": crontab(minute=0, hour=7),
     },
+    # Epic H 1b (owner 2026-12-31): teacher chats are kept 12 months.
+    "delete-old-teacher-chat-messages-daily": {
+        "task": "ai_processor.tasks.delete_old_teacher_chat_messages",
+        "schedule": crontab(minute=45, hour=6),
+    },
 }
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 
@@ -1341,6 +1346,7 @@ BEAT_HEALTH_EXPECTATIONS = {
     "recalculate-conversion-probabilities": (timedelta(days=1), timedelta(days=2)),
     "check-credit-estimate-drift-monthly": (timedelta(days=31), timedelta(days=35)),
     "delete-old-sign-in-days": (timedelta(days=31), timedelta(days=35)),
+    "delete-old-teacher-chat-messages-daily": (timedelta(days=1), timedelta(days=2)),
 }
 
 # Static files (CSS, JavaScript, Images)

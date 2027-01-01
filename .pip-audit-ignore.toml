@@ -24,3 +24,17 @@ ids = [
 ]
 reason = "no fixed release yet; our code does not use ImageMath (owner, 2026-12-22)"
 review_by = 2027-01-05
+
+# 2027-01-01 (owner): bleach linkify with parse_email=True is slow on crafted
+# text. It affects bleach 6.4.0, which we pin, and has no fixed release yet. Our
+# code never calls linkify, only bleach.clean and Cleaner
+# (ai_processor/chat_reply.py, assignments/prosemirror_converter.py,
+# assignments/services.py). AutoGrader/tests_pip_audit_gate.py fails if that
+# changes.
+[[ignore]]
+package = "bleach"
+ids = [
+    "GHSA-g75f-g53v-794x",
+]
+reason = "no fixed release yet; our code does not use linkify (owner, 2027-01-01)"
+review_by = 2027-01-31

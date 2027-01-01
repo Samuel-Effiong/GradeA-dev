@@ -222,6 +222,7 @@ class CallTaskType(models.TextChoices):
         "weekly_school_admin_summary",
         "weekly_school_admin_summary",
     )
+    TEACHER_CHAT = "teacher_chat", "teacher_chat"
     OTHER = "other", "other"
 
 
