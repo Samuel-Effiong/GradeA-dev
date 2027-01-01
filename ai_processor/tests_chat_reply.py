@@ -94,7 +94,7 @@ class NormalRepliesTest(SimpleTestCase):
                 )
 
     def test_names_titles_and_emails_stay(self):
-        text = "<p>Amazon.com case study, Node.js, a.khan@school.edu, Mr.Lee/Ms.Ray</p>"
+        text = "<p>Amazon.com case study, Node.js, a.khan@school.example, Mr.Lee/Ms.Ray</p>"
         self.assertEqual(clean_chat_reply(text, HTML), text)
         self.assertEqual(clean_chat_reply(text, MARKDOWN), text)
 

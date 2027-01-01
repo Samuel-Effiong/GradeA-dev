@@ -5,6 +5,29 @@ dictionary of 104,000 words: a name that is also a word is in one of these
 groups, or was left out by hand because the word is rare in a class (jack,
 martin). In each group a name counts beside the student's other name; what else
 counts is said there.
+
+Sources. Both are public lists, and neither is in this repository.
+
+Names: Faker 40.83.0, Copyright (c) 2012 Daniele Faraglia, MIT License.
+
+Words: the American English list of SCOWL (Spell Checker Oriented Word Lists),
+as packaged by Ubuntu (wamerican 2020.12.07). Its notice:
+
+  The collective work is Copyright 2000-2011 by Kevin Atkinson as well
+  as any of the copyrights mentioned below:
+
+  Copyright 2000-2011 by Kevin Atkinson
+
+  Permission to use, copy, modify, distribute and sell these word
+  lists, the associated scripts, the output created from the scripts,
+  and its documentation for any purpose is hereby granted without fee,
+  provided that the above copyright notice appears in all copies and
+  that both that copyright notice and this permission notice appear in
+  supporting documentation. Kevin Atkinson makes no representations
+  about the suitability of this array for any purpose. It is provided
+  "as is" without express or implied warranty.
+
+The others it names are in /usr/share/doc/wamerican/copyright of that package.
 """
 
 #: Words of almost every sentence. Also a whole cell, and "An's".
