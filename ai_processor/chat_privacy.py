@@ -49,15 +49,20 @@ _LABEL_END = re.compile(r"\s*[:(]")
 _LISTED_END = re.compile(r"\s*(?:[,.;:(]|and\b|$)")
 #: After an everyday word that opens a sentence: what is said of a student, not
 #: of hope or gold. "Grace has the lowest average", not "Hope has a price".
-_A_FEW = r"(?:\d|(?:no|one|two|three|four|five|six|seven|eight|nine|ten)\b)"
+_A_FEW = r"(?:\d+|(?:no|one|two|three|four|five|six|seven|eight|nine|ten)\b)"
 _SOME = rf"(?:{_A_FEW}|(?:the|an?|all|every|both|his|her|their|most|nothing)\b)"
+#: "has 3 missing assignments", not "has two properties".
+_SOME_WORK = (
+    rf"{_A_FEW} +(?:(?:more|of) +)?(?:missing|late|overdue|absent|assignments?"
+    r"|quiz(?:zes)?|tests?|essays?|points?|absences?)\b"
+)
 _A_STUDENT_DOES = re.compile(
     r" +(?:"
     rf"(?:scored|got|missed|submitted|answered|earned) +{_SOME}"
-    rf"|(?:has|had) +(?:{_A_FEW}|been +absent\b|not +(?:submitted|turned|handed)\b"
+    rf"|(?:has|had) +(?:{_SOME_WORK}|been +absent\b|not +(?:submitted|turned|handed)\b"
     r"|(?:the +(?:lowest|highest|best|most|fewest) +|an? +(?:\w+ +)?)"
     r"(?:average|grade|score|quiz|missing)|(?:submitted|missed|improved|turned +in)\b)"
-    rf"|(?:is|was) +(?:{_A_FEW}|(?:late|absent|excused|failing|struggling|at +risk)\b"
+    rf"|(?:is|was) +(?:{_A_FEW} +(?:points|missing)\b|(?:late|absent|excused|failing|struggling|at +risk)\b"
     rf"|missing +{_SOME}|doing +(?:well|better|worse|fine)\b)"
     r"|(?:did|does)(?: +not|n't)? +(?:well|better|worse|submit|turn +in|hand +in)\b"
     r"|needs +(?:help|support|extra|practice|to +(?:submit|retake|redo|practice))\b"

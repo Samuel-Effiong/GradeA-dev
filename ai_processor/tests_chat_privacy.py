@@ -110,6 +110,9 @@ class NamesAndWordsTest(SimpleTestCase):
             "was missing from the poem.",
             "has the highest density.",
             "has a price.",
+            "has two properties.",
+            "has 26 protons.",
+            "is one theme of the poem.",
             "had faded by then.",
             "does not pass through glass.",
             "did not last.",
@@ -131,6 +134,8 @@ class NamesAndWordsTest(SimpleTestCase):
                 go=(
                     f"{name} has the lowest average.",
                     f"{name} scored 46.",
+                    f"{name} has 3 missing assignments.",
+                    f"{name} has 12 late essays and {name} is 12 points behind.",
                     f"Two are late. {name} is late again.",
                     f"<li>{name} missed the quiz</li>",
                     f"{name} didn\u2019t submit it.",
