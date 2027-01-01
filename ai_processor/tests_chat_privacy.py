@@ -1,15 +1,17 @@
 """Epic H slice 1b: teacher chats are kept 12 months, and erasing a student
 removes the turns that name them (owner, 2026-12-31)."""
 
+import time
 from datetime import timedelta
 from unittest import mock
 
 from dateutil.relativedelta import relativedelta
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
-from ai_processor.chat_privacy import delete_turns_naming
+from ai_processor.chat_privacy import _NameSearch, delete_turns_naming
 from ai_processor.models import AssistantType, ChatMessage, ChatSession, RoleType
+from ai_processor.name_words import ALL_WORDS
 from ai_processor.tasks import delete_old_teacher_chat_messages
 from classrooms.models import StudentCourse
 from students import data_erase
@@ -18,6 +20,44 @@ from users.models import CustomUser, UserTypes
 
 TEACHER = AssistantType.TEACHER_ADMIN_ANALYTICS
 SCHOOL_ADMIN = AssistantType.SCHOOL_ADMIN_ANALYTICS
+
+#: What a class chat says with no student in it.
+ORDINARY = (
+    "An average of 73 is good. An A is rare. In Unit 3, two are late.",
+    "They don't have missing work. It won't change. You can't tell yet.",
+    "He's missing two quizzes, and she's late. That's rare. Who's next? What's due?",
+    "Here's the list. There's one more. Let's look at it. It's in Unit 2.",
+    "Will they pass? Will it rain? May I see it? Can you help? Do they know?",
+    "Who will fail? Two may pass. Mark the quiz. Grace is given for late work.",
+    "The quiz is due in May. The June test and the April essay are graded.",
+    "It was due on Friday, May 5. On Sunday, August 2, it closed.",
+    "The French quiz was hard. The Spanish and English classes did better.",
+    "In Math, the Art of Problem Solving unit went well. Science and History next.",
+    "See Page 4 of the Paper. The Reading Test has one Part. Grade 9 did best.",
+    "Two students lost marks. Mark: 18/20. Best: 95. Good: 12. Late: 3. Long: 2.",
+    "Black History Month starts in February. The White House essay is due Monday.",
+    "They read Animal Farm, The Scarlet Letter and The Great Gatsby this Spring.",
+    "The Civil War unit and the World War II test are in Period 2.",
+    "Most of them did well. All but one passed. No one failed. So far, so good.",
+    "Next, reteach question 2. First, go over the Key Terms. Then, give a Short Quiz.",
+    "How long is it? Long answers only. An Early Draft is fine. Even so, try again.",
+    "Strong work in Chapter 3; Weak work in Chapter 4. Fair enough. Well done!",
+    "Question: Will it count? Note: Good work is rare. Reminder: Hope is not a plan.",
+    "Two are late \u2013 Will they pass? \u201cGood question,\u201d you\u2019d say. They don\u2019t know.",
+    "<h2>Missing Work by Student</h2><p>None.</p><h3>Signs of Hope</h3><p>A few.</p>",
+    "<h3>Marks by Unit</h3><h3>An Overview</h3><h3>Long Term Trends</h3>",
+    "<p><strong>Summer Reading:</strong> Done.</p><p><em>Price:</em> none.</p>",
+    "<ol><li>Will need help with fractions</li><li>Page 4 again</li></ol>",
+    "<ul><li><strong>Strong:</strong> Unit 1</li><li><strong>Weak:</strong> Unit 2</li></ul>",
+    "<table><tr><th>Grade</th><th>Mark</th><th>Page</th><th>Unit</th><th>Art</th></tr>"
+    "<tr><td>Late</td><td>Good</td><td>No</td><td>May</td><td>French</td></tr></table>",
+    "| Score | Class | Point |\n|---|---|---|\n| High | English | All |",
+    "Students at risk: none. Trend: up. Means: 73.1 and 70.0. Weeks: 3.",
+    "- Best results in Algebra\n- Good effort in Class\n1. Price of each Book",
+    "You could give a Short Quiz on the Moon, the Sun and Fields of Force.",
+    "how is the class doing in may? who won? what does it mean by grade? read on",
+    "The force is F = ma. The slope is \\\\tan(x), and the limit is \\\\lim. 10 points max.",
+)
 
 
 def chat(user, *turns, kind=TEACHER):
@@ -35,6 +75,110 @@ def questions(session):
             "content", flat=True
         )
     )
+
+
+class NamesAndWordsTest(SimpleTestCase):
+    def _check(self, first, last, go=(), stay=(), middle=""):
+        student = CustomUser(first_name=first, middle_name=middle, last_name=last)
+        search = _NameSearch(student)
+        for expected, texts in ((True, go), (False, stay)):
+            for text in texts:
+                with self.subTest(name=(first, middle, last), text=text):
+                    self.assertIs(search.found_in(text), expected)
+
+    def test_no_word_that_is_a_name_matches_ordinary_text(self):
+        """The rule: a sentence with no student in it is never deleted."""
+        for word in sorted(ALL_WORDS):
+            for first, last in ((word.capitalize(), "Qzx"), ("Qzx", word)):
+                search = _NameSearch(CustomUser(first_name=first, last_name=last))
+                found = [text for text in ORDINARY if search.found_in(text)]
+                self.assertEqual(found, [], word)
+
+    def test_an_everyday_word_with_a_capital_a_sentence_does_not_explain(self):
+        self._check(
+            "Will",
+            "Rose",
+            go=(
+                "How is Will?",
+                "Is Will late?",
+                "Will",
+                "<tr><td>Will</td><td>46.00</td></tr>",
+                "<ul><li><strong>Will</strong>: 46.00</li></ul>",
+                "<p>Will's average is 46.</p>",
+                "<p>Will\u2019s average is 46.</p>",
+                "<p>Will (46.00) is the lowest.</p>",
+                "Leo and Will are late.",
+                "At risk: Will, Leo.",
+                "Rose, Will",
+                "Will Rose is late.",
+            ),
+            stay=("Will Leo pass?", "Two are late. Will they pass?", "Will it?"),
+        )
+
+    def test_a_word_that_heads_a_column(self):
+        self._check(
+            "Mark",
+            "Qzx",
+            go=("How is Mark doing?", "Mark's average is 46.", "Leo and Mark."),
+            stay=("Mark: 18/20", "<th>Mark</th>", "Mark it again."),
+        )
+
+    def test_a_function_word_needs_the_other_name(self):
+        self._check(
+            "An",
+            "Long",
+            go=(
+                "How is An Long?",
+                "<tr><td>Long, An</td><td>46</td></tr>",
+                "<tr><td>An</td><td>46</td></tr>",
+                "An's average is 46.",
+            ),
+            stay=("How long an essay is it?", "An item", "Is there An error?"),
+        )
+        self._check(
+            "An",
+            "Nguyen",
+            go=("An Nguyen is late.", "How is nguyen?"),
+            stay=("An average of 73.",),
+        )
+
+    def test_dates_languages_and_school_words_need_the_other_name(self):
+        for first in ("May", "April", "French", "Summer", "Grade", "Page"):
+            self._check(
+                first, "Qzx", go=(f"How is {first} Qzx?",), stay=(f"See {first} 5.",)
+            )
+
+    def test_an_apostrophe(self):
+        for mark in "'\u2019":
+            self._check("Don", "Qzx", stay=(f"They don{mark}t know. Don{mark}t ask.",))
+            self._check("Won", "Qzx", stay=(f"It won{mark}t. Won{mark}t it?",))
+            self._check("Qzx", "He", stay=(f"He{mark}s late. And He{mark}s right.",))
+            self._check("Don", "Qzx", go=(f"Don{mark}s average", "How is don?"))
+            for typed in "'\u2019":
+                self._check("Qzx", f"O{typed}Brien", go=(f"Is O{mark}Brien late?",))
+
+    def test_the_middle_name_between_two_words(self):
+        self._check("An", "Do", middle="Thi", go=("An Thi Do: 46", "An Do: 46"))
+
+    def test_each_part_of_a_longer_name(self):
+        self._check("Ana Maria", "Smith-Jones", go=("Is Ana late?", "jones", "Maria"))
+        self._check("Qzx", "van der Berg", stay=("The van is der best",))
+        self._check("Qzx", "Jo-An", stay=("An average",))
+
+    def test_a_very_long_line_does_not_hold_up_an_erase(self):
+        search = _NameSearch(CustomUser(first_name="Will", last_name="Rose"))
+        started = time.monotonic()
+        for text in ("<" * 30_000 + "Will " * 6_000, "Mr Will Rate, " * 4_000):
+            search.found_in(text)
+        self.assertLess(time.monotonic() - started, 5)  # took 34 s; now under 1
+
+    def test_what_is_missed(self):
+        """Known, and told to the owner."""
+        self._check(
+            "Will", "Rose", stay=("how is will doing", "Will is late.", "Hi, Will Leo")
+        )
+        self._check("An", "Nguyen", stay=("How is An doing?",))
+        self._check("May", "Qzx", stay=("How is May doing?", "May: 46"))
 
 
 class _Case(TestCase):
@@ -84,67 +228,6 @@ class NameSearchTest(_Case):
             ("How is Jos?", "x"),
         )
         self.assertEqual(kept, ["How is Jos?"])
-
-    def _check(self, student, stay=(), go=()):
-        kept = self._kept(student, *((text, "x") for text in (*stay, *go)))
-        self.assertEqual(kept, list(stay))
-
-    def test_an_everyday_word_is_a_name_only_where_a_capital_says_so(self):
-        self._check(
-            self._student("Will", "Marks"),
-            stay=(
-                "Who will fail?",
-                "Will Leo pass?",
-                "Two are late. Will they pass?",
-                "<p>Two lost marks.</p><h3>Marks by unit</h3>",
-                "<table><tr><th>Marks lost</th><td>12</td></tr></table>",
-                "<ul><li>Will need help with fractions</li></ul>",
-                "1. Will it rain?",
-            ),
-            go=(
-                "How is Will?",
-                "Will",
-                "<tr><td>Will</td><td>46.00</td></tr>",
-                "<ul><li><strong>Will</strong>: 46.00</li></ul>",
-                "<p>Will's average is 46.</p>",
-                "<p>Will (46.00) is the lowest.</p>",
-                "Leo and Will are late.",
-                "will marks is late",
-                "Marks, Will",
-            ),
-        )
-
-    def test_a_function_word_counts_only_beside_the_other_name(self):
-        self._check(
-            self._student("An", "Long"),
-            stay=(
-                "An average of 73 is good. An A is rare.",
-                "<h3>An Overview</h3><p>An average class.</p>",
-                "<table><tr><th>An item</th><td>3</td></tr></table>",
-                "Is there An error?",
-                "How long is the quiz? Long answers only.",
-            ),
-            go=(
-                "How is An Long?",
-                "how is an long",
-                "<tr><td>Long, An</td><td>46</td></tr>",
-                "<tr><td>An</td><td>46</td></tr>",
-                "An's average is 46.",
-            ),
-        )
-        self._check(
-            self._student("An", "Nguyen"),
-            stay=("An average of 73.", "In Unit 3, two are late."),
-            go=("An Nguyen is late.", "How is nguyen?"),
-        )
-
-    def test_what_is_missed_for_such_names(self):
-        """Known, and told to the owner."""
-        self._check(
-            self._student("Will", "Marks"),
-            stay=("how is will doing", "Will is late.", "Will and Leo are late."),
-        )
-        self._check(self._student("An", "Nguyen"), stay=("How is An doing?",))
 
     def test_the_email_counts_and_an_empty_name_matches_nothing(self):
         student = self._student("", "")

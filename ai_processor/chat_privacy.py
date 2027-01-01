@@ -18,92 +18,101 @@ from dateutil.relativedelta import relativedelta
 from django.utils import timezone
 
 from ai_processor.models import AssistantType, ChatMessage, RoleType
+from ai_processor.name_words import (
+    ALL_WORDS,
+    CAPITALIZED_WORDS,
+    CONTRACTED,
+    FUNCTION_WORDS,
+    LABEL_WORDS,
+)
 
 #: Owner, 2026-12-31: teacher chats are kept this long.
 TEACHER_CHAT_KEPT_FOR = relativedelta(months=12)
 _DELETE_BATCH = 5_000
 
-#: Names that are also words of almost every sentence. On their own they
-#: count only as a whole cell or as a possessive.
-FUNCTION_WORDS = frozenset(
-    "a all am an and any are as at be been but by can do for from get go had has he"
-    " her him his how if in into is it its la me most my no nor not of off on one or"
-    " our out per she so than that the their them then they this to too two up us was"
-    " we were what when who why with you your".split()
-)
-#: Names that are also everyday words. They count only with a capital letter
-#: that the start of a sentence doesn't explain, or erasing a student called
-#: Will would empty their teachers' chats.
-EVERYDAY_WORDS = frozenset(
-    "angel april art august autumn ball banks bell best bill bird black blessing"
-    " bond book bridges bright brown case chance chase church class close cook cross"
-    " dawn day dean destiny drew duke early earl english eve fair faith field fields"
-    " fine fish forest fox frank friday gold good grace grant gray green guy hall"
-    " hardy harmony heaven high hill hope hunter ivy january joy july june justice"
-    " key king lake late lily little long love low major march mark marks mason max"
-    " may melody merry miles mills minor monday moon new noble north old olive page"
-    " park pat patience pearl penny power powers precious price prince queen rain ray"
-    " read rich rivers rob rose ruby sandy score sharp short skip sky small star stone"
-    " storm strong sue summer sunday sunny swift true violet waters wells west white"
-    " will winter wise wood woods work young".split()
+_PARTICLES = frozenset(
+    "abu bin das del den der dos ibn las los san ter van von".split()
 )
 _BLOCK_TAG = re.compile(
     r"</?(?:p|div|li|ul|ol|br|hr|h[1-6]|t[rdh]|table|thead|tbody|blockquote)\b[^<>]*>",
     re.IGNORECASE,
 )
 _TAG = re.compile(r"<[^<>]*>")
+_CURLY = str.maketrans("\u2018\u2019\u02bc\u201c\u201d", "'''\"\"")
 #: What stands before the first word of a sentence, heading, item or cell.
-_SENTENCE_START = re.compile(r"(?:^|[\n|.!?])[\s\"'“”‘’(*#>•\-]*(?:\d+[.)]\s*)?$")
-#: After a name that opens a line: "Will: 46", "Will (46)". Not "Will Leo pass?".
+_START = re.compile(
+    r"(?:^|[|.!?:;\u2026\u2013\u2014])[\s\"'(\[*#>\u2022\-]*(?:\d+[.)]\s*)?$"
+)
+#: After a name at a start: "Will: 46", "Will (46)". Not "Will Leo pass?".
 _LABEL_END = re.compile(r"\s*[:(]")
-_POSSESSIVE = re.compile(r"['’]s?(?!\w)")
+#: After a name in an answer's list: "Two are late: Will, Leo" or "...: Will."
+_LISTED_END = re.compile(r"\s*(?:[,.;:(]|and\b|$)")
+_POSSESSIVE = re.compile(r"'s?(?!\w)")
+_ARTICLE = re.compile(r"\b(?:the|an?|each|every|this|that) +$", re.IGNORECASE)
+#: How much of the line around a word says whether it is a name.
+_NEARBY = 200
+_PARTS = re.compile(r"[\s\-]+")
 
 
 def _plain(text):
-    """`text` without tags, entities or accents, a line for each block."""
+    """`text` without tags, entities, accents or curly quotes, a line for each
+    block."""
     text = _TAG.sub(" ", _BLOCK_TAG.sub("\n", text or ""))
     return "".join(
         c
         for c in unicodedata.normalize("NFKD", html.unescape(text))
         if not unicodedata.combining(c)
-    )
+    ).translate(_CURLY)
 
 
 class _NameSearch:
-    """Whether a text names the student: by email, by both names side by side,
-    or by one of them (the word lists above say when a word is a name)."""
+    """Whether a text names the student: by email, by their names side by side,
+    or by one of them. In doubt it does not: an ordinary sentence with no
+    student in it must never be deleted (ai_processor/name_words.py)."""
 
     def __init__(self, student):
-        first, last = (
+        first, middle, last = (
             " ".join(_plain(field).split())
-            for field in (student.first_name, student.last_name)
+            for field in (student.first_name, student.middle_name, student.last_name)
         )
-        # "Garcia Lopez" is also found by "Lopez"; "de" or "la" alone is not.
-        names = {
-            name
-            for whole in (first, last)
-            for name in (whole, *(p for p in whole.split() if len(p) > 3))
-            if len(name) > 1
-        }
-        words = {n for n in names if n.casefold() in EVERYDAY_WORDS | FUNCTION_WORDS}
-        anywhere = [*(names - words)]
-        if first and last:
-            anywhere += [f"{first} {last}", f"{last} {first}"]
+        names = {name for name in (first, last) if len(name) > 1}
+        # "Garcia Lopez" is also found by "Lopez", "Ana Maria" by "Ana",
+        # "Smith-Jones" by each half; "de" or "van" alone is not.
+        for part in {p for name in names for p in _PARTS.split(name)}:
+            word = part.casefold()
+            if len(part) > 3 or (
+                len(part) == 3 and word not in _PARTICLES and word not in ALL_WORDS
+            ):
+                names.add(part)
+        words = {name for name in names if name.casefold() in ALL_WORDS}
+        anywhere, as_written = [*(names - words)], [_as_a_name(w) for w in words]
+        for together in ((first, last), (last, first), (first, middle, last)):
+            if all(together):
+                # "Will Do", "Long, An": only with their capitals.
+                plain = all(
+                    part.casefold() in ALL_WORDS
+                    for name in together
+                    for part in _PARTS.split(name)
+                )
+                full = " ".join(together)
+                (as_written if plain else anywhere).append(
+                    _as_a_name(full) if plain else full
+                )
         if student.email:
             anywhere.append(_plain(student.email))
-        self._anywhere = self._any_of(anywhere, r"[\s,]+", re.IGNORECASE)
-        self._words = self._any_of(
-            [w.capitalize() for w in words] + [w.upper() for w in words], " "
-        )
+        self._anywhere = self._any_of(anywhere, re.IGNORECASE)
+        self._words = self._any_of(as_written)
 
     @staticmethod
-    def _any_of(names, gap, flags=0):
+    def _any_of(names, flags=0):
         if not names:
             return None
         options = "|".join(
-            gap.join(re.escape(part) for part in name.split()) for name in names
+            r"[\s,\-]+".join(re.escape(part) for part in _PARTS.split(name) if part)
+            for name in sorted(names, key=len, reverse=True)
         )
-        return re.compile(rf"(?<!\w)(?:{options})(?!\w)", flags)
+        # "Don" is not in "don't".
+        return re.compile(rf"(?<![\w\\])(?:{options})(?!\w)(?!'t(?!\w))", flags)
 
     def __bool__(self):
         return bool(self._anywhere or self._words)
@@ -113,24 +122,49 @@ class _NameSearch:
         if self._anywhere and self._anywhere.search(text):
             return True
         return self._words is not None and any(
-            self._is_a_name(text, match) for match in self._words.finditer(text)
+            _is_a_name(text, *match.span()) for match in self._words.finditer(text)
         )
 
-    @staticmethod
-    def _is_a_name(text, match):
-        """Whether an everyday word, here with a capital, is meant as a name."""
-        start, end = match.span()
-        line_start = text.rfind("\n", 0, start) + 1
-        before, after = text[line_start:start], text[end:].split("\n", 1)[0]
-        if not re.search(r"\w", before + after):
-            return True  # the whole cell, item or message
-        if _POSSESSIVE.match(after):
-            return True
-        if match.group().casefold() in FUNCTION_WORDS:
+
+def _as_a_name(name):
+    return " ".join(part.capitalize() for part in _PARTS.split(name))
+
+
+def _is_a_name(text, start, end):
+    """Whether the word at [start:end], which has a capital, is meant as a name."""
+    word = text[start:end].casefold()
+    if word not in ALL_WORDS:
+        return True  # two names side by side
+    if word in CAPITALIZED_WORDS:
+        return False
+    before = text[max(0, start - _NEARBY) : start].rsplit("\n", 1)[-1]
+    after = text[end : end + _NEARBY].split("\n", 1)[0]
+    if _POSSESSIVE.match(after):
+        return word not in CONTRACTED
+    whole = not re.search(r"\w", before + after)
+    if whole or word in FUNCTION_WORDS:
+        return whole and word not in LABEL_WORDS
+    if _START.search(before):
+        if word in LABEL_WORDS:
             return False
-        if not _SENTENCE_START.search(before):
-            return True
-        return not before.strip(" \t\"'“”*#>•-") and bool(_LABEL_END.match(after))
+        listed = before.rstrip().endswith(":") and _LISTED_END.match(after)
+        return bool(listed or _LABEL_END.match(after))
+    return not _in_a_title(before, after)
+
+
+def _in_a_title(before, after):
+    """Whether the word is part of a longer title or heading, or a thing: "the
+    White House", "Animal Farm", "Signs of Hope", "the Moon". "Is Will late?"
+    is not one."""
+    if re.match(r" +(?:[A-Z]|of\b)", after) or _ARTICLE.search(before):
+        return True
+    previous = re.search(r"([A-Z]\w*) +$", before)
+    if previous and not _START.search(before[: previous.start()]):
+        return True
+    if "," in before + after:
+        return False  # a list of names
+    others = re.findall(r"[^\W\d_]{4,}", before + " " + after)
+    return bool(others) and all(other[0].isupper() for other in others)
 
 
 def delete_turns_naming(student, teacher_ids):
