@@ -85,15 +85,66 @@ class NameSearchTest(_Case):
         )
         self.assertEqual(kept, ["How is Jos?"])
 
-    def test_a_name_that_is_a_word_needs_its_capital(self):
-        student = self._student("Will", "Marks")
-        kept = self._kept(
-            student,
-            ("Who will fail?", "Two students lost marks."),
-            ("How is Will?", "x"),
-            ("Who is best?", "Marks, W."),
+    def _check(self, student, stay=(), go=()):
+        kept = self._kept(student, *((text, "x") for text in (*stay, *go)))
+        self.assertEqual(kept, list(stay))
+
+    def test_an_everyday_word_is_a_name_only_where_a_capital_says_so(self):
+        self._check(
+            self._student("Will", "Marks"),
+            stay=(
+                "Who will fail?",
+                "Will Leo pass?",
+                "Two are late. Will they pass?",
+                "<p>Two lost marks.</p><h3>Marks by unit</h3>",
+                "<table><tr><th>Marks lost</th><td>12</td></tr></table>",
+                "<ul><li>Will need help with fractions</li></ul>",
+                "1. Will it rain?",
+            ),
+            go=(
+                "How is Will?",
+                "Will",
+                "<tr><td>Will</td><td>46.00</td></tr>",
+                "<ul><li><strong>Will</strong>: 46.00</li></ul>",
+                "<p>Will's average is 46.</p>",
+                "<p>Will (46.00) is the lowest.</p>",
+                "Leo and Will are late.",
+                "will marks is late",
+                "Marks, Will",
+            ),
         )
-        self.assertEqual(kept, ["Who will fail?"])
+
+    def test_a_function_word_counts_only_beside_the_other_name(self):
+        self._check(
+            self._student("An", "Long"),
+            stay=(
+                "An average of 73 is good. An A is rare.",
+                "<h3>An Overview</h3><p>An average class.</p>",
+                "<table><tr><th>An item</th><td>3</td></tr></table>",
+                "Is there An error?",
+                "How long is the quiz? Long answers only.",
+            ),
+            go=(
+                "How is An Long?",
+                "how is an long",
+                "<tr><td>Long, An</td><td>46</td></tr>",
+                "<tr><td>An</td><td>46</td></tr>",
+                "An's average is 46.",
+            ),
+        )
+        self._check(
+            self._student("An", "Nguyen"),
+            stay=("An average of 73.", "In Unit 3, two are late."),
+            go=("An Nguyen is late.", "How is nguyen?"),
+        )
+
+    def test_what_is_missed_for_such_names(self):
+        """Known, and told to the owner."""
+        self._check(
+            self._student("Will", "Marks"),
+            stay=("how is will doing", "Will is late.", "Will and Leo are late."),
+        )
+        self._check(self._student("An", "Nguyen"), stay=("How is An doing?",))
 
     def test_the_email_counts_and_an_empty_name_matches_nothing(self):
         student = self._student("", "")
