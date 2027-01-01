@@ -13,6 +13,7 @@ Run with:
     python manage.py test AutoGrader.tests_pip_audit_gate
 """
 
+import ast
 import datetime
 import importlib.util
 import pathlib
@@ -168,3 +169,75 @@ class CheckedInFilesTests(SimpleTestCase):
         version = load_runner().PIP_AUDIT_VERSION
         self.assertIn(f'pip install "pip-audit=={version}"', "\n".join(steps))
         self.assertIn("python scripts/pip_audit_gate.py", "\n".join(steps))
+
+
+#: bleach's link finder, by every name our code could reach it through.
+LINK_FINDER = {"linkify", "linkifier", "Linker", "LinkifyFilter"}
+NOT_OUR_CODE = {"docs", "node_modules", "site-packages", "venv", "env"}
+
+
+def link_finder_uses(source):
+    """The lines of Python `source` that name bleach's link finder."""
+    if not any(word in source for word in LINK_FINDER | {"bleach"}):
+        return []  # parsing every file is slow
+    lines = set()
+    for node in ast.walk(ast.parse(source)):
+        names: set[str]
+        if isinstance(node, ast.Name):
+            names = {node.id}
+        elif isinstance(node, ast.Attribute):
+            names = {node.attr}
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = {part for a in node.names for part in a.name.split(".")}
+            if isinstance(node, ast.ImportFrom):
+                module = (node.module or "").split(".")
+                names |= set(module)
+                if module[0] == "bleach" and "*" in names:
+                    lines.add(node.lineno)
+        else:
+            continue
+        if names & LINK_FINDER:
+            lines.add(node.lineno)
+    return sorted(lines)
+
+
+class BleachLinkFinderTests(SimpleTestCase):
+    """GHSA-g75f-g53v-794x (bleach) is accepted in .pip-audit-ignore.toml only
+    because our code never uses bleach's linkify. If this fails, don't add an
+    exception here: the advisory then applies to us."""
+
+    def test_our_code_never_uses_it(self):
+        uses, bleach_files = [], set()
+        for path in ROOT.rglob("*.py"):
+            parts = path.relative_to(ROOT).parts
+            if any(p in NOT_OUR_CODE or p.startswith(".") for p in parts):
+                continue
+            source = path.read_text(encoding="utf-8")
+            if "import bleach" in source:
+                bleach_files.add("/".join(parts))
+            uses += [f"{'/'.join(parts)}:{n}" for n in link_finder_uses(source)]
+        self.assertEqual(uses, [])
+        # The scan did reach the files that clean HTML.
+        self.assertLessEqual(
+            {
+                "ai_processor/chat_reply.py",
+                "assignments/prosemirror_converter.py",
+                "assignments/services.py",
+            },
+            bleach_files,
+        )
+
+    def test_the_check_sees_each_way_to_use_it(self):
+        for source in (
+            "import bleach\nbleach.linkify(text, parse_email=True)",
+            "from bleach import linkify as links",
+            "from bleach import *",
+            "import bleach.linkifier",
+            "from bleach.linkifier import Linker",
+            "Cleaner(filters=[partial(LinkifyFilter, parse_email=True)])",
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(link_finder_uses(source))
+        self.assertEqual(
+            link_finder_uses("import bleach\nbleach.clean(text)  # not linkify"), []
+        )
