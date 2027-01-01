@@ -28,7 +28,7 @@ import bleach
 from ai_processor.models import AssistantType
 from assignments.prosemirror_converter import strip_raw_text_elements
 
-#: PENDING the owner's approval (Epic H plan §12). The only copy of this text.
+#: Approved by the owner, 2026-12-31. The only copy of this text.
 LINK_REMOVED = "[link removed]"
 
 #: The tags the HTML prompts allow, and four more plain ones they do not name.
