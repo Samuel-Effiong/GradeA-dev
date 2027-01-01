@@ -186,6 +186,8 @@ class WebAddressTest(SimpleTestCase):
             "ftp://evil.example/a",
             "evil-site.com/a?d=Leo",
             "//evil.example/a",
+            "http:evil.example/a",
+            "https:evil.example",
             "mailto:thief@evil.example",
             "javascript:steal()",
             "data:text/html;base64,AAAA",
@@ -239,6 +241,24 @@ class MarkdownLinkTest(SimpleTestCase):
                     out = clean_chat_reply(text, kind)
                     self.assertNotIn("](", out)
                     self.assertNotIn("]:", out)
+
+    def test_the_text_put_in_for_an_address_is_never_a_link_itself(self):
+        """Markdown reads "[words]: x" as where every "[words]" leads. Without
+        "](", "]:" and a bare address, no renderer makes a link or an image."""
+        for text in (
+            "https://a.co: http:evil.example/p.png?d=46\n\n!https://b.co",
+            "https://a.co: /pixel?d=46\n\n!https://b.co",
+            "> https://a.co: more\n\nhttps://b.co",
+            "<https://a.co>: /pixel?d=46\n\n!<https://b.co>",
+            "!https://a.co`(/pixel?d=46)",
+        ):
+            for kind in (HTML, MARKDOWN):
+                with self.subTest(kind=kind, text=text):
+                    out = clean_chat_reply(text, kind)
+                    self.assertNotIn("](", out)
+                    self.assertNotIn("]:", out)
+                    self.assertNotIn("evil.example", out)
+                    self.assertEqual(clean_chat_reply(out, kind), out)
 
 
 class WrapperTest(SimpleTestCase):

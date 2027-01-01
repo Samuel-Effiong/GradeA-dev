@@ -63,6 +63,7 @@ _ADDRESS = re.compile(
     r"|(?<![\w:/])//(?=[\w\-]+\.)"
     r"|(?<![\w.\-])www\."
     r"|\b(?:mailto|javascript|vbscript):"
+    r"|\bhttps?:(?=[^\s<>\"'`|])"  # a browser reads "http:a.co" as http://a.co
     r"|\bdata:[a-z]+/"
     # A bare domain is an address only with a path, so "Amazon.com" in an
     # assignment's title stays; on its own it is not clickable or loaded.
@@ -77,7 +78,7 @@ _ENTITY = re.compile(
 )
 #: No match: no address either. A page of history is mostly such replies.
 _MAYBE_ADDRESS = re.compile(
-    r"//|www\.|mailto:|script:|data:|\.[a-z]{2,6}/|&(?:#|colon|sol|period)",
+    r"//|www\.|https?:|mailto:|script:|data:|\.[a-z]{2,6}/|&(?:#|colon|sol|period)",
     re.IGNORECASE,
 )
 
@@ -95,9 +96,13 @@ def clean_chat_reply(text, assistant_type):
     text = _remove_links(text)
     if not _MAYBE_ADDRESS.search(_BARE.sub(" ", text)):
         return text
-    return "".join(
-        part if _BARE.fullmatch(part) else _remove_addresses(part)
-        for part in _BARE.split(text)
+    # LINK_REMOVED has brackets of its own: "[link removed]: /x" would say where
+    # every other "[link removed]" leads.
+    return _part_brackets(
+        "".join(
+            part if _BARE.fullmatch(part) else _remove_addresses(part)
+            for part in _BARE.split(text)
+        )
     )
 
 
@@ -131,9 +136,13 @@ def _remove_links(text):
         text, found = _LINK.subn(r"\1", text)
         if not found:
             break
-    # Whatever the pattern above did not follow (a target over two lines, odd
-    # brackets, a reference such as "[x]: /pixel") stops being a link once a
-    # space parts its brackets from what follows.
+    return _part_brackets(text)
+
+
+def _part_brackets(text):
+    """Whatever _LINK did not follow (a target over two lines, odd brackets, a
+    reference such as "[x]: /pixel") stops being a link once a space parts its
+    brackets from what follows."""
     return text.replace("](", "] (").replace("]:", "] :")
 
 
