@@ -47,6 +47,24 @@ _START = re.compile(
 _LABEL_END = re.compile(r"\s*[:(]")
 #: After a name in an answer's list: "Two are late: Will, Leo" or "...: Will."
 _LISTED_END = re.compile(r"\s*(?:[,.;:(]|and\b|$)")
+#: After an everyday word that opens a sentence: what is said of a student, not
+#: of hope or gold. "Grace has the lowest average", not "Hope has a price".
+_A_FEW = r"(?:\d|(?:no|one|two|three|four|five|six|seven|eight|nine|ten)\b)"
+_SOME = rf"(?:{_A_FEW}|(?:the|an?|all|every|both|his|her|their|most|nothing)\b)"
+_A_STUDENT_DOES = re.compile(
+    r" +(?:"
+    rf"(?:scored|got|missed|submitted|answered|earned) +{_SOME}"
+    rf"|(?:has|had) +(?:{_A_FEW}|been +absent\b|not +(?:submitted|turned|handed)\b"
+    r"|(?:the +(?:lowest|highest|best|most|fewest) +|an? +(?:\w+ +)?)"
+    r"(?:average|grade|score|quiz|missing)|(?:submitted|missed|improved|turned +in)\b)"
+    rf"|(?:is|was) +(?:{_A_FEW}|(?:late|absent|excused|failing|struggling|at +risk)\b"
+    rf"|missing +{_SOME}|doing +(?:well|better|worse|fine)\b)"
+    r"|(?:did|does)(?: +not|n't)? +(?:well|better|worse|submit|turn +in|hand +in)\b"
+    r"|needs +(?:help|support|extra|practice|to +(?:submit|retake|redo|practice))\b"
+    r"|improved +(?:by|from|to) +\d"
+    r"|(?:turned|handed) +in\b"
+    r")"
+)
 _POSSESSIVE = re.compile(r"'s?(?!\w)")
 _ARTICLE = re.compile(r"\b(?:the|an?|each|every|this|that) +$", re.IGNORECASE)
 #: How much of the line around a word says whether it is a name.
@@ -86,6 +104,7 @@ class _NameSearch:
                 names.add(part)
         words = {name for name in names if name.casefold() in ALL_WORDS}
         anywhere, as_written = [*(names - words)], [_as_a_name(w) for w in words]
+        as_written += [word.upper() for word in words]
         for together in ((first, last), (last, first), (first, middle, last)):
             if all(together):
                 # "Will Do", "Long, An": only with their capitals.
@@ -95,9 +114,10 @@ class _NameSearch:
                     for part in _PARTS.split(name)
                 )
                 full = " ".join(together)
-                (as_written if plain else anywhere).append(
-                    _as_a_name(full) if plain else full
-                )
+                if plain:
+                    as_written += [_as_a_name(full), full.upper()]
+                else:
+                    anywhere.append(full)
         if student.email:
             anywhere.append(_plain(student.email))
         self._anywhere = self._any_of(anywhere, re.IGNORECASE)
@@ -111,8 +131,10 @@ class _NameSearch:
             r"[\s,\-]+".join(re.escape(part) for part in _PARTS.split(name) if part)
             for name in sorted(names, key=len, reverse=True)
         )
-        # "Don" is not in "don't".
-        return re.compile(rf"(?<![\w\\])(?:{options})(?!\w)(?!'t(?!\w))", flags)
+        # "Don" is not in "don't", nor "Al" in "Smith et al."
+        return re.compile(
+            rf"(?<![\w\\])(?<!\bet )(?:{options})(?!\w)(?!'t(?!\w))", flags
+        )
 
     def __bool__(self):
         return bool(self._anywhere or self._words)
@@ -132,7 +154,8 @@ def _as_a_name(name):
 
 def _is_a_name(text, start, end):
     """Whether the word at [start:end], which has a capital, is meant as a name."""
-    word = text[start:end].casefold()
+    written = text[start:end]
+    word = written.casefold()
     if word not in ALL_WORDS:
         return True  # two names side by side
     if word in CAPITALIZED_WORDS:
@@ -143,12 +166,16 @@ def _is_a_name(text, start, end):
         return word not in CONTRACTED
     whole = not re.search(r"\w", before + after)
     if whole or word in FUNCTION_WORDS:
-        return whole and word not in LABEL_WORDS
+        # "US", "IT" and "NO" in a cell are not the names Us, It and No.
+        loud = word in FUNCTION_WORDS and written.isupper()
+        return whole and not loud and word not in LABEL_WORDS
     if _START.search(before):
         if word in LABEL_WORDS:
             return False
         listed = before.rstrip().endswith(":") and _LISTED_END.match(after)
-        return bool(listed or _LABEL_END.match(after))
+        return bool(listed or _LABEL_END.match(after) or _A_STUDENT_DOES.match(after))
+    if written.isupper():
+        return False  # "This WILL count"
     return not _in_a_title(before, after)
 
 

@@ -55,6 +55,12 @@ ORDINARY = (
     "Students at risk: none. Trend: up. Means: 73.1 and 70.0. Weeks: 3.",
     "- Best results in Algebra\n- Good effort in Class\n1. Price of each Book",
     "You could give a Short Quiz on the Moon, the Sun and Fields of Force.",
+    "The answer keys are ready. The quiz counts for 10%. Two left it blank.",
+    "Try a shorter quiz. Find the angle. Sample: 12. Numbers: 3. Keys: on Page 4.",
+    "Smith et al. wrote it. This WILL count, but ALL work is due. SEE PAGE 4.",
+    "<h2>GOOD WORK AND HOPE</h2><td>US</td><td>IT</td><td>NO</td><td>ALL</td>",
+    "Will submitted work count? Will missed quizzes matter? Will answered ones?",
+    "Most questions are at Bloom's lowest level. See Bloom\u2019s Taxonomy.",
     "how is the class doing in may? who won? what does it mean by grade? read on",
     "The force is F = ma. The slope is \\\\tan(x), and the limit is \\\\lim. 10 points max.",
 )
@@ -93,6 +99,56 @@ class NamesAndWordsTest(SimpleTestCase):
                 search = _NameSearch(CustomUser(first_name=first, last_name=last))
                 found = [text for text in ORDINARY if search.found_in(text)]
                 self.assertEqual(found, [], word)
+
+    def test_what_is_said_of_a_thing_does_not_make_a_word_a_name(self):
+        """ "Gold", "Light" and "Hope" open ordinary sentences too."""
+        said = (
+            "is a wave.",
+            "is not a plan.",
+            "is the thing with feathers.",
+            "was used in class.",
+            "was missing from the poem.",
+            "has the highest density.",
+            "has a price.",
+            "had faded by then.",
+            "does not pass through glass.",
+            "did not last.",
+            "needs more water.",
+            "improved over time.",
+            "got better.",
+            "passed through it.",
+        )
+        for word in sorted(ALL_WORDS):
+            search = _NameSearch(CustomUser(first_name=word, last_name="Qzx"))
+            text = " ".join(f"{word.capitalize()} {rest}" for rest in said)
+            self.assertFalse(search.found_in(text), word)
+
+    def test_what_is_said_of_a_student_does(self):
+        for name in ("Grace", "Hope", "Hunter", "Victor", "Will"):
+            self._check(
+                name,
+                "Qzx",
+                go=(
+                    f"{name} has the lowest average.",
+                    f"{name} scored 46.",
+                    f"Two are late. {name} is late again.",
+                    f"<li>{name} missed the quiz</li>",
+                    f"{name} didn\u2019t submit it.",
+                    f"{name} needs help with fractions.",
+                    f"{name} got a 46 and {name} improved by 4.",
+                ),
+            )
+        for name in ("April", "May", "Page", "Grade", "Mark", "An"):
+            self._check(name, "Qzx", stay=(f"{name} has the lowest average.",))
+
+    def test_names_in_capitals(self):
+        self._check(
+            "Will",
+            "Rose",
+            go=("WILL ROSE: 46", "ROSE, WILL", "<td>WILL</td>", "WILL: 46"),
+            stay=("This WILL count.",),
+        )
+        self._check("Al", "Qzx", go=("Is Al late?",), stay=("Smith et al. say so",))
 
     def test_an_everyday_word_with_a_capital_a_sentence_does_not_explain(self):
         self._check(
@@ -175,7 +231,14 @@ class NamesAndWordsTest(SimpleTestCase):
     def test_what_is_missed(self):
         """Known, and told to the owner."""
         self._check(
-            "Will", "Rose", stay=("how is will doing", "Will is late.", "Hi, Will Leo")
+            "Will",
+            "Rose",
+            stay=(
+                "how is will doing",
+                "Will and Leo are late.",
+                "Will worked hard.",
+                "Student Will has 46",
+            ),
         )
         self._check("An", "Nguyen", stay=("How is An doing?",))
         self._check("May", "Qzx", stay=("How is May doing?", "May: 46"))
