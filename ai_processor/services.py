@@ -29,6 +29,7 @@ from pdf2image import convert_from_bytes, convert_from_path
 from pdf2image.exceptions import PDFPageCountError, PDFSyntaxError
 from PIL import Image
 
+from ai_processor.answer_fence import escape_fence_tag
 from ai_processor.call_estimates import call_headroom
 from ai_processor.fence import neutralize_markers
 from ai_processor.tools import compress_image_for_upload, encode_image, perform_search
@@ -1206,7 +1207,7 @@ def _wrap_student_answers_as_untrusted(answers_json: str) -> str:
     return (
         f"{STUDENT_ANSWERS_SECURITY_NOTE}\n\n"
         "<untrusted_student_answers>\n"
-        f"{answers_json}\n"
+        f"{escape_fence_tag(answers_json)}\n"
         "</untrusted_student_answers>"
     )
 
